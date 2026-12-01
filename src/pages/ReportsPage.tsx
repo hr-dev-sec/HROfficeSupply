@@ -56,6 +56,24 @@ import { formatDateTimeIndo, formatPeriodLong, getNextPeriod, getStageLabel } fr
 import { parseReportExcelFile, type ParsedReportExcelResult } from '../utils/reportExcelImport';
 import { AUTO_REMARK_SCHEME_RULES, resolveCheckRowRemark } from '../utils/reportRemarks';
 
+function getCurrentYearMonth(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function resolveDefaultReportPeriod(reports: MonthlyReport[]): string {
+  if (reports.length === 0) return 'ALL';
+  const currentYM = getCurrentYearMonth();
+  if (reports.some((r) => r.period === currentYM)) {
+    return currentYM;
+  }
+  let latest = reports[0].period;
+  for (const r of reports) {
+    if (r.period.localeCompare(latest) > 0) latest = r.period;
+  }
+  return latest;
+}
+
 function buildDefaultPlaceDate(period: string): string {
   const next = getNextPeriod(period);
   return `Mojokerto, 05 ${formatPeriodLong(next, 'id')}`;
@@ -82,26 +100,57 @@ export const ReportsPage: React.FC = () => {
   const { toast } = useToast();
   const [searchParams] = useSearchParams();
 
-  const [selectedReportId, setSelectedReportId] = useState<string>(
-    searchParams.get('reportId') ||
-      store.reports.find((r) => r.id === 'rep-os-2026-09')?.id ||
-      store.reports[0]?.id ||
-      ''
+  const defaultPeriod = useMemo(
+    () => resolveDefaultReportPeriod(store.reports),
+    [store.reports]
   );
-
-  useEffect(() => {
-    const paramId = searchParams.get('reportId');
-    if (paramId && store.reports.some((r) => r.id === paramId)) {
-      setSelectedReportId(paramId);
-    }
-  }, [searchParams, store.reports]);
 
   // Filter & Management panel state
   const [searchQuery, setSearchQuery] = useState('');
   const [filterJenis, setFilterJenis] = useState<'ALL' | ReportType>('ALL');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'DRAFT' | 'IN_PROGRESS' | 'FINAL'>('ALL');
-  const [filterPeriod, setFilterPeriod] = useState<string>('ALL');
+  const [filterPeriod, setFilterPeriod] = useState<string>(() => {
+    const paramId = searchParams.get('reportId');
+    if (paramId) {
+      const target = store.reports.find((r) => r.id === paramId);
+      if (target) return target.period;
+    }
+    return resolveDefaultReportPeriod(store.reports);
+  });
+  const userChangedPeriodFilterRef = useRef(false);
   const [manageListOpen, setManageListOpen] = useState(false);
+
+  const [selectedReportId, setSelectedReportId] = useState<string>(() => {
+    const paramId = searchParams.get('reportId');
+    if (paramId && store.reports.some((r) => r.id === paramId)) return paramId;
+    const initPeriod = resolveDefaultReportPeriod(store.reports);
+    const inPeriod = store.reports
+      .filter((r) => initPeriod === 'ALL' || r.period === initPeriod)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return inPeriod[0]?.id || store.reports[0]?.id || '';
+  });
+
+  // Align period filter & selection when URL ?reportId=... changes
+  useEffect(() => {
+    const paramId = searchParams.get('reportId');
+    if (paramId) {
+      const target = store.reports.find((r) => r.id === paramId);
+      if (target) {
+        setSelectedReportId(paramId);
+        setFilterPeriod(target.period);
+        userChangedPeriodFilterRef.current = true;
+      }
+    }
+  }, [searchParams, store.reports]);
+
+  // Keep default period synced after async Supabase hydration if user hasn't manually changed it
+  useEffect(() => {
+    if (userChangedPeriodFilterRef.current) return;
+    if (searchParams.get('reportId')) return;
+    if (filterPeriod !== defaultPeriod) {
+      setFilterPeriod(defaultPeriod);
+    }
+  }, [defaultPeriod, filterPeriod, searchParams]);
 
   const [editMode, setEditMode] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -109,8 +158,8 @@ export const ReportsPage: React.FC = () => {
   const [uploadDocOpen, setUploadDocOpen] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<SystemDocument | null>(null);
   const [newJenis, setNewJenis] = useState<ReportType>('OFFICE_SUPPLIES');
-  const [newPeriod, setNewPeriod] = useState('2026-10');
-  const [newPlaceDate, setNewPlaceDate] = useState('Mojokerto, 05 November 2026');
+  const [newPeriod, setNewPeriod] = useState(() => getCurrentYearMonth());
+  const [newPlaceDate, setNewPlaceDate] = useState(() => buildDefaultPlaceDate(getCurrentYearMonth()));
   const [newTplId, setNewTplId] = useState('');
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
@@ -196,7 +245,7 @@ export const ReportsPage: React.FC = () => {
     searchQuery.trim().length > 0 ||
     filterJenis !== 'ALL' ||
     filterStatus !== 'ALL' ||
-    filterPeriod !== 'ALL';
+    filterPeriod !== defaultPeriod;
 
   // Keep selected report aligned with existing reports & active filters
   useEffect(() => {
@@ -257,7 +306,8 @@ export const ReportsPage: React.FC = () => {
     setSearchQuery('');
     setFilterJenis('ALL');
     setFilterStatus('ALL');
-    setFilterPeriod('ALL');
+    userChangedPeriodFilterRef.current = false;
+    setFilterPeriod(defaultPeriod);
   };
 
   const handlePrintA3 = () => {
@@ -346,7 +396,11 @@ export const ReportsPage: React.FC = () => {
       newTplId || undefined,
       user
     );
-    resetAllFilters();
+    setSearchQuery('');
+    setFilterJenis('ALL');
+    setFilterStatus('ALL');
+    userChangedPeriodFilterRef.current = true;
+    setFilterPeriod(created.period);
     setSelectedReportId(created.id);
     setCreateOpen(false);
     toast(
@@ -378,7 +432,11 @@ export const ReportsPage: React.FC = () => {
       user
     );
     if (created) {
-      resetAllFilters();
+      setSearchQuery('');
+      setFilterJenis('ALL');
+      setFilterStatus('ALL');
+      userChangedPeriodFilterRef.current = true;
+      setFilterPeriod(created.period);
       setSelectedReportId(created.id);
       setEditMode(false);
       setDuplicateTarget(null);
@@ -411,8 +469,12 @@ export const ReportsPage: React.FC = () => {
       return;
     }
     setDeleteTarget(null);
+    const remaining = store.reports.filter((r) => r.id !== deletedId);
+    if (filterPeriod !== 'ALL' && !remaining.some((r) => r.period === filterPeriod)) {
+      userChangedPeriodFilterRef.current = false;
+      setFilterPeriod(resolveDefaultReportPeriod(remaining));
+    }
     if (selectedReportId === deletedId) {
-      const remaining = store.reports.filter((r) => r.id !== deletedId);
       setSelectedReportId(remaining[0]?.id || '');
       setEditMode(false);
     }
@@ -541,7 +603,11 @@ export const ReportsPage: React.FC = () => {
       return;
     }
 
-    resetAllFilters();
+    setSearchQuery('');
+    setFilterJenis('ALL');
+    setFilterStatus('ALL');
+    userChangedPeriodFilterRef.current = true;
+    setFilterPeriod(res.report.period);
     setSelectedReportId(res.report.id);
     setEditMode(false);
     setImportOpen(false);
@@ -724,7 +790,10 @@ export const ReportsPage: React.FC = () => {
 
             <select
               value={filterPeriod}
-              onChange={(e) => setFilterPeriod(e.target.value)}
+              onChange={(e) => {
+                userChangedPeriodFilterRef.current = true;
+                setFilterPeriod(e.target.value);
+              }}
               aria-label={tr('Filter Periode', 'Filter Period')}
               className="px-2.5 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs font-medium font-mono-num"
             >
@@ -757,7 +826,7 @@ export const ReportsPage: React.FC = () => {
             >
               <ListFilter className="w-3.5 h-3.5" />
               {tr('Kelola Laporan', 'Manage Reports')} ({filteredReports.length}
-              {hasActiveFilter ? `/${store.reports.length}` : ''})
+              {filteredReports.length !== store.reports.length ? `/${store.reports.length}` : ''})
               {manageListOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
           </div>
