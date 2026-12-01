@@ -1,7 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { User, UserRole } from '../types';
 import { useLanguage } from './LanguageContext';
-import { useSupplyHub } from './SupplyHubContext';
+import { isSuperAdminJobTitle, useSupplyHub } from './SupplyHubContext';
 
 export const SESSION_TIMEOUT_OPTIONS = [5, 10, 15, 30, 60] as const;
 export type SessionTimeoutMinutes = (typeof SESSION_TIMEOUT_OPTIONS)[number];
@@ -132,7 +132,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   })());
   const lastThrottleWriteRef = useRef<number>(0);
 
-  const user = store.users.find((u) => u.id === userId && u.active) || null;
+  const rawUser = store.users.find((u) => u.id === userId && u.active) || null;
+  const user = useMemo<User | null>(() => {
+    if (!rawUser) return null;
+    if (rawUser.role === 'SUPER_ADMIN') return rawUser;
+    const normName = rawUser.name.trim().toLowerCase().replace(/\s+/g, ' ');
+    const matchedSuperAdminEmp = (store.employees || []).find(
+      (emp) =>
+        emp.active &&
+        isSuperAdminJobTitle(emp.jabatan) &&
+        emp.name.trim().toLowerCase().replace(/\s+/g, ' ') === normName
+    );
+    if (!matchedSuperAdminEmp) return rawUser;
+    return {
+      ...rawUser,
+      role: 'SUPER_ADMIN',
+      jabatan: matchedSuperAdminEmp.jabatan || rawUser.jabatan,
+    };
+  }, [rawUser, store.employees]);
   const userRef = useRef<User | null>(user);
   userRef.current = user;
 

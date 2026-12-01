@@ -1,10 +1,14 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
   CalendarRange,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   ClipboardCheck,
   Clock,
   Copy,
@@ -14,6 +18,7 @@ import {
   Pencil,
   Plus,
   Search,
+  ShieldCheck,
   Trash2,
   Upload,
   UserPlus,
@@ -23,12 +28,28 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
-import { useSupplyHub } from '../context/SupplyHubContext';
+import { isSuperAdminJobTitle, useSupplyHub } from '../context/SupplyHubContext';
 import { useToast } from '../context/ToastContext';
 import { HR_JOB_TITLES, HR_SECTIONS, type HrEmployee, type HrSection, type SupplyType } from '../types';
 import { formatDateIndo, formatDateTimeIndo } from '../utils/format';
 
 type ActiveTab = 'APPROVAL' | 'EMPLOYEES';
+
+const EMP_PRESET_PAGE_SIZES = [8, 12, 20, 50] as const;
+const EMP_PAGE_SIZE_STORAGE_KEY = 'hr_supplyhub_employees_page_size';
+
+function loadSavedEmpPageSize(): number {
+  try {
+    const raw = window.localStorage.getItem(EMP_PAGE_SIZE_STORAGE_KEY);
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 200) {
+      return Math.floor(parsed);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 8;
+}
 
 interface WalkinLine {
   itemId: string;
@@ -74,9 +95,15 @@ export const RequestsPage: React.FC = () => {
   const [walkinNote, setWalkinNote] = useState('');
   const [walkinAutoApprove, setWalkinAutoApprove] = useState(true);
 
-  // Employee DB filters & modal
+  // Employee DB filters, pagination & modal
   const [empSearch, setEmpSearch] = useState('');
   const [empSectionFilter, setEmpSectionFilter] = useState<'ALL' | HrSection>('ALL');
+  const [empPageSize, setEmpPageSize] = useState<number>(() => loadSavedEmpPageSize());
+  const [isEmpCustomSize, setIsEmpCustomSize] = useState<boolean>(
+    () => !EMP_PRESET_PAGE_SIZES.includes(loadSavedEmpPageSize() as (typeof EMP_PRESET_PAGE_SIZES)[number])
+  );
+  const [empCustomSizeDraft, setEmpCustomSizeDraft] = useState<string>(() => String(loadSavedEmpPageSize()));
+  const [empCurrentPage, setEmpCurrentPage] = useState(1);
   const [empModal, setEmpModal] = useState<{
     id?: string;
     nik: string;
@@ -140,6 +167,54 @@ export const RequestsPage: React.FC = () => {
         );
       });
   }, [empSearch, empSectionFilter, employees]);
+
+  const empTotalPages = Math.max(1, Math.ceil(filteredEmployees.length / empPageSize));
+  const empSafePage = Math.min(empCurrentPage, empTotalPages);
+
+  useEffect(() => {
+    setEmpCurrentPage(1);
+  }, [empSearch, empSectionFilter, empPageSize]);
+
+  useEffect(() => {
+    if (empCurrentPage > empTotalPages) {
+      setEmpCurrentPage(empTotalPages);
+    }
+  }, [empCurrentPage, empTotalPages]);
+
+  const applyEmpPageSize = (next: number) => {
+    const clamped = Math.max(1, Math.min(200, Math.floor(next) || 8));
+    setEmpPageSize(clamped);
+    setEmpCustomSizeDraft(String(clamped));
+    try {
+      window.localStorage.setItem(EMP_PAGE_SIZE_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const paginatedEmployees = useMemo(() => {
+    const start = (empSafePage - 1) * empPageSize;
+    return filteredEmployees.slice(start, start + empPageSize);
+  }, [empPageSize, empSafePage, filteredEmployees]);
+
+  const empPageNumbers = useMemo(() => {
+    const pages: Array<number | 'ellipsis'> = [];
+    if (empTotalPages <= 7) {
+      for (let i = 1; i <= empTotalPages; i += 1) pages.push(i);
+      return pages;
+    }
+    pages.push(1);
+    const start = Math.max(2, empSafePage - 1);
+    const end = Math.min(empTotalPages - 1, empSafePage + 1);
+    if (start > 2) pages.push('ellipsis');
+    for (let i = start; i <= end; i += 1) pages.push(i);
+    if (end < empTotalPages - 1) pages.push('ellipsis');
+    pages.push(empTotalPages);
+    return pages;
+  }, [empSafePage, empTotalPages]);
+
+  const empRangeStart = filteredEmployees.length === 0 ? 0 : (empSafePage - 1) * empPageSize + 1;
+  const empRangeEnd = Math.min(filteredEmployees.length, empSafePage * empPageSize);
 
   const handleCopyPortalLink = async () => {
     const url = `${window.location.origin}/pengambilan`;
@@ -291,11 +366,29 @@ export const RequestsPage: React.FC = () => {
       toast(tr('Gagal menyimpan data karyawan', 'Failed to save employee record'), 'error', res.error);
       return;
     }
+    const syncDetail =
+      res.superAdminSync?.action === 'CREATED'
+        ? tr(
+            `Akun Super Admin dibuat otomatis (username: ${res.superAdminSync.username}, password default: ${res.superAdminSync.defaultPassword}).`,
+            `Super Admin account auto-created (username: ${res.superAdminSync.username}, default password: ${res.superAdminSync.defaultPassword}).`
+          )
+        : res.superAdminSync?.action === 'PROMOTED'
+        ? tr(
+            `Kewenangan penuh Super Admin aktif untuk akun @${res.superAdminSync.username}.`,
+            `Full Super Admin authority activated for account @${res.superAdminSync.username}.`
+          )
+        : res.superAdminSync?.action === 'DEMOTED'
+        ? tr(
+            `Kewenangan akun @${res.superAdminSync.username} disesuaikan dengan jabatan terbaru.`,
+            `Account @${res.superAdminSync.username} permissions adjusted to match the updated position.`
+          )
+        : undefined;
     toast(
       empModal.id
         ? tr('Data karyawan diperbarui', 'Employee record updated')
         : tr('Karyawan baru ditambahkan', 'New employee added'),
-      'success'
+      'success',
+      syncDetail
     );
     setEmpModal(null);
   };
@@ -859,96 +952,256 @@ export const RequestsPage: React.FC = () => {
                     </td>
                   </tr>
                 ) : (
-                  filteredEmployees.map((emp: HrEmployee) => (
-                    <tr
-                      key={emp.id}
-                      className={`hover:bg-neutral-50/70 dark:hover:bg-neutral-800/30 ${
-                        !emp.active ? 'opacity-55' : ''
-                      }`}
-                    >
-                      <td className="py-2.5 pr-3 font-mono-num font-semibold text-neutral-700 dark:text-neutral-300">
-                        {emp.nik || '—'}
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-neutral-900 dark:text-white">
-                        {emp.name}
-                      </td>
-                      <td className="py-2.5 px-3 text-neutral-600 dark:text-neutral-300">
-                        {emp.section}
-                      </td>
-                      <td className="py-2.5 px-3 text-neutral-500">{emp.jabatan || '—'}</td>
-                      <td className="py-2.5 px-3 text-center">
-                        {canManage && user ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              upsertEmployee({ ...emp, active: !emp.active }, user);
-                              toast(
-                                `${emp.name} ${
-                                  !emp.active
-                                    ? tr('diaktifkan', 'activated')
-                                    : tr('dinonaktifkan', 'deactivated')
-                                }`,
-                                'success'
-                              );
-                            }}
-                            className={`font-semibold cursor-pointer ${
-                              emp.active ? 'text-emerald-600' : 'text-red-600'
-                            }`}
-                          >
-                            {emp.active ? tr('Aktif', 'Active') : tr('Nonaktif', 'Inactive')}
-                          </button>
-                        ) : (
-                          <span className={emp.active ? 'text-emerald-600 font-semibold' : 'text-red-600 font-semibold'}>
-                            {emp.active ? tr('Aktif', 'Active') : tr('Nonaktif', 'Inactive')}
-                          </span>
-                        )}
-                      </td>
-                      {canManage && user && (
-                        <td className="py-2.5 pl-3 text-right">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEmpModal({
-                                  id: emp.id,
-                                  nik: emp.nik,
-                                  name: emp.name,
-                                  section: emp.section,
-                                  jabatan: emp.jabatan,
-                                  active: emp.active,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-theme-primary hover:text-theme-primary font-semibold transition cursor-pointer"
+                  paginatedEmployees.map((emp: HrEmployee) => {
+                    const isEmpSuperAdmin = emp.active && isSuperAdminJobTitle(emp.jabatan);
+                    return (
+                      <tr
+                        key={emp.id}
+                        className={`hover:bg-neutral-50/70 dark:hover:bg-neutral-800/30 ${
+                          !emp.active ? 'opacity-55' : ''
+                        }`}
+                      >
+                        <td className="py-2.5 pr-3 font-mono-num font-semibold text-neutral-700 dark:text-neutral-300">
+                          {emp.nik || '—'}
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-neutral-900 dark:text-white">
+                          {emp.name}
+                        </td>
+                        <td className="py-2.5 px-3 text-neutral-600 dark:text-neutral-300">
+                          {emp.section}
+                        </td>
+                        <td className="py-2.5 px-3 text-neutral-500">
+                          {isEmpSuperAdmin ? (
+                            <span
+                              className="inline-flex items-center gap-1.5 font-semibold text-theme-primary"
+                              title={tr(
+                                'Memiliki kewenangan penuh setara Super Admin sistem',
+                                'Has full system Super Admin authority'
+                              )}
                             >
-                              <Pencil className="w-3 h-3" />
-                              Edit
-                            </button>
+                              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                              {emp.jabatan}
+                            </span>
+                          ) : (
+                            emp.jabatan || '—'
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          {canManage && user ? (
                             <button
                               type="button"
                               onClick={() => {
-                                deleteEmployee(emp.id, user);
+                                upsertEmployee({ ...emp, active: !emp.active }, user);
                                 toast(
-                                  tr(
-                                    `${emp.name} dihapus dari database karyawan HR`,
-                                    `${emp.name} removed from HR employee database`
-                                  ),
-                                  'info'
+                                  `${emp.name} ${
+                                    !emp.active
+                                      ? tr('diaktifkan', 'activated')
+                                      : tr('dinonaktifkan', 'deactivated')
+                                  }`,
+                                  'success'
                                 );
                               }}
-                              className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-400 hover:border-red-400 hover:text-red-600 transition cursor-pointer"
-                              title={tr('Hapus karyawan', 'Delete employee')}
+                              className={`font-semibold cursor-pointer ${
+                                emp.active ? 'text-emerald-600' : 'text-red-600'
+                              }`}
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              {emp.active ? tr('Aktif', 'Active') : tr('Nonaktif', 'Inactive')}
                             </button>
-                          </div>
+                          ) : (
+                            <span
+                              className={
+                                emp.active ? 'text-emerald-600 font-semibold' : 'text-red-600 font-semibold'
+                              }
+                            >
+                              {emp.active ? tr('Aktif', 'Active') : tr('Nonaktif', 'Inactive')}
+                            </span>
+                          )}
                         </td>
-                      )}
-                    </tr>
-                  ))
+                        {canManage && user && (
+                          <td className="py-2.5 pl-3 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEmpModal({
+                                    id: emp.id,
+                                    nik: emp.nik,
+                                    name: emp.name,
+                                    section: emp.section,
+                                    jabatan: emp.jabatan,
+                                    active: emp.active,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-theme-primary hover:text-theme-primary font-semibold transition cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  deleteEmployee(emp.id, user);
+                                  toast(
+                                    tr(
+                                      `${emp.name} dihapus dari database karyawan HR`,
+                                      `${emp.name} removed from HR employee database`
+                                    ),
+                                    'info'
+                                  );
+                                }}
+                                className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-400 hover:border-red-400 hover:text-red-600 transition cursor-pointer"
+                                title={tr('Hapus karyawan', 'Delete employee')}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
           </div>
+
+          {filteredEmployees.length > 0 && (
+            <div className="pt-3 border-t border-neutral-200/80 dark:border-neutral-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-3 text-neutral-600 dark:text-neutral-400">
+                <span>
+                  {tr('Menampilkan', 'Showing')}{' '}
+                  <strong className="font-mono-num text-neutral-900 dark:text-white">
+                    {empRangeStart}–{empRangeEnd}
+                  </strong>{' '}
+                  {tr('dari', 'of')}{' '}
+                  <strong className="font-mono-num text-neutral-900 dark:text-white">
+                    {filteredEmployees.length}
+                  </strong>{' '}
+                  {tr('karyawan', 'employees')}
+                </span>
+
+                <span className="hidden sm:inline text-neutral-300 dark:text-neutral-700">·</span>
+
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="emp-page-size" className="text-neutral-500">
+                    {tr('Tampilkan:', 'Show:')}
+                  </label>
+                  <select
+                    id="emp-page-size"
+                    value={isEmpCustomSize ? 'CUSTOM' : String(empPageSize)}
+                    onChange={(e) => {
+                      if (e.target.value === 'CUSTOM') {
+                        setIsEmpCustomSize(true);
+                        setEmpCustomSizeDraft(String(empPageSize));
+                      } else {
+                        setIsEmpCustomSize(false);
+                        applyEmpPageSize(Number(e.target.value));
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-xs font-semibold font-mono-num cursor-pointer"
+                  >
+                    {EMP_PRESET_PAGE_SIZES.map((size) => (
+                      <option key={size} value={size}>
+                        {size} / {tr('halaman', 'page')}
+                      </option>
+                    ))}
+                    <option value="CUSTOM">{tr('Custom...', 'Custom...')}</option>
+                  </select>
+
+                  {isEmpCustomSize && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        applyEmpPageSize(Number(empCustomSizeDraft));
+                      }}
+                      className="inline-flex items-center gap-1"
+                    >
+                      <input
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={empCustomSizeDraft}
+                        onChange={(e) => setEmpCustomSizeDraft(e.target.value)}
+                        onBlur={() => applyEmpPageSize(Number(empCustomSizeDraft))}
+                        aria-label={tr('Jumlah karyawan per halaman', 'Employees per page')}
+                        className="w-16 px-2 py-1 rounded-lg border border-theme-primary bg-white dark:bg-[#171A1F] text-xs font-mono-num font-semibold text-center"
+                      />
+                      <button
+                        type="submit"
+                        className="px-2 py-1 rounded-lg bg-theme-primary bg-theme-primary-hover text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        {tr('Terapkan', 'Apply')}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 self-end sm:self-auto">
+                <button
+                  type="button"
+                  disabled={empSafePage <= 1}
+                  onClick={() => setEmpCurrentPage(1)}
+                  title={tr('Halaman Pertama', 'First Page')}
+                  className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#171A1F] hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronsLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={empSafePage <= 1}
+                  onClick={() => setEmpCurrentPage((p) => Math.max(1, p - 1))}
+                  title={tr('Halaman Sebelumnya', 'Previous Page')}
+                  className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#171A1F] hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+
+                {empPageNumbers.map((item, idx) =>
+                  item === 'ellipsis' ? (
+                    <span
+                      key={`emp-ellipsis-${idx}`}
+                      className="px-1.5 text-neutral-400 select-none font-mono-num"
+                    >
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setEmpCurrentPage(item)}
+                      className={`min-w-[28px] h-7 px-2 rounded-lg text-xs font-mono-num font-semibold transition cursor-pointer ${
+                        item === empSafePage
+                          ? 'bg-theme-primary text-white shadow-sm'
+                          : 'border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  disabled={empSafePage >= empTotalPages}
+                  onClick={() => setEmpCurrentPage((p) => Math.min(empTotalPages, p + 1))}
+                  title={tr('Halaman Berikutnya', 'Next Page')}
+                  className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#171A1F] hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={empSafePage >= empTotalPages}
+                  onClick={() => setEmpCurrentPage(empTotalPages)}
+                  title={tr('Halaman Terakhir', 'Last Page')}
+                  className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#171A1F] hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronsRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1255,6 +1508,17 @@ export const RequestsPage: React.FC = () => {
                     </option>
                   ))}
                 </select>
+                {isSuperAdminJobTitle(empModal.jabatan) && (
+                  <p className="mt-1.5 flex items-start gap-1.5 text-[11px] text-theme-primary font-medium leading-relaxed">
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      {tr(
+                        'Posisi Super Admin (ADM) otomatis memberikan kewenangan penuh setara Super Admin sistem dan menyinkronkan akun pengguna terkait.',
+                        'Super Admin (ADM) position automatically grants full system Super Admin authority and syncs the associated user account.'
+                      )}
+                    </span>
+                  </p>
+                )}
               </div>
 
               <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">

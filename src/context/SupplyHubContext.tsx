@@ -26,13 +26,21 @@ import type {
   SupplyType,
   SystemDocument,
   User,
+  UserRole,
   WorkflowStage,
 } from '../types';
 import { SUPABASE_PROJECT_HOST } from '../lib/supabaseClient';
 import { supplyHubRepository } from '../repositories';
 import type { DatabaseHealthReport, SyncResult } from '../repositories/types';
 import { deleteDocumentFromStorage, uploadDataUrlToStorage } from '../services/mediaStorageService';
-import { computeDocHash, formatPeriodLong, formatPeriodShort, getNextPeriod, getPrevPeriod } from '../utils/format';
+import {
+  computeDocHash,
+  createDemoSignatureSvg,
+  formatPeriodLong,
+  formatPeriodShort,
+  getNextPeriod,
+  getPrevPeriod,
+} from '../utils/format';
 import {
   buildInventoryReportRow,
   computeAutoCheckRowRemark,
@@ -40,6 +48,188 @@ import {
 } from '../utils/reportRemarks';
 import { useLanguage } from './LanguageContext';
 import { useToast } from './ToastContext';
+
+export function isSuperAdminJobTitle(jabatan?: string | null): boolean {
+  const clean = (jabatan || '').trim().toLowerCase();
+  if (!clean) return false;
+  return clean === 'super admin (adm)' || /\bsuper\s*admin\b/.test(clean);
+}
+
+function normalizePersonName(name?: string | null): string {
+  return (name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function buildAvatarInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'SA';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
+}
+
+function buildUniqueUsername(name: string, nik: string, existingUsers: User[]): string {
+  const taken = new Set(existingUsers.map((u) => u.username.trim().toLowerCase()));
+  const words = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  const candidates: string[] = [];
+  if (words[0]) candidates.push(words[0]);
+  if (words.length >= 2) candidates.push(`${words[0]}.${words[1]}`);
+  const nikSlug = nik.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (nikSlug) candidates.push(nikSlug);
+  candidates.push('superadmin');
+
+  for (const cand of candidates) {
+    if (!taken.has(cand)) return cand;
+  }
+  const base = candidates[0] || 'superadmin';
+  let idx = 2;
+  while (taken.has(`${base}${idx}`)) idx += 1;
+  return `${base}${idx}`;
+}
+
+function inferNonSuperAdminRole(jabatan?: string | null): UserRole {
+  const clean = (jabatan || '').trim().toLowerCase();
+  if (/department\s*manager|\(dm\)/.test(clean)) return 'DEPT_MANAGER';
+  if (/section\s*manager|associate\s*manager|\(sm\)/.test(clean)) return 'SECTION_MANAGER';
+  return 'STAFF';
+}
+
+interface SuperAdminSyncResult {
+  users: User[];
+  changed: boolean;
+  sync?: {
+    userId: string;
+    username: string;
+    action: 'PROMOTED' | 'CREATED' | 'DEMOTED';
+    defaultPassword?: string;
+  };
+}
+
+function findMatchingUserForEmployee(users: User[], emp: HrEmployee, prevEmp?: HrEmployee): number {
+  const targetNames = new Set<string>();
+  const currentNorm = normalizePersonName(emp.name);
+  if (currentNorm) targetNames.add(currentNorm);
+  const prevNorm = normalizePersonName(prevEmp?.name);
+  if (prevNorm) targetNames.add(prevNorm);
+
+  const byEmpId = users.findIndex((u) => u.id === `usr-emp-${emp.id}`);
+  if (byEmpId >= 0) return byEmpId;
+
+  const byName = users.findIndex((u) => targetNames.has(normalizePersonName(u.name)));
+  if (byName >= 0) return byName;
+
+  const cleanNik = emp.nik.trim().toLowerCase();
+  if (cleanNik) {
+    const byNik = users.findIndex((u) => u.username.trim().toLowerCase() === cleanNik);
+    if (byNik >= 0) return byNik;
+  }
+  return -1;
+}
+
+function syncSuperAdminUserForEmployee(
+  users: User[],
+  saved: HrEmployee,
+  prevEmp?: HrEmployee
+): SuperAdminSyncResult {
+  const isTargetSuperAdmin = saved.active && isSuperAdminJobTitle(saved.jabatan);
+  const wasSuperAdmin = Boolean(prevEmp && isSuperAdminJobTitle(prevEmp.jabatan));
+  const matchIdx = findMatchingUserForEmployee(users, saved, prevEmp);
+
+  if (isTargetSuperAdmin) {
+    if (matchIdx >= 0) {
+      const matched = users[matchIdx];
+      const needsPromotion = matched.role !== 'SUPER_ADMIN' || !matched.active;
+      const needsMetaUpdate =
+        matched.jabatan !== saved.jabatan ||
+        matched.seksi !== saved.section ||
+        matched.name !== saved.name;
+      if (!needsPromotion && !needsMetaUpdate) {
+        return { users, changed: false };
+      }
+      const nextUsers = users.map((u, idx) =>
+        idx === matchIdx
+          ? {
+              ...u,
+              name: saved.name,
+              role: 'SUPER_ADMIN' as UserRole,
+              jabatan: saved.jabatan,
+              seksi: saved.section,
+              active: true,
+            }
+          : u
+      );
+      return {
+        users: nextUsers,
+        changed: true,
+        sync: needsPromotion
+          ? { userId: matched.id, username: matched.username, action: 'PROMOTED' }
+          : undefined,
+      };
+    }
+
+    const username = buildUniqueUsername(saved.name, saved.nik, users);
+    const defaultPassword = 'demo123';
+    const createdUser: User = {
+      id: `usr-emp-${saved.id}`,
+      username,
+      email: `${username}@ajinomoto.co.id`,
+      password: defaultPassword,
+      name: saved.name,
+      role: 'SUPER_ADMIN',
+      jabatan: saved.jabatan,
+      seksi: saved.section,
+      avatarInitials: buildAvatarInitials(saved.name),
+      savedSignatureDataUrl: createDemoSignatureSvg(saved.name, '#111827'),
+      active: true,
+    };
+    return {
+      users: [...users, createdUser],
+      changed: true,
+      sync: {
+        userId: createdUser.id,
+        username: createdUser.username,
+        action: 'CREATED',
+        defaultPassword,
+      },
+    };
+  }
+
+  // Jika sebelumnya Super Admin (ADM) lalu diturunkan jabatannya atau dinonaktifkan
+  if (wasSuperAdmin && matchIdx >= 0) {
+    const matched = users[matchIdx];
+    if (matched.id !== 'usr-admin' && matched.role === 'SUPER_ADMIN') {
+      const otherActiveSuperAdmins = users.filter(
+        (u) => u.id !== matched.id && u.role === 'SUPER_ADMIN' && u.active
+      );
+      if (otherActiveSuperAdmins.length > 0) {
+        const nextRole = inferNonSuperAdminRole(saved.jabatan);
+        const nextActive =
+          matched.id.startsWith('usr-emp-') && !saved.active ? false : matched.active;
+        const nextUsers = users.map((u, idx) =>
+          idx === matchIdx
+            ? {
+                ...u,
+                role: nextRole,
+                jabatan: saved.jabatan || u.jabatan,
+                seksi: saved.section,
+                active: nextActive,
+              }
+            : u
+        );
+        return {
+          users: nextUsers,
+          changed: true,
+          sync: { userId: matched.id, username: matched.username, action: 'DEMOTED' },
+        };
+      }
+    }
+  }
+
+  return { users, changed: false };
+}
 
 export interface SupabaseSyncStatus {
   state: 'idle' | 'syncing' | 'synced' | 'error';
@@ -198,12 +388,21 @@ interface SupplyHubContextValue {
   upsertEmployee: (
     emp: Omit<HrEmployee, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
     actor: User
-  ) => { ok: boolean; employee?: HrEmployee; error?: string };
+  ) => {
+    ok: boolean;
+    employee?: HrEmployee;
+    error?: string;
+    superAdminSync?: {
+      username: string;
+      action: 'PROMOTED' | 'CREATED' | 'DEMOTED';
+      defaultPassword?: string;
+    };
+  };
   deleteEmployee: (id: string, actor: User) => void;
   importEmployeesBatch: (
     rows: Array<{ nik: string; name: string; section: HrSection; jabatan: string }>,
     actor: User
-  ) => { added: number; updated: number };
+  ) => { added: number; updated: number; superAdminSynced: number };
   createItemRequest: (req: Omit<ItemRequest, 'id' | 'status'>, actor?: User) => ItemRequest;
   processItemRequest: (
     reqId: string,
@@ -3277,7 +3476,16 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     (
       emp: Omit<HrEmployee, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
       actor: User
-    ): { ok: boolean; employee?: HrEmployee; error?: string } => {
+    ): {
+      ok: boolean;
+      employee?: HrEmployee;
+      error?: string;
+      superAdminSync?: {
+        username: string;
+        action: 'PROMOTED' | 'CREATED' | 'DEMOTED';
+        defaultPassword?: string;
+      };
+    } => {
       const cleanName = emp.name.trim();
       const cleanNik = emp.nik.trim().toUpperCase();
       if (!cleanName) {
@@ -3319,29 +3527,63 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             updatedAt: now,
           };
 
+      let superAdminSyncResult: SuperAdminSyncResult['sync'];
+
       commit((prev) => {
         const list = prev.employees || [];
         const nextList = existing
           ? list.map((e) => (e.id === saved.id ? saved : e))
           : [saved, ...list];
-        return {
-          ...prev,
-          employees: nextList,
-          auditLogs: [
+        const userSync = syncSuperAdminUserForEmployee(prev.users, saved, existing);
+        superAdminSyncResult = userSync.sync;
+
+        const nextAudits: AuditLogEntry[] = [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: existing ? 'UPDATE' : 'CREATE',
+            objectType: 'Karyawan Dept. HR',
+            objectLabel: `${saved.name}${saved.nik ? ` (${saved.nik})` : ''} · ${saved.section}`,
+          }),
+        ];
+        if (userSync.sync) {
+          nextAudits.unshift(
             makeAudit({
               userId: actor.id,
               userName: actor.name,
               userRole: actor.role,
-              action: existing ? 'UPDATE' : 'CREATE',
-              objectType: 'Karyawan Dept. HR',
-              objectLabel: `${saved.name}${saved.nik ? ` (${saved.nik})` : ''} · ${saved.section}`,
-            }),
-            ...prev.auditLogs,
-          ],
+              action: 'UPDATE',
+              objectType: 'Hak Akses Super Admin',
+              objectLabel:
+                userSync.sync.action === 'CREATED'
+                  ? `Akun Super Admin baru dibuat untuk ${saved.name} (@${userSync.sync.username})`
+                  : userSync.sync.action === 'PROMOTED'
+                  ? `Kewenangan penuh Super Admin diaktifkan untuk ${saved.name} (@${userSync.sync.username})`
+                  : `Kewenangan Super Admin disesuaikan untuk ${saved.name} (@${userSync.sync.username})`,
+            })
+          );
+        }
+
+        return {
+          ...prev,
+          employees: nextList,
+          users: userSync.users,
+          auditLogs: [...nextAudits, ...prev.auditLogs],
         };
       });
 
-      return { ok: true, employee: saved };
+      return {
+        ok: true,
+        employee: saved,
+        superAdminSync: superAdminSyncResult
+          ? {
+              username: superAdminSyncResult.username,
+              action: superAdminSyncResult.action,
+              defaultPassword: superAdminSyncResult.defaultPassword,
+            }
+          : undefined,
+      };
     },
     [commit, store.employees]
   );
@@ -3373,13 +3615,15 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     (
       rows: Array<{ nik: string; name: string; section: HrSection; jabatan: string }>,
       actor: User
-    ): { added: number; updated: number } => {
+    ): { added: number; updated: number; superAdminSynced: number } => {
       const now = new Date().toISOString();
       let added = 0;
       let updated = 0;
+      let superAdminSynced = 0;
 
       commit((prev) => {
         const list = [...(prev.employees || [])];
+        let nextUsers = prev.users;
         for (const r of rows) {
           const cleanName = r.name.trim();
           if (!cleanName) continue;
@@ -3391,8 +3635,11 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               : e.name.trim().toLowerCase() === cleanName.toLowerCase()
           );
 
+          let savedEmp: HrEmployee;
+          let prevEmp: HrEmployee | undefined;
           if (matchIdx >= 0) {
-            list[matchIdx] = {
+            prevEmp = list[matchIdx];
+            savedEmp = {
               ...list[matchIdx],
               nik: cleanNik || list[matchIdx].nik,
               name: cleanName,
@@ -3401,9 +3648,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               active: true,
               updatedAt: now,
             };
+            list[matchIdx] = savedEmp;
             updated++;
           } else {
-            list.push({
+            savedEmp = {
               id: `emp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
               nik: cleanNik,
               name: cleanName,
@@ -3412,14 +3660,22 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               active: true,
               createdAt: now,
               updatedAt: now,
-            });
+            };
+            list.push(savedEmp);
             added++;
+          }
+
+          const syncRes = syncSuperAdminUserForEmployee(nextUsers, savedEmp, prevEmp);
+          nextUsers = syncRes.users;
+          if (syncRes.sync && (syncRes.sync.action === 'CREATED' || syncRes.sync.action === 'PROMOTED')) {
+            superAdminSynced += 1;
           }
         }
 
         return {
           ...prev,
           employees: list,
+          users: nextUsers,
           auditLogs: [
             makeAudit({
               userId: actor.id,
@@ -3427,17 +3683,54 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               userRole: actor.role,
               action: 'IMPORT',
               objectType: 'Karyawan Dept. HR',
-              objectLabel: `Import ${added} baru, ${updated} diperbarui`,
+              objectLabel: `Import ${added} baru, ${updated} diperbarui${
+                superAdminSynced > 0 ? ` · ${superAdminSynced} Super Admin disinkronkan` : ''
+              }`,
             }),
             ...prev.auditLogs,
           ],
         };
       });
 
-      return { added, updated };
+      return { added, updated, superAdminSynced };
     },
     [commit]
   );
+
+  // Sinkronisasi otomatis satu-arah untuk karyawan aktif yang SUDAH berjabatan Super Admin (ADM)
+  // agar akun sistemnya langsung mendapat hak akses penuh SUPER_ADMIN tanpa perlu edit ulang.
+  useEffect(() => {
+    const activeSuperAdminEmployees = (store.employees || []).filter(
+      (e) => e.active && isSuperAdminJobTitle(e.jabatan)
+    );
+    if (activeSuperAdminEmployees.length === 0) return;
+
+    const needsSync = activeSuperAdminEmployees.some((emp) => {
+      const idx = findMatchingUserForEmployee(store.users, emp);
+      if (idx < 0) return true;
+      const u = store.users[idx];
+      return u.role !== 'SUPER_ADMIN' || !u.active;
+    });
+    if (!needsSync) return;
+
+    commit((prev) => {
+      let nextUsers = prev.users;
+      let anyChanged = false;
+      for (const emp of prev.employees || []) {
+        if (!emp.active || !isSuperAdminJobTitle(emp.jabatan)) continue;
+        const res = syncSuperAdminUserForEmployee(nextUsers, emp);
+        if (res.changed) {
+          nextUsers = res.users;
+          anyChanged = true;
+        }
+      }
+      if (!anyChanged) return prev;
+      return {
+        ...prev,
+        users: nextUsers,
+      };
+    });
+  }, [commit, store.employees, store.users]);
 
   const createItemRequest = useCallback(
     (req: Omit<ItemRequest, 'id' | 'status'>, actor?: User): ItemRequest => {
