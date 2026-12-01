@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Check, Pencil, PenTool, RotateCcw, X } from 'lucide-react';
-import type { MonthlyReport, ReportCheckRow, SignatureSlot } from '../../types';
+import type { MonthlyReport, ReportCheckRow, ReportInventoryRow, SignatureSlot } from '../../types';
 import { formatDateTimeIndo } from '../../utils/format';
 import { resolveCheckRowRemark } from '../../utils/reportRemarks';
 
@@ -13,9 +13,14 @@ interface A3ReportDocumentProps {
   canQuickEditNotes?: boolean;
   currentUserId?: string;
   isSuperAdmin?: boolean;
+  locations?: string[];
   onEditCheckRow?: (
     itemId: string,
     patch: Partial<Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes' | 'notesManual'>>
+  ) => void;
+  onEditInventoryRow?: (
+    inventoryId: string,
+    patch: Partial<Pick<ReportInventoryRow, 'qty' | 'location' | 'condition' | 'notes'>>
   ) => void;
   onEditPlaceDate?: (val: string) => void;
   onClickSignSlot?: (groupId: string, slot: SignatureSlot) => void;
@@ -29,12 +34,16 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
   canQuickEditNotes = false,
   currentUserId,
   isSuperAdmin = false,
+  locations = [],
   onEditCheckRow,
+  onEditInventoryRow,
   onEditPlaceDate,
   onClickSignSlot,
 }) => {
   const [quickEditItemId, setQuickEditItemId] = useState<string | null>(null);
   const [quickEditDraft, setQuickEditDraft] = useState<string>('');
+  const [quickEditInvId, setQuickEditInvId] = useState<string | null>(null);
+  const [quickEditInvDraft, setQuickEditInvDraft] = useState<string>('');
 
   // Group checkRows by kategori preserving order for exact rowspan merge like PDF
   const groupedCheckRows = useMemo(() => {
@@ -408,6 +417,13 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
       ) : (
         /* Tabel Inventaris Overhead */
         <div>
+          {editable && !report.locked && locations.length > 0 && (
+            <datalist id="a3-inventory-locations">
+              {locations.map((loc) => (
+                <option key={loc} value={loc} />
+              ))}
+            </datalist>
+          )}
           <table className="w-full border-collapse border border-black text-[11px] leading-tight">
             <thead>
               <tr className="bg-[#F3F4F6] text-black font-bold text-center">
@@ -419,7 +435,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                 <th rowSpan={2} className="border border-black px-2 py-1.5 w-14">UOM</th>
                 <th rowSpan={2} className="border border-black px-2 py-1.5 w-40">Lokasi Simpan</th>
                 <th colSpan={2} className="border border-black px-2 py-1">Kondisi</th>
-                <th rowSpan={2} className="border border-black px-2 py-1.5 min-w-[140px]">Keterangan</th>
+                <th rowSpan={2} className="border border-black px-2 py-1.5 min-w-[165px]">Keterangan</th>
               </tr>
               <tr className="bg-[#F3F4F6] text-black font-bold text-center">
                 <th className="border border-black px-2 py-1 w-16">Bagus</th>
@@ -427,36 +443,207 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
               </tr>
             </thead>
             <tbody>
-              {(report.inventoryRows || []).map((row, idx) => (
-                <tr key={row.inventoryId} className="bg-white">
-                  <td className="border border-black px-2 py-1 text-center tabular-nums">
-                    {idx + 1}
-                  </td>
-                  <td className="border border-black px-2 py-1 text-center">{row.kategori}</td>
-                  <td className="border border-black px-2 py-1 text-center font-mono-num font-semibold">
-                    {row.partId}
-                  </td>
-                  <td className="border border-black px-2 py-1 text-left">{row.itemName}</td>
-                  <td className="border border-black px-2 py-1 text-center tabular-nums">{row.qty}</td>
-                  <td className="border border-black px-2 py-1 text-center">{row.uom}</td>
-                  <td className="border border-black px-2 py-1 text-left">{row.location}</td>
-                  <td className="border border-black px-2 py-1 text-center">
-                    <span className="inline-flex items-center justify-center w-4 h-4 border border-black bg-black text-white text-[10px]">
-                      {row.condition === 'BAGUS' ? <Check className="w-3 h-3" /> : null}
-                    </span>
-                  </td>
-                  <td className="border border-black px-2 py-1 text-center">
-                    <span
-                      className={`inline-flex items-center justify-center w-4 h-4 border border-black ${
-                        row.condition === 'RUSAK' ? 'bg-red-700 text-white' : 'bg-white'
-                      }`}
-                    >
-                      {row.condition === 'RUSAK' ? <Check className="w-3 h-3" /> : null}
-                    </span>
-                  </td>
-                  <td className="border border-black px-2 py-1 text-left">{row.notes}</td>
-                </tr>
-              ))}
+              {(report.inventoryRows || []).map((row, idx) => {
+                const isEditableInv = editable && !report.locked && Boolean(onEditInventoryRow);
+                const isQuickEditingInv =
+                  !editable &&
+                  canQuickEditNotes &&
+                  !report.locked &&
+                  quickEditInvId === row.inventoryId &&
+                  Boolean(onEditInventoryRow);
+                return (
+                  <tr
+                    key={row.inventoryId}
+                    className={row.condition === 'RUSAK' ? 'bg-red-50/70' : 'bg-white'}
+                  >
+                    <td className="border border-black px-2 py-1 text-center tabular-nums">
+                      {idx + 1}
+                    </td>
+                    <td className="border border-black px-2 py-1 text-center">{row.kategori}</td>
+                    <td className="border border-black px-2 py-1 text-center font-mono-num font-semibold">
+                      {row.partId}
+                    </td>
+                    <td className="border border-black px-2 py-1 text-left">{row.itemName}</td>
+                    <td className="border border-black px-2 py-1 text-center tabular-nums">
+                      {isEditableInv && onEditInventoryRow ? (
+                        <input
+                          type="number"
+                          min={0}
+                          value={row.qty}
+                          onChange={(e) =>
+                            onEditInventoryRow(row.inventoryId, {
+                              qty: Math.max(0, Number(e.target.value)),
+                            })
+                          }
+                          className="w-12 text-center bg-amber-50 border border-amber-300 rounded px-0.5 py-0.5 text-[10.5px]"
+                        />
+                      ) : (
+                        row.qty
+                      )}
+                    </td>
+                    <td className="border border-black px-2 py-1 text-center">{row.uom}</td>
+                    <td className="border border-black px-2 py-1 text-left">
+                      {isEditableInv && onEditInventoryRow ? (
+                        <input
+                          type="text"
+                          list={locations.length > 0 ? 'a3-inventory-locations' : undefined}
+                          value={row.location}
+                          onChange={(e) =>
+                            onEditInventoryRow(row.inventoryId, { location: e.target.value })
+                          }
+                          className="w-full bg-amber-50 border border-amber-300 rounded px-1 py-0.5 text-[10.5px]"
+                        />
+                      ) : (
+                        row.location
+                      )}
+                    </td>
+                    <td className="border border-black px-2 py-1 text-center">
+                      {isEditableInv && onEditInventoryRow ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onEditInventoryRow(row.inventoryId, { condition: 'BAGUS' })
+                          }
+                          title="Tandai kondisi Bagus"
+                          className={`inline-flex items-center justify-center w-4 h-4 border border-black cursor-pointer transition ${
+                            row.condition === 'BAGUS'
+                              ? 'bg-black text-white'
+                              : 'bg-amber-50 hover:bg-neutral-200'
+                          }`}
+                        >
+                          {row.condition === 'BAGUS' ? <Check className="w-3 h-3" /> : null}
+                        </button>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center justify-center w-4 h-4 border border-black text-[10px] ${
+                            row.condition === 'BAGUS' ? 'bg-black text-white' : 'bg-white'
+                          }`}
+                        >
+                          {row.condition === 'BAGUS' ? <Check className="w-3 h-3" /> : null}
+                        </span>
+                      )}
+                    </td>
+                    <td className="border border-black px-2 py-1 text-center">
+                      {isEditableInv && onEditInventoryRow ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onEditInventoryRow(row.inventoryId, { condition: 'RUSAK' })
+                          }
+                          title="Tandai kondisi Rusak"
+                          className={`inline-flex items-center justify-center w-4 h-4 border border-black cursor-pointer transition ${
+                            row.condition === 'RUSAK'
+                              ? 'bg-red-700 text-white'
+                              : 'bg-amber-50 hover:bg-red-100'
+                          }`}
+                        >
+                          {row.condition === 'RUSAK' ? <Check className="w-3 h-3" /> : null}
+                        </button>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center justify-center w-4 h-4 border border-black ${
+                            row.condition === 'RUSAK' ? 'bg-red-700 text-white' : 'bg-white'
+                          }`}
+                        >
+                          {row.condition === 'RUSAK' ? <Check className="w-3 h-3" /> : null}
+                        </span>
+                      )}
+                    </td>
+                    <td className="border border-black px-2 py-1 text-left group/invnote">
+                      {isEditableInv && onEditInventoryRow ? (
+                        <input
+                          type="text"
+                          value={row.notes}
+                          placeholder="Tambahkan keterangan bulanan..."
+                          onChange={(e) =>
+                            onEditInventoryRow(row.inventoryId, { notes: e.target.value })
+                          }
+                          className="w-full bg-amber-50 border border-amber-300 rounded px-1 py-0.5 text-[10.5px]"
+                        />
+                      ) : isQuickEditingInv && onEditInventoryRow ? (
+                        <div className="no-print flex items-center gap-1">
+                          <input
+                            type="text"
+                            autoFocus
+                            value={quickEditInvDraft}
+                            onChange={(e) => setQuickEditInvDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                onEditInventoryRow(row.inventoryId, {
+                                  notes: quickEditInvDraft.trim(),
+                                });
+                                setQuickEditInvId(null);
+                              } else if (e.key === 'Escape') {
+                                setQuickEditInvId(null);
+                              }
+                            }}
+                            className="flex-1 min-w-0 bg-amber-50 border border-amber-400 rounded px-1 py-0.5 text-[10.5px] text-black focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onEditInventoryRow(row.inventoryId, {
+                                notes: quickEditInvDraft.trim(),
+                              });
+                              setQuickEditInvId(null);
+                            }}
+                            title="Simpan Keterangan"
+                            className="p-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQuickEditInvId(null)}
+                            title="Batal"
+                            className="p-0.5 rounded border border-neutral-300 bg-white text-neutral-600 hover:bg-neutral-100 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            onClick={() => {
+                              if (canQuickEditNotes && !report.locked && onEditInventoryRow) {
+                                setQuickEditInvId(row.inventoryId);
+                                setQuickEditInvDraft(row.notes || '');
+                              }
+                            }}
+                            className={`${
+                              row.condition === 'RUSAK' ? 'text-[#B91C1C] font-medium' : ''
+                            } ${
+                              canQuickEditNotes && !report.locked && onEditInventoryRow
+                                ? 'cursor-pointer hover:underline decoration-dotted underline-offset-2'
+                                : ''
+                            }`}
+                          >
+                            {row.notes || (
+                              <span className="no-print text-neutral-400 italic text-[10px]">
+                                {canQuickEditNotes && !report.locked ? 'Klik untuk catat...' : ''}
+                              </span>
+                            )}
+                          </span>
+                          {canQuickEditNotes && !report.locked && onEditInventoryRow && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuickEditInvId(row.inventoryId);
+                                setQuickEditInvDraft(row.notes || '');
+                              }}
+                              title="Edit Keterangan"
+                              className="no-print opacity-0 group-hover/invnote:opacity-100 transition p-0.5 rounded text-neutral-500 hover:text-black hover:bg-neutral-200 cursor-pointer shrink-0"
+                            >
+                              <Pencil className="w-2.5 h-2.5" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           <p className="text-[10px] text-neutral-700 mt-1.5">

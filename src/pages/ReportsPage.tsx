@@ -87,6 +87,7 @@ export const ReportsPage: React.FC = () => {
     createMonthlyReport,
     updateReportPlaceDate,
     updateReportCheckRow,
+    updateReportInventoryRow,
     recalculateReportRemarks,
     duplicateReportCustom,
     deleteMonthlyReport,
@@ -190,10 +191,21 @@ export const ReportsPage: React.FC = () => {
   const [remarkSchemeOpen, setRemarkSchemeOpen] = useState(false);
 
   // Confirm reset signatures dialog when editing after signing
-  const [pendingRowEdit, setPendingRowEdit] = useState<{
-    itemId: string;
-    patch: Partial<Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes' | 'notesManual'>>;
-  } | null>(null);
+  const [pendingRowEdit, setPendingRowEdit] = useState<
+    | {
+        kind: 'CHECK';
+        itemId: string;
+        patch: Partial<
+          Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes' | 'notesManual'>
+        >;
+      }
+    | {
+        kind: 'INVENTORY';
+        inventoryId: string;
+        patch: Partial<Pick<ReportInventoryRow, 'qty' | 'location' | 'condition' | 'notes'>>;
+      }
+    | null
+  >(null);
 
   // Signing modal
   const [signTarget, setSignTarget] = useState<{ groupId: string; slot: SignatureSlot; groupLabel: string } | null>(
@@ -406,10 +418,15 @@ export const ReportsPage: React.FC = () => {
     toast(
       tr('Laporan bulanan baru dibuat', 'New monthly report created'),
       'success',
-      tr(
-        'Stok Awal & Minimum Stok otomatis disinkronkan dari laporan Final sebelumnya dan Master Item.',
-        'Opening Stock & Minimum Stock are automatically synced from the previous Final report and Master Items.'
-      )
+      newJenis === 'INVENTARIS_OVERHEAD'
+        ? tr(
+            'Data aset & ringkasan mutasi bulan berjalan otomatis ditarik dari Master Inventaris Overhead.',
+            'Asset records & monthly mutation summary are automatically pulled from Master Overhead Inventory.'
+          )
+        : tr(
+            'Stok Awal & Minimum Stok otomatis disinkronkan dari laporan Final sebelumnya dan Master Item.',
+            'Opening Stock & Minimum Stock are automatically synced from the previous Final report and Master Items.'
+          )
     );
   };
 
@@ -447,10 +464,15 @@ export const ReportsPage: React.FC = () => {
         ),
         'success',
         dupMode === 'ROLLOVER_NEXT'
-          ? tr(
-              'Stock Akhir sumber menjadi Stok Awal periode tujuan + Minimum Stok terbaru dari Master Item.',
-              'Source closing stock became opening stock + latest Minimum Stock from Master Items.'
-            )
+          ? duplicateTarget.jenis === 'INVENTARIS_OVERHEAD'
+            ? tr(
+                'Data aset terbaru & mutasi periode tujuan otomatis ditarik dari Master Inventaris Overhead.',
+                'Latest asset data & target period mutations were pulled from Master Overhead Inventory.'
+              )
+            : tr(
+                'Stock Akhir sumber menjadi Stok Awal periode tujuan + Minimum Stok terbaru dari Master Item.',
+                'Source closing stock became opening stock + latest Minimum Stock from Master Items.'
+              )
           : tr(
               'Seluruh baris dan angka laporan berhasil disalin sebagai Draft baru.',
               'All report rows and numbers were cloned as a new Draft.'
@@ -492,19 +514,38 @@ export const ReportsPage: React.FC = () => {
       toast(tr('Gagal sinkronisasi Master', 'Master sync failed'), 'error', res.error);
       return;
     }
+    const isInv = report.jenis === 'INVENTARIS_OVERHEAD';
     if (res.updatedCount === 0 && res.addedCount === 0) {
       toast(
-        tr('Laporan sudah sesuai dengan Master Item terbaru', 'Report is already up to date with Master Items'),
+        isInv
+          ? tr(
+              'Laporan sudah sesuai dengan Master Inventaris Overhead terbaru',
+              'Report is already up to date with Master Overhead Inventory'
+            )
+          : tr(
+              'Laporan sudah sesuai dengan Master Item terbaru',
+              'Report is already up to date with Master Items'
+            ),
         'info'
       );
     } else {
       toast(
-        tr('Laporan disinkronkan dengan Master Item', 'Report synced with Master Items'),
+        isInv
+          ? tr(
+              'Laporan disinkronkan dengan Master Inventaris Overhead',
+              'Report synced with Master Overhead Inventory'
+            )
+          : tr('Laporan disinkronkan dengan Master Item', 'Report synced with Master Items'),
         'success',
-        tr(
-          `${res.updatedCount} item diperbarui (termasuk Minimum Stok & lokasi), ${res.addedCount} item baru ditambahkan.`,
-          `${res.updatedCount} items updated (including Min. Stock & location), ${res.addedCount} new items added.`
-        )
+        isInv
+          ? tr(
+              `${res.updatedCount} aset diperbarui (QTY, lokasi, kondisi & mutasi bulan ini), ${res.addedCount} aset baru ditambahkan.`,
+              `${res.updatedCount} assets updated (QTY, location, condition & monthly mutations), ${res.addedCount} new assets added.`
+            )
+          : tr(
+              `${res.updatedCount} item diperbarui (termasuk Minimum Stok & lokasi), ${res.addedCount} item baru ditambahkan.`,
+              `${res.updatedCount} items updated (including Min. Stock & location), ${res.addedCount} new items added.`
+            )
       );
     }
   };
@@ -641,7 +682,21 @@ export const ReportsPage: React.FC = () => {
     if (!user || !report) return;
     const res = updateReportCheckRow(report.id, itemId, patch, user, false);
     if (res.requiresSignatureResetConfirm) {
-      setPendingRowEdit({ itemId, patch });
+      setPendingRowEdit({ kind: 'CHECK', itemId, patch });
+    }
+  };
+
+  const handleEditInventoryRow = (
+    inventoryId: string,
+    patch: Partial<Pick<ReportInventoryRow, 'qty' | 'location' | 'condition' | 'notes'>>
+  ) => {
+    if (!user || !report) return;
+    const res = updateReportInventoryRow(report.id, inventoryId, patch, user, {
+      syncToMaster: true,
+      confirmResetSignatures: false,
+    });
+    if (res.requiresSignatureResetConfirm) {
+      setPendingRowEdit({ kind: 'INVENTORY', inventoryId, patch });
     }
   };
 
@@ -1033,10 +1088,17 @@ export const ReportsPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleSyncMaster}
-                    title={tr(
-                      'Tarik Minimum Stok, Lokasi, Nama & item aktif terbaru dari Master Item ke laporan draft ini',
-                      'Pull latest Minimum Stock, Location, Name & active items from Master Items into this draft report'
-                    )}
+                    title={
+                      report.jenis === 'INVENTARIS_OVERHEAD'
+                        ? tr(
+                            'Tarik QTY, Lokasi, Kondisi, aset baru & ringkasan mutasi bulan ini dari Master Inventaris Overhead ke laporan draft ini',
+                            'Pull latest QTY, Location, Condition, new assets & monthly mutation summary from Master Overhead Inventory into this draft report'
+                          )
+                        : tr(
+                            'Tarik Minimum Stok, Lokasi, Nama & item aktif terbaru dari Master Item ke laporan draft ini',
+                            'Pull latest Minimum Stock, Location, Name & active items from Master Items into this draft report'
+                          )
+                    }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5 text-theme-primary" />
@@ -1057,7 +1119,7 @@ export const ReportsPage: React.FC = () => {
                     {tr('Skema Keterangan', 'Remark Formula')}
                   </button>
                 )}
-                {canEditOperational && !report.locked && report.jenis !== 'INVENTARIS_OVERHEAD' && (
+                {canEditOperational && !report.locked && (
                   <button
                     type="button"
                     onClick={() => setEditMode((v) => !v)}
@@ -1068,7 +1130,11 @@ export const ReportsPage: React.FC = () => {
                     }`}
                   >
                     <Edit3 className="w-3.5 h-3.5" />
-                    {editMode ? tr('Selesai Ubah Data', 'Done Editing') : tr('Ubah Angka Laporan', 'Edit Report Numbers')}
+                    {editMode
+                      ? tr('Selesai Ubah Data', 'Done Editing')
+                      : report.jenis === 'INVENTARIS_OVERHEAD'
+                      ? tr('Ubah Data Inventaris', 'Edit Inventory Data')
+                      : tr('Ubah Angka Laporan', 'Edit Report Numbers')}
                   </button>
                 )}
                 {canEditOperational && (
@@ -1226,23 +1292,45 @@ export const ReportsPage: React.FC = () => {
           }
         />
       ) : (
-        <div className="print-only-container overflow-x-auto pb-4">
-          <div ref={reportRef}>
-            <A3ReportDocument
-              report={report}
-              instructions={instructions}
-              logoUrl={store.settings.logoUrl}
-              editable={editMode}
-              canQuickEditNotes={canEditOperational}
-              currentUserId={user?.id}
-              isSuperAdmin={isSuperAdmin}
-              onEditCheckRow={handleEditRow}
-              onEditPlaceDate={(val) => user && updateReportPlaceDate(report.id, val, user)}
-              onClickSignSlot={(groupId, slot) => {
-                const grp = report.signatureGroups.find((g) => g.id === groupId);
-                setSignTarget({ groupId, slot, groupLabel: grp?.label || '' });
-              }}
-            />
+        <div className="space-y-3">
+          {editMode && !report.locked && report.jenis === 'INVENTARIS_OVERHEAD' && (
+            <div className="no-print px-4 py-2.5 rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/80 dark:bg-amber-950/25 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong>{tr('Mode Ubah Inventaris Aktif:', 'Inventory Edit Mode Active:')}</strong>{' '}
+                {tr(
+                  'Perubahan QTY, Lokasi, Kondisi (Bagus/Rusak), dan Keterangan di tabel laporan ini otomatis tersinkronisasi 2 arah ke Master Inventaris Overhead & riwayat mutasi bulan berjalan.',
+                  'Edits to QTY, Location, Condition (Good/Damaged), and Notes automatically sync 2-way to Master Overhead Inventory & monthly mutation logs.'
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => setEditMode(false)}
+                className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer"
+              >
+                {tr('Selesai', 'Done')}
+              </button>
+            </div>
+          )}
+          <div className="print-only-container overflow-x-auto pb-4">
+            <div ref={reportRef}>
+              <A3ReportDocument
+                report={report}
+                instructions={instructions}
+                logoUrl={store.settings.logoUrl}
+                editable={editMode}
+                canQuickEditNotes={canEditOperational}
+                currentUserId={user?.id}
+                isSuperAdmin={isSuperAdmin}
+                locations={store.masterData.locations}
+                onEditCheckRow={handleEditRow}
+                onEditInventoryRow={handleEditInventoryRow}
+                onEditPlaceDate={(val) => user && updateReportPlaceDate(report.id, val, user)}
+                onClickSignSlot={(groupId, slot) => {
+                  const grp = report.signatureGroups.find((g) => g.id === groupId);
+                  setSignTarget({ groupId, slot, groupLabel: grp?.label || '' });
+                }}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -1813,10 +1901,15 @@ export const ReportsPage: React.FC = () => {
                     {tr('Rollover Periode Berikutnya (Direkomendasikan)', 'Next Period Rollover (Recommended)')}
                   </div>
                   <div className="text-[11px] text-neutral-500 mt-0.5">
-                    {tr(
-                      'Stock Akhir sumber otomatis menjadi Stok Awal periode tujuan, menarik transaksi bulan tujuan, serta memakai Minimum Stok terbaru dari Master Item.',
-                      'Source closing stock becomes target opening stock, pulls target period transactions, and uses latest Master Item Min. Stock.'
-                    )}
+                    {duplicateTarget.jenis === 'INVENTARIS_OVERHEAD'
+                      ? tr(
+                          'Menarik data aset terbaru (QTY, Lokasi, Kondisi) dari Master Inventaris Overhead beserta ringkasan mutasi yang tercatat di periode tujuan.',
+                          'Pulls latest asset data (QTY, Location, Condition) from Master Overhead Inventory along with mutations recorded in the target period.'
+                        )
+                      : tr(
+                          'Stock Akhir sumber otomatis menjadi Stok Awal periode tujuan, menarik transaksi bulan tujuan, serta memakai Minimum Stok terbaru dari Master Item.',
+                          'Source closing stock becomes target opening stock, pulls target period transactions, and uses latest Master Item Min. Stock.'
+                        )}
                   </div>
                 </div>
               </label>
@@ -2177,7 +2270,23 @@ export const ReportsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  updateReportCheckRow(report.id, pendingRowEdit.itemId, pendingRowEdit.patch, user, true);
+                  if (pendingRowEdit.kind === 'CHECK') {
+                    updateReportCheckRow(
+                      report.id,
+                      pendingRowEdit.itemId,
+                      pendingRowEdit.patch,
+                      user,
+                      true
+                    );
+                  } else {
+                    updateReportInventoryRow(
+                      report.id,
+                      pendingRowEdit.inventoryId,
+                      pendingRowEdit.patch,
+                      user,
+                      { syncToMaster: true, confirmResetSignatures: true }
+                    );
+                  }
                   setPendingRowEdit(null);
                   toast(
                     tr('Data diperbarui & tanda tangan direset ke Draft', 'Data updated & signatures reset to Draft'),

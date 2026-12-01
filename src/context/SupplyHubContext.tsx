@@ -33,7 +33,11 @@ import { supplyHubRepository } from '../repositories';
 import type { DatabaseHealthReport, SyncResult } from '../repositories/types';
 import { deleteDocumentFromStorage, uploadDataUrlToStorage } from '../services/mediaStorageService';
 import { computeDocHash, formatPeriodLong, formatPeriodShort, getNextPeriod, getPrevPeriod } from '../utils/format';
-import { computeAutoCheckRowRemark, isLegacyOrEmptyRemark } from '../utils/reportRemarks';
+import {
+  buildInventoryReportRow,
+  computeAutoCheckRowRemark,
+  isLegacyOrEmptyRemark,
+} from '../utils/reportRemarks';
 import { useLanguage } from './LanguageContext';
 import { useToast } from './ToastContext';
 
@@ -115,6 +119,13 @@ interface SupplyHubContextValue {
     actor: User,
     confirmResetSignatures?: boolean
   ) => { requiresSignatureResetConfirm?: boolean };
+  updateReportInventoryRow: (
+    reportId: string,
+    inventoryId: string,
+    patch: Partial<Pick<ReportInventoryRow, 'qty' | 'location' | 'condition' | 'notes'>>,
+    actor: User,
+    options?: { syncToMaster?: boolean; confirmResetSignatures?: boolean }
+  ) => { requiresSignatureResetConfirm?: boolean };
   recalculateReportRemarks: (
     reportId: string,
     resetManualOverrides: boolean,
@@ -179,8 +190,10 @@ interface SupplyHubContextValue {
     qty: number,
     condition: 'BAGUS' | 'RUSAK',
     note: string,
-    actor: User
+    actor: User,
+    mutationDate?: string
   ) => void;
+  deleteInventoryItem: (inventoryId: string, actor: User) => { ok: boolean; error?: string };
   // Database Karyawan HR & Pengambilan Barang
   upsertEmployee: (
     emp: Omit<HrEmployee, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
@@ -261,6 +274,66 @@ function computeStageFromGroups(groups: SignatureGroup[]): WorkflowStage {
   if (!isGroupDone(dicheck)) return 'DICHECK';
   if (!isGroupDone(mengetahui)) return 'MENGETAHUI';
   return 'FINAL';
+}
+
+function resolveMutationDateForPeriod(period: string, nowIso: string): string {
+  if (period && nowIso.startsWith(period)) {
+    return nowIso.slice(0, 10);
+  }
+  const match = /^(\d{4})-(\d{2})$/.exec(period || '');
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const lastDay = new Date(year, month, 0).getDate();
+    return `${match[1]}-${match[2]}-${String(lastDay).padStart(2, '0')}`;
+  }
+  return nowIso.slice(0, 10);
+}
+
+function syncInventoriesToDraftReports(
+  reports: MonthlyReport[],
+  inventories: OverheadInventoryItem[],
+  nowIso: string,
+  excludeReportId?: string
+): MonthlyReport[] {
+  return reports.map((rep) => {
+    if (rep.id === excludeReportId) return rep;
+    if (rep.jenis !== 'INVENTARIS_OVERHEAD' || rep.locked || rep.status !== 'DRAFT') return rep;
+    const hasAnySignature = rep.signatureGroups.some((g) =>
+      g.slots.some((s) => s.status === 'SIGNED')
+    );
+    if (hasAnySignature) return rep;
+
+    const prevById = new Map((rep.inventoryRows || []).map((row) => [row.inventoryId, row]));
+    const nextRows = inventories.map((inv) =>
+      buildInventoryReportRow(inv, rep.period, prevById.get(inv.id))
+    );
+    const unchanged =
+      (rep.inventoryRows || []).length === nextRows.length &&
+      nextRows.every((nr, idx) => {
+        const pr = rep.inventoryRows?.[idx];
+        return (
+          pr &&
+          pr.inventoryId === nr.inventoryId &&
+          pr.kategori === nr.kategori &&
+          pr.partId === nr.partId &&
+          pr.itemName === nr.itemName &&
+          pr.qty === nr.qty &&
+          pr.uom === nr.uom &&
+          pr.location === nr.location &&
+          pr.condition === nr.condition &&
+          pr.notes === nr.notes
+        );
+      });
+    if (unchanged) return rep;
+
+    return {
+      ...rep,
+      inventoryRows: nextRows,
+      docHash: computeDocHash(JSON.stringify({ id: rep.documentId, nextRows })),
+      updatedAt: nowIso,
+    };
+  });
 }
 
 export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -1489,17 +1562,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       let inventoryRows: ReportInventoryRow[] | undefined;
 
       if (jenis === 'INVENTARIS_OVERHEAD') {
-        inventoryRows = store.inventories.map((inv) => ({
-          inventoryId: inv.id,
-          kategori: inv.kategori,
-          partId: inv.partId,
-          itemName: inv.itemName,
-          qty: inv.qty,
-          uom: inv.uom,
-          location: inv.location,
-          condition: inv.condition,
-          notes: inv.notes,
-        }));
+        inventoryRows = store.inventories.map((inv) => buildInventoryReportRow(inv, period));
       } else {
         const itemsOfType = store.items.filter((i) => !i.archived && i.jenis === jenis);
         checkRows = itemsOfType.map((item) => {
@@ -1722,6 +1785,154 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [commit, store.reports]
   );
 
+  const updateReportInventoryRow = useCallback(
+    (
+      reportId: string,
+      inventoryId: string,
+      patch: Partial<Pick<ReportInventoryRow, 'qty' | 'location' | 'condition' | 'notes'>>,
+      actor: User,
+      options?: { syncToMaster?: boolean; confirmResetSignatures?: boolean }
+    ): { requiresSignatureResetConfirm?: boolean } => {
+      const rep = store.reports.find((r) => r.id === reportId);
+      if (!rep || rep.locked || rep.jenis !== 'INVENTARIS_OVERHEAD' || !rep.inventoryRows) {
+        return {};
+      }
+
+      const hasAnySignature = rep.signatureGroups.some((g) =>
+        g.slots.some((s) => s.status === 'SIGNED')
+      );
+      if (hasAnySignature && !options?.confirmResetSignatures) {
+        return { requiresSignatureResetConfirm: true };
+      }
+
+      const syncToMaster = options?.syncToMaster !== false;
+      const now = new Date().toISOString();
+      const mutDate = resolveMutationDateForPeriod(rep.period, now);
+
+      commit((prev) => {
+        let targetPartLabel = inventoryId;
+        const nextInventories = syncToMaster
+          ? prev.inventories.map((inv) => {
+              if (inv.id !== inventoryId) return inv;
+              targetPartLabel = `${inv.partId} — ${inv.itemName}`;
+              const nextQty =
+                patch.qty !== undefined ? Math.max(0, Number(patch.qty) || 0) : inv.qty;
+              const nextCondition = patch.condition ?? inv.condition;
+              const nextLocation = patch.location !== undefined ? patch.location : inv.location;
+              const nextNotes = patch.notes !== undefined ? patch.notes : inv.notes;
+
+              const qtyDiff = nextQty - inv.qty;
+              const condChanged = nextCondition !== inv.condition;
+              const nextMutations = [...inv.mutations];
+
+              if (qtyDiff !== 0 || condChanged) {
+                const mutType: 'IN' | 'OUT' | 'KONDISI' =
+                  qtyDiff > 0 ? 'IN' : qtyDiff < 0 ? 'OUT' : 'KONDISI';
+                nextMutations.unshift({
+                  id: `mut-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  date: mutDate,
+                  type: mutType,
+                  qty: Math.abs(qtyDiff),
+                  note:
+                    mutType === 'KONDISI'
+                      ? `Update kondisi ke ${nextCondition} via Laporan ${rep.periodLabel}`
+                      : `Penyesuaian QTY (${qtyDiff > 0 ? `+${qtyDiff}` : qtyDiff}) via Laporan ${rep.periodLabel}`,
+                  byName: actor.name,
+                });
+              }
+
+              return {
+                ...inv,
+                qty: nextQty,
+                condition: nextCondition,
+                location: nextLocation,
+                notes: nextNotes,
+                mutations: nextMutations,
+                updatedAt: now,
+              };
+            })
+          : prev.inventories;
+
+        const patchedReports = prev.reports.map((r) => {
+          if (r.id !== reportId || !r.inventoryRows) return r;
+          const nextRows = r.inventoryRows.map((row) => {
+            if (row.inventoryId !== inventoryId) return row;
+            targetPartLabel = `${row.partId} — ${row.itemName}`;
+            return {
+              ...row,
+              qty: patch.qty !== undefined ? Math.max(0, Number(patch.qty) || 0) : row.qty,
+              location: patch.location !== undefined ? patch.location : row.location,
+              condition: patch.condition ?? row.condition,
+              notes: patch.notes !== undefined ? patch.notes : row.notes,
+            };
+          });
+          const nextGroups: SignatureGroup[] = hasAnySignature
+            ? r.signatureGroups.map((g) => ({
+                ...g,
+                slots: g.slots.map((s) => ({
+                  ...s,
+                  status: 'PENDING',
+                  signedByUserId: undefined,
+                  signedByName: undefined,
+                  signedAt: undefined,
+                  signatureImageUrl: undefined,
+                })),
+              }))
+            : r.signatureGroups;
+          return {
+            ...r,
+            inventoryRows: nextRows,
+            signatureGroups: nextGroups,
+            status: hasAnySignature ? 'DRAFT' : r.status,
+            version: r.version + 1,
+            versions: [
+              {
+                version: r.version + 1,
+                savedAt: now,
+                savedBy: actor.name,
+                note: hasAnySignature
+                  ? `Perubahan aset ${targetPartLabel} pasca TTD (tanda tangan direset)`
+                  : `Pembaruan baris inventaris (${targetPartLabel})${syncToMaster ? ' · sinkron Master' : ''}`,
+              },
+              ...r.versions,
+            ],
+            docHash: computeDocHash(JSON.stringify({ id: r.documentId, nextRows })),
+            updatedAt: now,
+          };
+        });
+
+        const finalReports = syncToMaster
+          ? syncInventoriesToDraftReports(patchedReports, nextInventories, now, reportId)
+          : patchedReports;
+
+        return {
+          ...prev,
+          inventories: nextInventories,
+          reports: finalReports,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'UPDATE',
+              objectType: 'Baris Laporan Inventaris',
+              objectLabel: `${rep.documentId} · ${targetPartLabel}`,
+              newValue: hasAnySignature
+                ? 'Data inventaris diubah & tanda tangan direset'
+                : syncToMaster
+                ? 'Data inventaris diperbarui & disinkronkan ke Master'
+                : 'Data baris inventaris diperbarui',
+            }),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+
+      return {};
+    },
+    [commit, store.reports]
+  );
+
   const duplicateReportToNextMonth = useCallback(
     (reportId: string, actor: User): MonthlyReport | null => {
       const src = store.reports.find((r) => r.id === reportId);
@@ -1775,7 +1986,14 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       let inventoryRows: ReportInventoryRow[] | undefined;
 
       if (src.jenis === 'INVENTARIS_OVERHEAD') {
-        inventoryRows = (src.inventoryRows || []).map((row) => ({ ...row }));
+        if (copyMode === 'EXACT_COPY') {
+          inventoryRows = (src.inventoryRows || []).map((row) => ({ ...row }));
+        } else {
+          // ROLLOVER_NEXT: pull latest Master Overhead Inventory + mutations recorded in targetPeriod
+          inventoryRows = store.inventories.map((inv) =>
+            buildInventoryReportRow(inv, targetPeriod)
+          );
+        }
       } else if (copyMode === 'EXACT_COPY') {
         checkRows = (src.checkRows || []).map((row) => {
           const master = itemById.get(row.itemId);
@@ -1890,7 +2108,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       return duplicated;
     },
-    [commit, store.items, store.reports, store.templates, store.transactions]
+    [commit, store.inventories, store.items, store.reports, store.templates, store.transactions]
   );
 
   const deleteMonthlyReport = useCallback(
@@ -1949,56 +2167,75 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       let addedCount = 0;
 
       if (rep.jenis === 'INVENTARIS_OVERHEAD') {
-        const nextInvRows: ReportInventoryRow[] = store.inventories.map((inv) => ({
-          inventoryId: inv.id,
-          kategori: inv.kategori,
-          partId: inv.partId,
-          itemName: inv.itemName,
-          qty: inv.qty,
-          uom: inv.uom,
-          location: inv.location,
-          condition: inv.condition,
-          notes: inv.notes,
-        }));
-        updatedCount = nextInvRows.length;
+        const prevById = new Map((rep.inventoryRows || []).map((row) => [row.inventoryId, row]));
+        const nextInvRows: ReportInventoryRow[] = store.inventories.map((inv) => {
+          const prevRow = prevById.get(inv.id);
+          const built = buildInventoryReportRow(inv, rep.period, prevRow);
+          if (!prevRow) {
+            addedCount += 1;
+          } else if (
+            prevRow.kategori !== built.kategori ||
+            prevRow.partId !== built.partId ||
+            prevRow.itemName !== built.itemName ||
+            prevRow.qty !== built.qty ||
+            prevRow.uom !== built.uom ||
+            prevRow.location !== built.location ||
+            prevRow.condition !== built.condition ||
+            prevRow.notes !== built.notes
+          ) {
+            updatedCount += 1;
+          }
+          return built;
+        });
 
-        commit((prev) => ({
-          ...prev,
-          reports: prev.reports.map((r) =>
-            r.id === reportId
-              ? {
-                  ...r,
-                  inventoryRows: nextInvRows,
-                  version: r.version + 1,
-                  versions: [
-                    {
-                      version: r.version + 1,
-                      savedAt: now,
-                      savedBy: actor.name,
-                      note: `Sinkronisasi data dari Master Inventaris Overhead (${updatedCount} aset)`,
-                    },
-                    ...r.versions,
-                  ],
-                  docHash: computeDocHash(JSON.stringify({ id: r.documentId, nextInvRows })),
-                  updatedAt: now,
-                }
-              : r
-          ),
-          auditLogs: [
-            makeAudit({
-              userId: actor.id,
-              userName: actor.name,
-              userRole: actor.role,
-              action: 'UPDATE',
-              objectType: 'Sinkron Master Laporan',
-              objectLabel: rep.documentId,
-              newValue: `${updatedCount} aset disinkronkan`,
-            }),
-            ...prev.auditLogs,
-          ],
-        }));
+        const nextIdSet = new Set(nextInvRows.map((r) => r.inventoryId));
+        const removedCount = (rep.inventoryRows || []).filter(
+          (r) => !nextIdSet.has(r.inventoryId)
+        ).length;
 
-        return { ok: true, updatedCount, addedCount: 0 };
+        if (updatedCount > 0 || addedCount > 0 || removedCount > 0) {
+          commit((prev) => ({
+            ...prev,
+            reports: prev.reports.map((r) =>
+              r.id === reportId
+                ? {
+                    ...r,
+                    inventoryRows: nextInvRows,
+                    version: r.version + 1,
+                    versions: [
+                      {
+                        version: r.version + 1,
+                        savedAt: now,
+                        savedBy: actor.name,
+                        note: `Sinkron Master Inventaris Overhead (${updatedCount} diperbarui, ${addedCount} baru${
+                          removedCount > 0 ? `, ${removedCount} dihapus` : ''
+                        })`,
+                      },
+                      ...r.versions,
+                    ],
+                    docHash: computeDocHash(JSON.stringify({ id: r.documentId, nextInvRows })),
+                    updatedAt: now,
+                  }
+                : r
+            ),
+            auditLogs: [
+              makeAudit({
+                userId: actor.id,
+                userName: actor.name,
+                userRole: actor.role,
+                action: 'UPDATE',
+                objectType: 'Sinkron Master Laporan',
+                objectLabel: rep.documentId,
+                newValue: `${updatedCount} aset diperbarui, ${addedCount} aset baru${
+                  removedCount > 0 ? `, ${removedCount} dihapus` : ''
+                }`,
+              }),
+              ...prev.auditLogs,
+            ],
+          }));
+        }
+
+        return { ok: true, updatedCount: updatedCount + removedCount, addedCount };
       }
 
       const activeMasterOfType = store.items.filter(
@@ -2864,13 +3101,36 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const existing = input.id ? store.inventories.find((x) => x.id === input.id) : undefined;
       const partId = existing ? existing.partId : input.partId || getNextPartId(input.prefix);
       const saved: OverheadInventoryItem = existing
-        ? {
-            ...existing,
-            ...input,
-            id: existing.id,
-            partId,
-            updatedAt: now,
-          }
+        ? (() => {
+            const nextQty = Math.max(0, Number(input.qty) || 0);
+            const qtyDiff = nextQty - existing.qty;
+            const condChanged = input.condition !== existing.condition;
+            const nextMutations = [...existing.mutations];
+            if (qtyDiff !== 0 || condChanged) {
+              const mutType: 'IN' | 'OUT' | 'KONDISI' =
+                qtyDiff > 0 ? 'IN' : qtyDiff < 0 ? 'OUT' : 'KONDISI';
+              nextMutations.unshift({
+                id: `mut-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                date: now.slice(0, 10),
+                type: mutType,
+                qty: Math.abs(qtyDiff),
+                note:
+                  mutType === 'KONDISI'
+                    ? `Update kondisi ke ${input.condition}`
+                    : `Pembaruan QTY Master (${existing.qty} → ${nextQty})`,
+                byName: actor.name,
+              });
+            }
+            return {
+              ...existing,
+              ...input,
+              qty: nextQty,
+              id: existing.id,
+              partId,
+              mutations: nextMutations,
+              updatedAt: now,
+            };
+          })()
         : {
             ...input,
             id: `inv-${Date.now()}`,
@@ -2889,23 +3149,28 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             updatedAt: now,
           };
 
-      commit((prev) => ({
-        ...prev,
-        inventories: existing
+      commit((prev) => {
+        const nextInventories = existing
           ? prev.inventories.map((i) => (i.id === saved.id ? saved : i))
-          : [...prev.inventories, saved],
-        auditLogs: [
-          makeAudit({
-            userId: actor.id,
-            userName: actor.name,
-            userRole: actor.role,
-            action: existing ? 'UPDATE' : 'CREATE',
-            objectType: 'Inventaris Overhead',
-            objectLabel: `${saved.partId} — ${saved.itemName}`,
-          }),
-          ...prev.auditLogs,
-        ],
-      }));
+          : [...prev.inventories, saved];
+        const nextReports = syncInventoriesToDraftReports(prev.reports, nextInventories, now);
+        return {
+          ...prev,
+          inventories: nextInventories,
+          reports: nextReports,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: existing ? 'UPDATE' : 'CREATE',
+              objectType: 'Inventaris Overhead',
+              objectLabel: `${saved.partId} — ${saved.itemName}`,
+            }),
+            ...prev.auditLogs,
+          ],
+        };
+      });
       return saved;
     },
     [commit, getNextPartId, store.inventories]
@@ -2918,12 +3183,17 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       qty: number,
       condition: 'BAGUS' | 'RUSAK',
       note: string,
-      actor: User
+      actor: User,
+      mutationDate?: string
     ) => {
       const now = new Date().toISOString();
-      commit((prev) => ({
-        ...prev,
-        inventories: prev.inventories.map((inv) => {
+      const effectiveDate =
+        mutationDate && /^\d{4}-\d{2}-\d{2}$/.test(mutationDate)
+          ? mutationDate
+          : now.slice(0, 10);
+
+      commit((prev) => {
+        const nextInventories = prev.inventories.map((inv) => {
           if (inv.id !== inventoryId) return inv;
           const nextQty =
             type === 'IN' ? inv.qty + qty : type === 'OUT' ? Math.max(0, inv.qty - qty) : inv.qty;
@@ -2934,7 +3204,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             mutations: [
               {
                 id: `mut-${Date.now()}`,
-                date: now.slice(0, 10),
+                date: effectiveDate,
                 type,
                 qty,
                 note: note || (type === 'KONDISI' ? `Update kondisi: ${condition}` : `Mutasi ${type}`),
@@ -2944,22 +3214,63 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             ],
             updatedAt: now,
           };
-        }),
-        auditLogs: [
-          makeAudit({
-            userId: actor.id,
-            userName: actor.name,
-            userRole: actor.role,
-            action: 'UPDATE',
-            objectType: 'Mutasi Inventaris',
-            objectLabel: `${inventoryId} (${type} ${qty})`,
-            newValue: note,
-          }),
-          ...prev.auditLogs,
-        ],
-      }));
+        });
+        const nextReports = syncInventoriesToDraftReports(prev.reports, nextInventories, now);
+        const target = prev.inventories.find((i) => i.id === inventoryId);
+        return {
+          ...prev,
+          inventories: nextInventories,
+          reports: nextReports,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'UPDATE',
+              objectType: 'Mutasi Inventaris',
+              objectLabel: target
+                ? `${target.partId} — ${target.itemName} (${type} ${qty})`
+                : `${inventoryId} (${type} ${qty})`,
+              newValue: `${effectiveDate} · ${note || condition}`,
+            }),
+            ...prev.auditLogs,
+          ],
+        };
+      });
     },
     [commit]
+  );
+
+  const deleteInventoryItem = useCallback(
+    (inventoryId: string, actor: User): { ok: boolean; error?: string } => {
+      const target = store.inventories.find((i) => i.id === inventoryId);
+      if (!target) {
+        return { ok: false, error: 'Aset inventaris tidak ditemukan.' };
+      }
+      const now = new Date().toISOString();
+      commit((prev) => {
+        const nextInventories = prev.inventories.filter((i) => i.id !== inventoryId);
+        const nextReports = syncInventoriesToDraftReports(prev.reports, nextInventories, now);
+        return {
+          ...prev,
+          inventories: nextInventories,
+          reports: nextReports,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'DELETE',
+              objectType: 'Inventaris Overhead',
+              objectLabel: `${target.partId} — ${target.itemName}`,
+            }),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+      return { ok: true };
+    },
+    [commit, store.inventories]
   );
 
   const upsertEmployee = useCallback(
@@ -3723,6 +4034,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         createMonthlyReport,
         updateReportPlaceDate,
         updateReportCheckRow,
+        updateReportInventoryRow,
         recalculateReportRemarks,
         duplicateReportToNextMonth,
         duplicateReportCustom,
@@ -3738,6 +4050,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         getNextPartId,
         upsertInventoryItem,
         recordInventoryMutation,
+        deleteInventoryItem,
         upsertEmployee,
         deleteEmployee,
         importEmployeesBatch,

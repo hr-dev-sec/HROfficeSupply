@@ -1,4 +1,5 @@
-import type { ReportCheckRow } from '../types';
+import type { OverheadInventoryItem, ReportCheckRow, ReportInventoryRow } from '../types';
+import { formatPeriodShort } from './format';
 
 export type RemarkLevel = 'CRITICAL' | 'WARNING' | 'WATCH' | 'SAFE';
 
@@ -272,3 +273,101 @@ export function resolveCheckRowRemark(
   }
   return { text: row.notes, isManual: true, auto };
 }
+
+export interface InventoryPeriodMutationSummary {
+  inQty: number;
+  outQty: number;
+  conditionUpdates: number;
+  totalEvents: number;
+}
+
+/**
+ * Summarizes all mutations recorded for an Overhead Inventory asset within a given YYYY-MM period.
+ */
+export function summarizeInventoryPeriodMutations(
+  inv: Pick<OverheadInventoryItem, 'mutations'>,
+  period: string
+): InventoryPeriodMutationSummary {
+  let inQty = 0;
+  let outQty = 0;
+  let conditionUpdates = 0;
+  let totalEvents = 0;
+
+  for (const m of inv.mutations || []) {
+    if (!m.date || !m.date.startsWith(period)) continue;
+    totalEvents += 1;
+    if (m.type === 'IN') inQty += Math.max(0, Number(m.qty) || 0);
+    else if (m.type === 'OUT') outQty += Math.max(0, Number(m.qty) || 0);
+    else if (m.type === 'KONDISI') conditionUpdates += 1;
+  }
+
+  return { inQty, outQty, conditionUpdates, totalEvents };
+}
+
+function isAutoInventoryRemark(notes?: string): boolean {
+  const low = (notes || '').trim().toLowerCase();
+  if (!low || low === '-') return true;
+  return (
+    low.startsWith('mutasi ') ||
+    low.startsWith('kondisi rusak') ||
+    low.startsWith('stok kosong') ||
+    low.startsWith('update kondisi')
+  );
+}
+
+/**
+ * Builds a clean monthly ReportInventoryRow from a Master OverheadInventoryItem,
+ * automatically reflecting monthly mutations (IN/OUT/KONDISI), damaged status,
+ * or empty quantity when no custom admin note is set.
+ */
+export function buildInventoryReportRow(
+  inv: OverheadInventoryItem,
+  period: string,
+  existingRow?: ReportInventoryRow
+): ReportInventoryRow {
+  const mut = summarizeInventoryPeriodMutations(inv, period);
+  const periodShort = formatPeriodShort(period, 'id');
+
+  const autoParts: string[] = [];
+  if (mut.inQty > 0 || mut.outQty > 0) {
+    const flow: string[] = [];
+    if (mut.inQty > 0) flow.push(`+${mut.inQty}`);
+    if (mut.outQty > 0) flow.push(`-${mut.outQty}`);
+    autoParts.push(`Mutasi ${periodShort}: ${flow.join(' / ')}`);
+  } else if (mut.conditionUpdates > 0) {
+    autoParts.push(`Update kondisi (${periodShort})`);
+  }
+
+  if (inv.condition === 'RUSAK') {
+    autoParts.push('Kondisi rusak · Perlu tindak lanjut');
+  } else if (inv.qty === 0) {
+    autoParts.push('Stok kosong / sudah terdistribusi');
+  }
+
+  const autoNote = autoParts.join(' · ');
+  const masterNote = (inv.notes || '').trim();
+  const existingCustomNote =
+    existingRow?.notes && !isAutoInventoryRemark(existingRow.notes)
+      ? existingRow.notes.trim()
+      : '';
+
+  const resolvedNotes =
+    masterNote && !isAutoInventoryRemark(masterNote)
+      ? autoParts.length > 0 && mut.totalEvents > 0 && !masterNote.includes(periodShort)
+        ? `${masterNote} (${autoParts[0]})`
+        : masterNote
+      : existingCustomNote || autoNote || masterNote;
+
+  return {
+    inventoryId: inv.id,
+    kategori: inv.kategori,
+    partId: inv.partId,
+    itemName: inv.itemName,
+    qty: inv.qty,
+    uom: inv.uom,
+    location: inv.location,
+    condition: inv.condition,
+    notes: resolvedNotes,
+  };
+}
+

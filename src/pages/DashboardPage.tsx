@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Area,
@@ -53,6 +53,39 @@ const STORAGE_CELLS = [
   { key: 'Cabinet 6 Baris 2', cabinet: 'Cabinet 6', row: 'Baris 2' },
 ];
 
+function getCurrentYearMonth(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function resolveDefaultDashboardPeriod(
+  reports: Array<{ period: string }>,
+  transactions: Array<{ period: string }>
+): string {
+  const currentYM = getCurrentYearMonth();
+  if (reports.length > 0) {
+    if (reports.some((r) => r.period === currentYM)) {
+      return currentYM;
+    }
+    let latest = reports[0].period;
+    for (const r of reports) {
+      if (r.period.localeCompare(latest) > 0) latest = r.period;
+    }
+    return latest;
+  }
+  if (transactions.length > 0) {
+    if (transactions.some((t) => t.period === currentYM)) {
+      return currentYM;
+    }
+    let latest = transactions[0].period;
+    for (const t of transactions) {
+      if (t.period.localeCompare(latest) > 0) latest = t.period;
+    }
+    return latest;
+  }
+  return currentYM;
+}
+
 export const DashboardPage: React.FC = () => {
   const { user, canEditOperational } = useAuth();
   const { store, updateForecastRow } = useSupplyHub();
@@ -63,15 +96,38 @@ export const DashboardPage: React.FC = () => {
 
   const chartColors = activePreset.chartPalette;
 
-  const [selectedPeriod, setSelectedPeriod] = useState('2026-09');
+  const defaultPeriod = useMemo(
+    () => resolveDefaultDashboardPeriod(store.reports, store.transactions),
+    [store.reports, store.transactions]
+  );
+  const [selectedPeriod, setSelectedPeriod] = useState<string>(() =>
+    resolveDefaultDashboardPeriod(store.reports, store.transactions)
+  );
+  const userChangedPeriodRef = useRef(false);
   const [selectedReportType, setSelectedReportType] = useState<ReportType>('OFFICE_SUPPLIES');
   const [heatmapMode, setHeatmapMode] = useState<'COUNT' | 'CRITICAL'>('COUNT');
 
+  useEffect(() => {
+    if (userChangedPeriodRef.current) return;
+    if (selectedPeriod !== defaultPeriod) {
+      setSelectedPeriod(defaultPeriod);
+    }
+  }, [defaultPeriod, selectedPeriod]);
+
   const availablePeriods = useMemo(() => {
-    const set = new Set<string>(['2026-08', '2026-09', '2026-10']);
+    const set = new Set<string>();
     store.reports.forEach((r) => set.add(r.period));
+    if (set.size === 0) {
+      store.transactions.forEach((t) => set.add(t.period));
+    }
+    if (set.size === 0) {
+      set.add(getCurrentYearMonth());
+    }
+    if (selectedPeriod) {
+      set.add(selectedPeriod);
+    }
     return Array.from(set).sort().reverse();
-  }, [store.reports]);
+  }, [selectedPeriod, store.reports, store.transactions]);
 
   const activeItems = useMemo(
     () =>
@@ -288,7 +344,10 @@ export const DashboardPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2.5">
           <select
             value={selectedPeriod}
-            onChange={(e) => setSelectedPeriod(e.target.value)}
+            onChange={(e) => {
+              userChangedPeriodRef.current = true;
+              setSelectedPeriod(e.target.value);
+            }}
             aria-label={tr('Filter periode bulan', 'Filter monthly period')}
             className="px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-xs font-semibold"
           >
