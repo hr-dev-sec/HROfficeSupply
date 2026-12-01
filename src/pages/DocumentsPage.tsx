@@ -1,7 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Calendar,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Download,
   Edit3,
   ExternalLink,
@@ -30,6 +34,22 @@ import { useToast } from '../context/ToastContext';
 import type { DocumentCategory, SystemDocument } from '../types';
 import { formatDateTimeIndo, formatPeriodLong } from '../utils/format';
 
+const PRESET_PAGE_SIZES = [8, 12, 20, 50] as const;
+const DOCS_PAGE_SIZE_STORAGE_KEY = 'hr_supplyhub_docs_page_size';
+
+function loadSavedPageSize(): number {
+  try {
+    const raw = window.localStorage.getItem(DOCS_PAGE_SIZE_STORAGE_KEY);
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 200) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage unavailability
+  }
+  return 8;
+}
+
 export const DocumentsPage: React.FC = () => {
   const { user, canEditOperational, isSuperAdmin } = useAuth();
   const { language, tr } = useLanguage();
@@ -40,6 +60,13 @@ export const DocumentsPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | DocumentCategory>('ALL');
   const [periodFilter, setPeriodFilter] = useState('');
+
+  const [pageSize, setPageSize] = useState<number>(() => loadSavedPageSize());
+  const [isCustomSize, setIsCustomSize] = useState<boolean>(
+    () => !PRESET_PAGE_SIZES.includes(loadSavedPageSize() as (typeof PRESET_PAGE_SIZES)[number])
+  );
+  const [customSizeDraft, setCustomSizeDraft] = useState<string>(() => String(loadSavedPageSize()));
+  const [currentPage, setCurrentPage] = useState(1);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState<SystemDocument | null>(null);
@@ -62,6 +89,54 @@ export const DocumentsPage: React.FC = () => {
       );
     });
   }, [categoryFilter, documents, periodFilter, search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredDocs.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, categoryFilter, periodFilter, pageSize]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const applyPageSize = (next: number) => {
+    const clamped = Math.max(1, Math.min(200, Math.floor(next) || 8));
+    setPageSize(clamped);
+    setCustomSizeDraft(String(clamped));
+    try {
+      window.localStorage.setItem(DOCS_PAGE_SIZE_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const paginatedDocs = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredDocs.slice(start, start + pageSize);
+  }, [filteredDocs, pageSize, safePage]);
+
+  const pageNumbers = useMemo(() => {
+    const pages: Array<number | 'ellipsis'> = [];
+    if (totalPages <= 7) {
+      for (let i = 1; i <= totalPages; i += 1) pages.push(i);
+      return pages;
+    }
+    pages.push(1);
+    const start = Math.max(2, safePage - 1);
+    const end = Math.min(totalPages - 1, safePage + 1);
+    if (start > 2) pages.push('ellipsis');
+    for (let i = start; i <= end; i += 1) pages.push(i);
+    if (end < totalPages - 1) pages.push('ellipsis');
+    pages.push(totalPages);
+    return pages;
+  }, [safePage, totalPages]);
+
+  const rangeStart = filteredDocs.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const rangeEnd = Math.min(filteredDocs.length, safePage * pageSize);
 
   const stats = useMemo(() => {
     const reportDocs = documents.filter(
@@ -249,7 +324,7 @@ export const DocumentsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                {filteredDocs.map((doc) => {
+                {paginatedDocs.map((doc) => {
                   const linkedReport = doc.linkedReportId
                     ? store.reports.find((r) => r.id === doc.linkedReportId)
                     : null;
@@ -360,6 +435,143 @@ export const DocumentsPage: React.FC = () => {
                 })}
               </tbody>
             </table>
+          </div>
+
+          {/* Pagination & Custom Page Size Footer */}
+          <div className="px-4 py-3 border-t border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#0F1114]/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3 text-neutral-600 dark:text-neutral-400">
+              <span>
+                {tr('Menampilkan', 'Showing')}{' '}
+                <strong className="font-mono-num text-neutral-900 dark:text-white">
+                  {rangeStart}–{rangeEnd}
+                </strong>{' '}
+                {tr('dari', 'of')}{' '}
+                <strong className="font-mono-num text-neutral-900 dark:text-white">
+                  {filteredDocs.length}
+                </strong>{' '}
+                {tr('dokumen', 'documents')}
+              </span>
+
+              <span className="hidden sm:inline text-neutral-300 dark:text-neutral-700">·</span>
+
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="docs-page-size" className="text-neutral-500">
+                  {tr('Tampilkan:', 'Show:')}
+                </label>
+                <select
+                  id="docs-page-size"
+                  value={isCustomSize ? 'CUSTOM' : String(pageSize)}
+                  onChange={(e) => {
+                    if (e.target.value === 'CUSTOM') {
+                      setIsCustomSize(true);
+                      setCustomSizeDraft(String(pageSize));
+                    } else {
+                      setIsCustomSize(false);
+                      applyPageSize(Number(e.target.value));
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-xs font-semibold font-mono-num cursor-pointer"
+                >
+                  {PRESET_PAGE_SIZES.map((size) => (
+                    <option key={size} value={size}>
+                      {size} / {tr('halaman', 'page')}
+                    </option>
+                  ))}
+                  <option value="CUSTOM">{tr('Custom...', 'Custom...')}</option>
+                </select>
+
+                {isCustomSize && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      applyPageSize(Number(customSizeDraft));
+                    }}
+                    className="inline-flex items-center gap-1"
+                  >
+                    <input
+                      type="number"
+                      min={1}
+                      max={200}
+                      value={customSizeDraft}
+                      onChange={(e) => setCustomSizeDraft(e.target.value)}
+                      onBlur={() => applyPageSize(Number(customSizeDraft))}
+                      aria-label={tr('Jumlah dokumen per halaman', 'Documents per page')}
+                      className="w-16 px-2 py-1 rounded-lg border border-theme-primary bg-white dark:bg-[#171A1F] text-xs font-mono-num font-semibold text-center"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2 py-1 rounded-lg bg-theme-primary bg-theme-primary-hover text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      {tr('Terapkan', 'Apply')}
+                    </button>
+                  </form>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1 self-end sm:self-auto">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage(1)}
+                title={tr('Halaman Pertama', 'First Page')}
+                className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#171A1F] hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ChevronsLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                title={tr('Halaman Sebelumnya', 'Previous Page')}
+                className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#171A1F] hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+
+              {pageNumbers.map((item, idx) =>
+                item === 'ellipsis' ? (
+                  <span
+                    key={`ellipsis-${idx}`}
+                    className="px-1.5 text-neutral-400 select-none font-mono-num"
+                  >
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => setCurrentPage(item)}
+                    className={`min-w-[28px] h-7 px-2 rounded-lg text-xs font-mono-num font-semibold transition cursor-pointer ${
+                      item === safePage
+                        ? 'bg-theme-primary text-white shadow-sm'
+                        : 'border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                    }`}
+                  >
+                    {item}
+                  </button>
+                )
+              )}
+
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                title={tr('Halaman Berikutnya', 'Next Page')}
+                className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#171A1F] hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage(totalPages)}
+                title={tr('Halaman Terakhir', 'Last Page')}
+                className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#171A1F] hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <ChevronsRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       )}
