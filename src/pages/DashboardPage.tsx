@@ -24,10 +24,12 @@ import {
   Package,
   PenTool,
   Send,
+  Share2,
   TrendingDown,
 } from 'lucide-react';
 import { CountUp } from '../components/common/CountUp';
 import { ReportStepper } from '../components/common/ReportStepper';
+import { ShareAccessModal } from '../components/common/ShareAccessModal';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
@@ -106,6 +108,7 @@ export const DashboardPage: React.FC = () => {
   const userChangedPeriodRef = useRef(false);
   const [selectedReportType, setSelectedReportType] = useState<ReportType>('OFFICE_SUPPLIES');
   const [heatmapMode, setHeatmapMode] = useState<'COUNT' | 'CRITICAL'>('COUNT');
+  const [shareOpen, setShareOpen] = useState(false);
 
   useEffect(() => {
     if (userChangedPeriodRef.current) return;
@@ -342,6 +345,15 @@ export const DashboardPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#171A1F] hover:bg-neutral-50 dark:hover:bg-neutral-800 text-xs font-semibold text-neutral-700 dark:text-neutral-200 transition-colors cursor-pointer"
+          >
+            <Share2 className="w-3.5 h-3.5 text-theme-primary" />
+            <span>{tr('Berbagi', 'Share')}</span>
+          </button>
+
           <select
             value={selectedPeriod}
             onChange={(e) => {
@@ -856,6 +868,14 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Share & Multi-Device Access Modal */}
+      <ShareAccessModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        defaultTarget="PORTAL"
+        activePeriod={selectedPeriod}
+      />
     </div>
   );
 };

@@ -10,12 +10,14 @@ import {
   KeyRound,
   Lock,
   Mail,
+  Share2,
   ShieldCheck,
   User as UserIcon,
   X,
 } from 'lucide-react';
 import { AppearanceControls } from '../components/common/AppearanceControls';
 import { AjiuLogoBadge, HseLogoBadge } from '../components/common/BrandEmblems';
+import { ShareAccessModal } from '../components/common/ShareAccessModal';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
@@ -45,6 +47,7 @@ export const LoginPage: React.FC = () => {
   const [forgotOpen, setForgotOpen] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotSent, setForgotSent] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,7 +100,16 @@ export const LoginPage: React.FC = () => {
               <ArrowLeft className="w-4 h-4" />
               {tr('Kembali ke Beranda', 'Back to Home')}
             </Link>
-            <div className="lg:hidden">
+            <div className="lg:hidden flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShareOpen(true)}
+                aria-label={tr('Bagikan tautan & kode QR', 'Share link & QR code')}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>{tr('Berbagi', 'Share')}</span>
+              </button>
               <AppearanceControls compact onDarkSurface />
             </div>
           </div>
@@ -198,7 +210,15 @@ export const LoginPage: React.FC = () => {
 
       {/* Right Login Form & One-Click Demo Accounts */}
       <div className="lg:col-span-7 flex flex-col justify-between p-5 sm:p-8 lg:p-10 xl:p-14">
-        <div className="hidden lg:flex justify-end">
+        <div className="hidden lg:flex items-center justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] hover:bg-neutral-50 dark:hover:bg-neutral-800 text-xs font-semibold text-neutral-700 dark:text-neutral-200 transition-colors cursor-pointer"
+          >
+            <Share2 className="w-3.5 h-3.5 text-theme-primary" />
+            <span>{tr('Berbagi', 'Share')}</span>
+          </button>
           <AppearanceControls />
         </div>
 
@@ -492,6 +512,13 @@ export const LoginPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Share & Multi-Device Access Modal */}
+      <ShareAccessModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        defaultTarget="LOGIN"
+      />
     </div>
   );
 };

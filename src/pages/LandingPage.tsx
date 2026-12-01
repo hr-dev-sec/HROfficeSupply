@@ -1,10 +1,11 @@
 import React, { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion, useMotionTemplate, useMotionValue, useSpring } from 'framer-motion';
-import { ArrowRight, BookOpenCheck, Building2, ClipboardList, ShieldCheck } from 'lucide-react';
+import { ArrowRight, BookOpenCheck, Building2, ClipboardList, Share2, ShieldCheck } from 'lucide-react';
 import { AppearanceControls } from '../components/common/AppearanceControls';
 import { AjiuLogoBadge, AjinomotoLogoTile, HseLogoBadge } from '../components/common/BrandEmblems';
 import { RequestSopModal } from '../components/common/RequestSopModal';
+import { ShareAccessModal } from '../components/common/ShareAccessModal';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
@@ -15,6 +16,7 @@ export const LandingPage: React.FC = () => {
   const { tr } = useLanguage();
   const navigate = useNavigate();
   const [sopOpen, setSopOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
   // Interactive ambient spotlight across viewport
   const mouseX = useMotionValue(0.5);
@@ -131,6 +133,16 @@ export const LandingPage: React.FC = () => {
               >
                 <BookOpenCheck className="w-3.5 h-3.5 text-theme-primary shrink-0" />
                 <span>{tr('SOP / WI', 'SOP / Guide')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShareOpen(true)}
+                aria-label={tr('Bagikan tautan & kode QR', 'Share link & QR code')}
+                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-neutral-200/90 dark:border-white/15 bg-white/80 dark:bg-white/5 hover:bg-neutral-100/90 dark:hover:bg-white/10 text-xs font-semibold text-[#1A1D21] dark:text-neutral-100 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5 text-theme-primary shrink-0" />
+                <span className="hidden sm:inline">{tr('Berbagi', 'Share')}</span>
               </button>
 
               <button
@@ -390,6 +402,13 @@ export const LandingPage: React.FC = () => {
         open={sopOpen}
         onClose={() => setSopOpen(false)}
         onStartRequest={() => navigate('/pengambilan')}
+      />
+
+      {/* Share & Multi-Device Access Modal */}
+      <ShareAccessModal
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        defaultTarget="PORTAL"
       />
     </div>
   );
