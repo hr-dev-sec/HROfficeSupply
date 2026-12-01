@@ -1,9 +1,10 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion, useMotionTemplate, useMotionValue, useSpring } from 'framer-motion';
-import { ArrowRight, Building2, ClipboardList, ShieldCheck } from 'lucide-react';
+import { ArrowRight, BookOpenCheck, Building2, ClipboardList, ShieldCheck } from 'lucide-react';
 import { AppearanceControls } from '../components/common/AppearanceControls';
 import { AjiuLogoBadge, AjinomotoLogoTile, HseLogoBadge } from '../components/common/BrandEmblems';
+import { RequestSopModal } from '../components/common/RequestSopModal';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
@@ -13,6 +14,7 @@ export const LandingPage: React.FC = () => {
   const { activePreset } = useTheme();
   const { tr } = useLanguage();
   const navigate = useNavigate();
+  const [sopOpen, setSopOpen] = useState(false);
 
   // Interactive ambient spotlight across viewport
   const mouseX = useMotionValue(0.5);
@@ -121,6 +123,15 @@ export const LandingPage: React.FC = () => {
               <div className="hidden lg:block h-6 w-px bg-neutral-200/90 dark:bg-white/10" />
 
               <AppearanceControls />
+
+              <button
+                type="button"
+                onClick={() => setSopOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-neutral-200/90 dark:border-white/15 bg-white/80 dark:bg-white/5 hover:bg-neutral-100/90 dark:hover:bg-white/10 text-xs font-semibold text-[#1A1D21] dark:text-neutral-100 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <BookOpenCheck className="w-3.5 h-3.5 text-theme-primary shrink-0" />
+                <span>{tr('SOP / WI', 'SOP / Guide')}</span>
+              </button>
 
               <button
                 type="button"
@@ -373,6 +384,13 @@ export const LandingPage: React.FC = () => {
           </div>
         </div>
       </footer>
+
+      {/* SOP / Work Instruction PopUp Modal */}
+      <RequestSopModal
+        open={sopOpen}
+        onClose={() => setSopOpen(false)}
+        onStartRequest={() => navigate('/pengambilan')}
+      />
     </div>
   );
 };
