@@ -7,6 +7,7 @@ import {
   type RollingForecastData,
   type SupplyItem,
 } from '../types';
+import { resolveCheckRowRemark } from './reportRemarks';
 
 // ============================================================================
 // PDF Export Helpers (Tailwind v4 oklch-safe via html2canvas-pro + Smart A3)
@@ -713,6 +714,7 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
       }
 
       const isCritical = row.stockAkhir <= row.minStock;
+      const resolvedRemark = resolveCheckRowRemark(row);
       const excelRow = ws.getRow(rIdx);
       const values: Array<string | number> = [
         catNo,
@@ -727,17 +729,26 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
         row.stockAkhir,
         row.minStock,
         row.location,
-        row.notes || (isCritical ? 'Stok min.' : ''),
+        resolvedRemark.text,
       ];
 
       values.forEach((v, cIdx) => {
         const cell = excelRow.getCell(cIdx + 1);
         cell.value = v;
+        const isRemarkCol = cIdx === 12;
+        const remarkColor =
+          isRemarkCol && !resolvedRemark.isManual
+            ? resolvedRemark.auto.level === 'CRITICAL'
+              ? { argb: 'FFB91C1C' }
+              : resolvedRemark.auto.level === 'WARNING' || resolvedRemark.auto.level === 'WATCH'
+              ? { argb: 'FF92400E' }
+              : { argb: 'FF15803D' }
+            : null;
         cell.font = {
           name: 'Calibri',
           size: 9.5,
           bold: cIdx === 0 || cIdx === 9,
-          color: isCritical && cIdx === 9 ? { argb: 'FFB91C1C' } : BLACK,
+          color: isCritical && cIdx === 9 ? { argb: 'FFB91C1C' } : remarkColor || BLACK,
         };
         if (isCritical) cell.fill = CRITICAL_ROW_FILL;
         cell.alignment = {
@@ -750,7 +761,7 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
 
       excelRow.height = estimateWrappedRowHeight([
         { value: row.itemName, colWidth: colWidths[4] },
-        { value: row.notes || '', colWidth: colWidths[12] },
+        { value: resolvedRemark.text, colWidth: colWidths[12] },
       ]);
     });
 

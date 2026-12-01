@@ -33,6 +33,7 @@ import { supplyHubRepository } from '../repositories';
 import type { DatabaseHealthReport, SyncResult } from '../repositories/types';
 import { deleteDocumentFromStorage, uploadDataUrlToStorage } from '../services/mediaStorageService';
 import { computeDocHash, formatPeriodLong, formatPeriodShort, getNextPeriod, getPrevPeriod } from '../utils/format';
+import { computeAutoCheckRowRemark, isLegacyOrEmptyRemark } from '../utils/reportRemarks';
 import { useLanguage } from './LanguageContext';
 import { useToast } from './ToastContext';
 
@@ -110,10 +111,15 @@ interface SupplyHubContextValue {
   updateReportCheckRow: (
     reportId: string,
     itemId: string,
-    patch: Partial<Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes'>>,
+    patch: Partial<Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes' | 'notesManual'>>,
     actor: User,
     confirmResetSignatures?: boolean
   ) => { requiresSignatureResetConfirm?: boolean };
+  recalculateReportRemarks: (
+    reportId: string,
+    resetManualOverrides: boolean,
+    actor: User
+  ) => { ok: boolean; updatedCount: number; error?: string };
   duplicateReportToNextMonth: (reportId: string, actor: User) => MonthlyReport | null;
   duplicateReportCustom: (
     reportId: string,
@@ -997,7 +1003,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               row.uom !== saved.uom
             ) {
               changed = true;
-              return {
+              const updatedRow: ReportCheckRow = {
                 ...row,
                 itemId: saved.id,
                 kategori: saved.kategori,
@@ -1007,6 +1013,11 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 minStock: saved.minStock,
                 location: saved.location,
               };
+              if (!row.notesManual && isLegacyOrEmptyRemark(row.notes)) {
+                updatedRow.notes = computeAutoCheckRowRemark(updatedRow).text;
+                updatedRow.notesManual = false;
+              }
+              return updatedRow;
             }
             return row;
           });
@@ -1014,7 +1025,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           // If this is a newly created active item not yet in the DRAFT report, include it automatically
           if (!existing && !saved.archived && !foundInReport) {
             changed = true;
-            nextRows.push({
+            const draftRow: ReportCheckRow = {
               itemId: saved.id,
               kategori: saved.kategori,
               codeItem: saved.codeItem,
@@ -1027,7 +1038,11 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               minStock: saved.minStock,
               location: saved.location,
               notes: saved.notes,
-            });
+            };
+            const hasCustomMasterNote = !isLegacyOrEmptyRemark(saved.notes);
+            draftRow.notes = hasCustomMasterNote ? saved.notes : computeAutoCheckRowRemark(draftRow).text;
+            draftRow.notesManual = hasCustomMasterNote;
+            nextRows.push(draftRow);
           }
 
           if (!changed) return r;
@@ -1077,11 +1092,16 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           const nextRows = r.checkRows.map((row) => {
             if (!idSet.has(row.itemId)) return row;
             changed = true;
-            return {
+            const updatedRow: ReportCheckRow = {
               ...row,
               ...(patch.minStock !== undefined ? { minStock: patch.minStock } : {}),
               ...(patch.location !== undefined ? { location: patch.location } : {}),
             };
+            if (!row.notesManual && isLegacyOrEmptyRemark(row.notes)) {
+              updatedRow.notes = computeAutoCheckRowRemark(updatedRow).text;
+              updatedRow.notesManual = false;
+            }
+            return updatedRow;
           });
           if (!changed) return r;
           return {
@@ -1494,7 +1514,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             .filter((t) => t.type === 'PAKAI')
             .reduce((s, t) => s + t.qty, 0);
           const stokAwal = prevRow ? prevRow.stockAkhir : Math.max(0, item.currentStock - terima + pakai);
-          return {
+          const draftRow: ReportCheckRow = {
             itemId: item.id,
             kategori: item.kategori,
             codeItem: item.codeItem,
@@ -1508,6 +1528,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             location: item.location,
             notes: item.notes,
           };
+          const hasCustomMasterNote = !isLegacyOrEmptyRemark(item.notes);
+          draftRow.notes = hasCustomMasterNote ? item.notes : computeAutoCheckRowRemark(draftRow).text;
+          draftRow.notesManual = hasCustomMasterNote;
+          return draftRow;
         });
       }
 
@@ -1611,7 +1635,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     (
       reportId: string,
       itemId: string,
-      patch: Partial<Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes'>>,
+      patch: Partial<Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes' | 'notesManual'>>,
       actor: User,
       confirmResetSignatures = false
     ): { requiresSignatureResetConfirm?: boolean } => {
@@ -1632,8 +1656,18 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           if (r.id !== reportId || !r.checkRows) return r;
           const nextRows = r.checkRows.map((row) => {
             if (row.itemId !== itemId) return row;
-            const merged = { ...row, ...patch };
+            const merged: ReportCheckRow = { ...row, ...patch };
             merged.stockAkhir = merged.stokAwal + merged.terima - merged.pakai;
+            if (patch.notesManual === false) {
+              merged.notesManual = false;
+              merged.notes = computeAutoCheckRowRemark(merged).text;
+            } else if (patch.notes !== undefined) {
+              merged.notes = patch.notes;
+              merged.notesManual = true;
+            } else if (!merged.notesManual && isLegacyOrEmptyRemark(merged.notes)) {
+              merged.notes = computeAutoCheckRowRemark(merged).text;
+              merged.notesManual = false;
+            }
             return merged;
           });
           const nextGroups: SignatureGroup[] = hasAnySignature
@@ -1745,11 +1779,16 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       } else if (copyMode === 'EXACT_COPY') {
         checkRows = (src.checkRows || []).map((row) => {
           const master = itemById.get(row.itemId);
-          return {
+          const nextRow: ReportCheckRow = {
             ...row,
             minStock: master ? master.minStock : row.minStock,
             location: master ? master.location : row.location,
           };
+          if (!row.notesManual && isLegacyOrEmptyRemark(row.notes)) {
+            nextRow.notes = computeAutoCheckRowRemark(nextRow).text;
+            nextRow.notesManual = false;
+          }
+          return nextRow;
         });
       } else {
         // ROLLOVER_NEXT: source stockAkhir becomes target stokAwal + pull transactions for targetPeriod + latest Master minStock
@@ -1765,7 +1804,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             .filter((t) => t.type === 'PAKAI')
             .reduce((s, t) => s + t.qty, 0);
           const stokAwal = row.stockAkhir;
-          return {
+          const nextRow: ReportCheckRow = {
             ...row,
             kategori: master ? master.kategori : row.kategori,
             codeItem: master ? master.codeItem : row.codeItem,
@@ -1778,6 +1817,9 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             pakai,
             stockAkhir: stokAwal + terima - pakai,
           };
+          nextRow.notes = computeAutoCheckRowRemark(nextRow).text;
+          nextRow.notesManual = false;
+          return nextRow;
         });
       }
 
@@ -1989,7 +2031,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           row.itemName !== master.itemName ||
           row.uom !== master.uom;
         if (changed) updatedCount += 1;
-        return {
+        const updatedRow: ReportCheckRow = {
           ...row,
           itemId: master.id,
           kategori: master.kategori,
@@ -1999,13 +2041,21 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           minStock: master.minStock,
           location: master.location,
         };
+        if (!row.notesManual && isLegacyOrEmptyRemark(row.notes)) {
+          const autoText = computeAutoCheckRowRemark(updatedRow).text;
+          if (updatedRow.notes !== autoText) {
+            updatedRow.notes = autoText;
+            updatedRow.notesManual = false;
+          }
+        }
+        return updatedRow;
       });
 
       // Append active master items of this type not yet in the draft report
       for (const master of activeMasterOfType) {
         if (!matchedMasterIds.has(master.id)) {
           addedCount += 1;
-          nextRows.push({
+          const draftRow: ReportCheckRow = {
             itemId: master.id,
             kategori: master.kategori,
             codeItem: master.codeItem,
@@ -2018,7 +2068,11 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             minStock: master.minStock,
             location: master.location,
             notes: master.notes,
-          });
+          };
+          const hasCustomMasterNote = !isLegacyOrEmptyRemark(master.notes);
+          draftRow.notes = hasCustomMasterNote ? master.notes : computeAutoCheckRowRemark(draftRow).text;
+          draftRow.notesManual = hasCustomMasterNote;
+          nextRows.push(draftRow);
         }
       }
 
@@ -2061,6 +2115,83 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return { ok: true, updatedCount, addedCount };
     },
     [commit, store.inventories, store.items, store.reports]
+  );
+
+  const recalculateReportRemarks = useCallback(
+    (
+      reportId: string,
+      resetManualOverrides: boolean,
+      actor: User
+    ): { ok: boolean; updatedCount: number; error?: string } => {
+      const rep = store.reports.find((r) => r.id === reportId);
+      if (!rep || !rep.checkRows) {
+        return { ok: false, updatedCount: 0, error: 'Laporan stok tidak ditemukan.' };
+      }
+      if (rep.locked) {
+        return {
+          ok: false,
+          updatedCount: 0,
+          error: 'Laporan Final terkunci tidak dapat diubah.',
+        };
+      }
+
+      const now = new Date().toISOString();
+      let updatedCount = 0;
+      const nextRows: ReportCheckRow[] = rep.checkRows.map((row) => {
+        const isManual = row.notesManual === true || (!isLegacyOrEmptyRemark(row.notes) && row.notesManual !== false);
+        if (isManual && !resetManualOverrides) return row;
+        const nextText = computeAutoCheckRowRemark(row).text;
+        if (row.notes !== nextText || row.notesManual !== false) {
+          updatedCount += 1;
+        }
+        return {
+          ...row,
+          notes: nextText,
+          notesManual: false,
+        };
+      });
+
+      commit((prev) => ({
+        ...prev,
+        reports: prev.reports.map((r) =>
+          r.id === reportId
+            ? {
+                ...r,
+                checkRows: nextRows,
+                version: r.version + 1,
+                versions: [
+                  {
+                    version: r.version + 1,
+                    savedAt: now,
+                    savedBy: actor.name,
+                    note: resetManualOverrides
+                      ? `Reset seluruh kolom Keterangan ke hasil otomatis (${updatedCount} baris)`
+                      : `Hitung ulang Keterangan otomatis (${updatedCount} baris diperbarui)`,
+                  },
+                  ...r.versions,
+                ],
+                docHash: computeDocHash(JSON.stringify({ id: r.documentId, nextRows })),
+                updatedAt: now,
+              }
+            : r
+        ),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'UPDATE',
+            objectType: 'Keterangan Otomatis Laporan',
+            objectLabel: rep.documentId,
+            newValue: `${updatedCount} baris diperbarui`,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+
+      return { ok: true, updatedCount };
+    },
+    [commit, store.reports]
   );
 
   const importReportDataFromExcel = useCallback(
@@ -3592,6 +3723,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         createMonthlyReport,
         updateReportPlaceDate,
         updateReportCheckRow,
+        recalculateReportRemarks,
         duplicateReportToNextMonth,
         duplicateReportCustom,
         deleteMonthlyReport,

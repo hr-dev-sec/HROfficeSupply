@@ -1,19 +1,21 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Check, PenTool } from 'lucide-react';
+import { Check, Pencil, PenTool, RotateCcw, X } from 'lucide-react';
 import type { MonthlyReport, ReportCheckRow, SignatureSlot } from '../../types';
 import { formatDateTimeIndo } from '../../utils/format';
+import { resolveCheckRowRemark } from '../../utils/reportRemarks';
 
 interface A3ReportDocumentProps {
   report: MonthlyReport;
   instructions: string[];
   logoUrl?: string;
   editable?: boolean;
+  canQuickEditNotes?: boolean;
   currentUserId?: string;
   isSuperAdmin?: boolean;
   onEditCheckRow?: (
     itemId: string,
-    patch: Partial<Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes'>>
+    patch: Partial<Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes' | 'notesManual'>>
   ) => void;
   onEditPlaceDate?: (val: string) => void;
   onClickSignSlot?: (groupId: string, slot: SignatureSlot) => void;
@@ -24,12 +26,16 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
   instructions,
   logoUrl = '/logo-ajinomoto.png',
   editable = false,
+  canQuickEditNotes = false,
   currentUserId,
   isSuperAdmin = false,
   onEditCheckRow,
   onEditPlaceDate,
   onClickSignSlot,
 }) => {
+  const [quickEditItemId, setQuickEditItemId] = useState<string | null>(null);
+  const [quickEditDraft, setQuickEditDraft] = useState<string>('');
+
   // Group checkRows by kategori preserving order for exact rowspan merge like PDF
   const groupedCheckRows = useMemo(() => {
     const rows = report.checkRows || [];
@@ -131,13 +137,23 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                   Stok
                 </th>
                 <th className="border border-black px-2 py-1.5 w-32">Lokasi Simpan</th>
-                <th className="border border-black px-2 py-1.5 min-w-[100px]">Keterangan</th>
+                <th className="border border-black px-2 py-1.5 min-w-[165px]">Keterangan</th>
               </tr>
             </thead>
             <tbody>
               {groupedCheckRows.map((grp) =>
                 grp.rows.map((row, rIdx) => {
                   const isCritical = row.stockAkhir <= row.minStock;
+                  const resolved = resolveCheckRowRemark(row);
+                  const remarkColorClass = resolved.isManual
+                    ? 'text-[#111827]'
+                    : resolved.auto.level === 'CRITICAL'
+                    ? 'text-[#B91C1C] font-medium'
+                    : resolved.auto.level === 'WARNING' || resolved.auto.level === 'WATCH'
+                    ? 'text-[#92400E] font-medium'
+                    : 'text-[#15803D]';
+                  const isQuickEditing =
+                    !editable && canQuickEditNotes && !report.locked && quickEditItemId === row.itemId;
                   return (
                     <tr
                       key={row.itemId}
@@ -229,17 +245,157 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                       <td className="border border-black px-2 py-1 text-left">
                         {row.location}
                       </td>
-                      <td className="border border-black px-2 py-1 text-left">
+                      <td
+                        className="border border-black px-2 py-1 text-left group/note"
+                        title={
+                          resolved.isManual
+                            ? `Keterangan diedit manual oleh Admin · Rekomendasi otomatis: ${resolved.auto.text}`
+                            : `Otomatis (Target ideal: ${resolved.auto.targetIdealStock} ${row.uom}) · Klik untuk edit jika perlu`
+                        }
+                      >
                         {editable && !report.locked && onEditCheckRow ? (
-                          <input
-                            type="text"
-                            value={row.notes}
-                            placeholder="-"
-                            onChange={(e) => onEditCheckRow(row.itemId, { notes: e.target.value })}
-                            className="w-full bg-amber-50 border border-amber-300 rounded px-1 py-0.5 text-[10px]"
-                          />
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              value={resolved.text}
+                              placeholder={resolved.auto.text}
+                              onChange={(e) =>
+                                onEditCheckRow(row.itemId, {
+                                  notes: e.target.value,
+                                  notesManual: true,
+                                })
+                              }
+                              className={`flex-1 min-w-0 border rounded px-1 py-0.5 text-[10px] ${
+                                resolved.isManual
+                                  ? 'bg-amber-50 border-amber-400 text-black'
+                                  : 'bg-white border-neutral-300 text-neutral-800'
+                              }`}
+                            />
+                            {resolved.isManual && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onEditCheckRow(row.itemId, {
+                                    notes: resolved.auto.text,
+                                    notesManual: false,
+                                  })
+                                }
+                                title={`Kembalikan ke otomatis: ${resolved.auto.text}`}
+                                className="no-print shrink-0 p-0.5 rounded text-neutral-500 hover:text-black hover:bg-neutral-200 cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        ) : isQuickEditing && onEditCheckRow ? (
+                          <div className="no-print flex items-center gap-1">
+                            <input
+                              type="text"
+                              autoFocus
+                              value={quickEditDraft}
+                              onChange={(e) => setQuickEditDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  onEditCheckRow(row.itemId, {
+                                    notes: quickEditDraft.trim(),
+                                    notesManual: true,
+                                  });
+                                  setQuickEditItemId(null);
+                                } else if (e.key === 'Escape') {
+                                  setQuickEditItemId(null);
+                                }
+                              }}
+                              placeholder={resolved.auto.text}
+                              className="flex-1 min-w-0 bg-amber-50 border border-amber-400 rounded px-1 py-0.5 text-[10px] text-black focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onEditCheckRow(row.itemId, {
+                                  notes: quickEditDraft.trim(),
+                                  notesManual: true,
+                                });
+                                setQuickEditItemId(null);
+                              }}
+                              title="Simpan Keterangan"
+                              className="p-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" />
+                            </button>
+                            {resolved.isManual && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onEditCheckRow(row.itemId, {
+                                    notes: resolved.auto.text,
+                                    notesManual: false,
+                                  });
+                                  setQuickEditItemId(null);
+                                }}
+                                title={`Kembalikan ke otomatis: ${resolved.auto.text}`}
+                                className="p-0.5 rounded border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setQuickEditItemId(null)}
+                              title="Batal"
+                              className="p-0.5 rounded border border-neutral-300 bg-white text-neutral-600 hover:bg-neutral-100 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
                         ) : (
-                          row.notes || (isCritical ? 'Stok min.' : '')
+                          <div className="flex items-center justify-between gap-1">
+                            <span
+                              onClick={() => {
+                                if (canQuickEditNotes && !report.locked && onEditCheckRow) {
+                                  setQuickEditItemId(row.itemId);
+                                  setQuickEditDraft(resolved.text);
+                                }
+                              }}
+                              className={`${remarkColorClass} ${
+                                canQuickEditNotes && !report.locked && onEditCheckRow
+                                  ? 'cursor-pointer hover:underline decoration-dotted underline-offset-2'
+                                  : ''
+                              }`}
+                            >
+                              {resolved.text}
+                            </span>
+                            {canQuickEditNotes && !report.locked && onEditCheckRow && (
+                              <span className="no-print inline-flex items-center gap-0.5 opacity-0 group-hover/note:opacity-100 transition shrink-0">
+                                {resolved.isManual && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onEditCheckRow(row.itemId, {
+                                        notes: resolved.auto.text,
+                                        notesManual: false,
+                                      })
+                                    }
+                                    title={`Kembalikan ke otomatis (${resolved.auto.text})`}
+                                    className="p-0.5 rounded text-neutral-500 hover:text-black hover:bg-neutral-200 cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-2.5 h-2.5" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setQuickEditItemId(row.itemId);
+                                    setQuickEditDraft(resolved.text);
+                                  }}
+                                  title="Edit Keterangan"
+                                  className="p-0.5 rounded text-neutral-500 hover:text-black hover:bg-neutral-200 cursor-pointer"
+                                >
+                                  <Pencil className="w-2.5 h-2.5" />
+                                </button>
+                              </span>
+                            )}
+                          </div>
                         )}
                       </td>
                     </tr>

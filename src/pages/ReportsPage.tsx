@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  Calculator,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -19,6 +20,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Search,
   Trash2,
   Upload,
@@ -52,6 +54,7 @@ import type {
 import { exportElementToA3Pdf, exportReportToExcel } from '../utils/exportUtils';
 import { formatDateTimeIndo, formatPeriodLong, getNextPeriod, getStageLabel } from '../utils/format';
 import { parseReportExcelFile, type ParsedReportExcelResult } from '../utils/reportExcelImport';
+import { AUTO_REMARK_SCHEME_RULES, resolveCheckRowRemark } from '../utils/reportRemarks';
 
 function buildDefaultPlaceDate(period: string): string {
   const next = getNextPeriod(period);
@@ -66,6 +69,7 @@ export const ReportsPage: React.FC = () => {
     createMonthlyReport,
     updateReportPlaceDate,
     updateReportCheckRow,
+    recalculateReportRemarks,
     duplicateReportCustom,
     deleteMonthlyReport,
     syncReportWithMaster,
@@ -133,10 +137,13 @@ export const ReportsPage: React.FC = () => {
   const [importNeedSigResetConfirm, setImportNeedSigResetConfirm] = useState(false);
   const excelInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Remark calculation scheme modal
+  const [remarkSchemeOpen, setRemarkSchemeOpen] = useState(false);
+
   // Confirm reset signatures dialog when editing after signing
   const [pendingRowEdit, setPendingRowEdit] = useState<{
     itemId: string;
-    patch: Partial<Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes'>>;
+    patch: Partial<Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes' | 'notesManual'>>;
   } | null>(null);
 
   // Signing modal
@@ -563,7 +570,7 @@ export const ReportsPage: React.FC = () => {
 
   const handleEditRow = (
     itemId: string,
-    patch: Partial<Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes'>>
+    patch: Partial<Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'minStock' | 'notes' | 'notesManual'>>
   ) => {
     if (!user || !report) return;
     const res = updateReportCheckRow(report.id, itemId, patch, user, false);
@@ -571,6 +578,22 @@ export const ReportsPage: React.FC = () => {
       setPendingRowEdit({ itemId, patch });
     }
   };
+
+  const remarkSummary = useMemo(() => {
+    const rows = report?.checkRows || [];
+    let critical = 0;
+    let warning = 0;
+    let safe = 0;
+    let manual = 0;
+    rows.forEach((row) => {
+      const r = resolveCheckRowRemark(row);
+      if (r.isManual) manual += 1;
+      if (r.auto.level === 'CRITICAL') critical += 1;
+      else if (r.auto.level === 'WARNING' || r.auto.level === 'WATCH') warning += 1;
+      else safe += 1;
+    });
+    return { total: rows.length, critical, warning, safe, manual };
+  }, [report]);
 
   const canReplaceActiveWithParsed = useMemo(() => {
     if (!report || report.locked || !importParsed) return false;
@@ -951,6 +974,20 @@ export const ReportsPage: React.FC = () => {
                     {tr('Sinkron Master', 'Sync Master')}
                   </button>
                 )}
+                {report.jenis !== 'INVENTARIS_OVERHEAD' && (
+                  <button
+                    type="button"
+                    onClick={() => setRemarkSchemeOpen(true)}
+                    title={tr(
+                      'Lihat rumus skema Keterangan otomatis & opsi hitung ulang',
+                      'View automatic Remark calculation scheme & recalculate options'
+                    )}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
+                  >
+                    <Calculator className="w-3.5 h-3.5 text-theme-primary" />
+                    {tr('Skema Keterangan', 'Remark Formula')}
+                  </button>
+                )}
                 {canEditOperational && !report.locked && report.jenis !== 'INVENTARIS_OVERHEAD' && (
                   <button
                     type="button"
@@ -1127,6 +1164,7 @@ export const ReportsPage: React.FC = () => {
               instructions={instructions}
               logoUrl={store.settings.logoUrl}
               editable={editMode}
+              canQuickEditNotes={canEditOperational}
               currentUserId={user?.id}
               isSuperAdmin={isSuperAdmin}
               onEditCheckRow={handleEditRow}
@@ -1860,6 +1898,182 @@ export const ReportsPage: React.FC = () => {
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Skema Perhitungan Otomatis Kolom Keterangan */}
+      {remarkSchemeOpen && report && report.jenis !== 'INVENTARIS_OVERHEAD' && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm">
+          <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-2xl text-xs overflow-hidden">
+            <div className="px-6 py-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold flex items-center gap-2">
+                  <Calculator className="w-4 h-4 text-theme-primary" />
+                  {tr('Skema Perhitungan Otomatis Kolom Keterangan', 'Automatic Remark Calculation Scheme')}
+                </h3>
+                <p className="text-[11px] text-neutral-500 mt-0.5">
+                  {tr(
+                    'Hasil dihitung otomatis berdasarkan Stock Akhir, Minimum Stok, Terima, dan Pakai. Admin tetap dapat klik langsung sel Keterangan untuk mengubahnya manual.',
+                    'Automatically computed from Closing Stock, Minimum Stock, Receive, and Usage. Admins can click any Remark cell directly to edit manually.'
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRemarkSchemeOpen(false)}
+                className="p-1 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4">
+              {/* Formula Box */}
+              <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200 dark:border-neutral-800 space-y-1.5">
+                <div className="font-bold text-neutral-800 dark:text-neutral-100">
+                  {tr('Rumus Rekomendasi Jumlah Order', 'Recommended Order Qty Formula')}
+                </div>
+                <div className="font-mono-num text-[11px] text-neutral-700 dark:text-neutral-300 space-y-0.5">
+                  <div>
+                    1. <strong>Target Stok Ideal</strong> = max(2 × Minimum Stok, Minimum Stok + Pakai Bulan Ini)
+                  </div>
+                  <div>
+                    2. <strong>Rekomendasi Order</strong> = max(1, Target Stok Ideal − max(0, Stock Akhir))
+                  </div>
+                </div>
+              </div>
+
+              {/* Active Report Summary */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                <div className="p-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-red-50/50 dark:bg-red-950/20">
+                  <div className="text-lg font-extrabold font-mono-num text-[#B91C1C]">{remarkSummary.critical}</div>
+                  <div className="text-[10px] text-neutral-600 dark:text-neutral-400">
+                    {tr('Kritis / Order', 'Critical / Order')}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-amber-50/60 dark:bg-amber-950/20">
+                  <div className="text-lg font-extrabold font-mono-num text-[#B45309]">{remarkSummary.warning}</div>
+                  <div className="text-[10px] text-neutral-600 dark:text-neutral-400">
+                    {tr('Batas / Pantau', 'Warning / Watch')}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-emerald-50/50 dark:bg-emerald-950/20">
+                  <div className="text-lg font-extrabold font-mono-num text-[#15803D]">{remarkSummary.safe}</div>
+                  <div className="text-[10px] text-neutral-600 dark:text-neutral-400">
+                    {tr('Stok Aman', 'Safe Stock')}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-[#0F1114]">
+                  <div className="text-lg font-extrabold font-mono-num">{remarkSummary.manual}</div>
+                  <div className="text-[10px] text-neutral-600 dark:text-neutral-400">
+                    {tr('Edit Manual Admin', 'Manual Admin Edits')}
+                  </div>
+                </div>
+              </div>
+
+              {/* 6-Level Evaluation Table */}
+              <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
+                <table className="w-full text-[11px] text-left border-collapse">
+                  <thead className="bg-neutral-100 dark:bg-[#0F1114] border-b border-neutral-200 dark:border-neutral-800">
+                    <tr>
+                      <th className="py-2 px-3 font-semibold w-8">#</th>
+                      <th className="py-2 px-3 font-semibold">{tr('Kondisi Perhitungan', 'Evaluation Condition')}</th>
+                      <th className="py-2 px-3 font-semibold">{tr('Hasil Keterangan Otomatis', 'Automatic Remark Result')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-200/70 dark:divide-neutral-800">
+                    {AUTO_REMARK_SCHEME_RULES.map((rule, idx) => (
+                      <tr key={rule.code}>
+                        <td className="py-2 px-3 font-mono-num text-neutral-500">{idx + 1}</td>
+                        <td className="py-2 px-3 font-medium text-neutral-800 dark:text-neutral-200">
+                          {language === 'en' ? rule.conditionEn : rule.conditionId}
+                        </td>
+                        <td
+                          className={`py-2 px-3 font-semibold ${
+                            rule.level === 'CRITICAL'
+                              ? 'text-[#B91C1C]'
+                              : rule.level === 'WARNING' || rule.level === 'WATCH'
+                              ? 'text-[#B45309]'
+                              : 'text-[#15803D]'
+                          }`}
+                        >
+                          {language === 'en' ? rule.resultTemplateEn : rule.resultTemplateId}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="text-[11px] text-neutral-500 leading-relaxed">
+                {tr(
+                  'Tip Admin: Klik langsung teks pada kolom Keterangan di tabel laporan (atau aktifkan "Ubah Angka Laporan") untuk mengubah teks secara manual. Ikon panah putar (↺) akan muncul untuk mengembalikan baris tersebut ke hasil otomatis kapan saja.',
+                  'Admin Tip: Click directly on any text in the Remark column of the report table (or enable "Edit Report Numbers") to customize it manually. A reset arrow (↺) appears so you can revert that row back to automatic calculation anytime.'
+                )}
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#0F1114] flex flex-wrap items-center justify-between gap-2">
+              {canEditOperational && !report.locked && user ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = recalculateReportRemarks(report.id, false, user);
+                      if (res.ok) {
+                        toast(
+                          tr('Keterangan otomatis diperbarui', 'Automatic remarks recalculated'),
+                          'success',
+                          tr(
+                            `${res.updatedCount} baris disinkronkan (catatan manual admin tetap dipertahankan).`,
+                            `${res.updatedCount} rows updated (manual admin edits preserved).`
+                          )
+                        );
+                        setRemarkSchemeOpen(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white font-semibold cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    {tr('Simpan Hasil Otomatis ke Laporan', 'Save Auto Results to Report')}
+                  </button>
+                  {remarkSummary.manual > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = recalculateReportRemarks(report.id, true, user);
+                        if (res.ok) {
+                          toast(
+                            tr('Seluruh Keterangan direset ke otomatis', 'All remarks reset to automatic'),
+                            'success',
+                            tr(`${res.updatedCount} baris diperbarui.`, `${res.updatedCount} rows updated.`)
+                          );
+                          setRemarkSchemeOpen(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      {tr('Reset Semua ke Otomatis', 'Reset All to Auto')} ({remarkSummary.manual})
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <span className="text-[11px] text-neutral-500">
+                  {report.locked
+                    ? tr('Laporan Final terkunci (hanya baca).', 'Final report is locked (read-only).')
+                    : ''}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setRemarkSchemeOpen(false)}
+                className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold cursor-pointer"
+              >
+                {tr('Tutup', 'Close')}
+              </button>
             </div>
           </div>
         </div>

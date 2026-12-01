@@ -149,6 +149,7 @@ export interface ReportCheckRow {
   minStock: number;
   location: string;
   notes: string;
+  notesManual?: boolean;
 }
 
 export interface ReportInventoryRow {
