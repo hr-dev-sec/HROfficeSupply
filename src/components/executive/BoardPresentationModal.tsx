@@ -329,12 +329,12 @@ export const BoardPresentationModal: React.FC<BoardPresentationModalProps> = ({
           language === 'en'
             ? [
                 `Overhead Inventory currently tracks ${m.assetsTotal} departmental assets (${m.mchCount} MCH, ${m.elcCount} ELC, ${m.atkCount} ATK) with a ${m.assetsHealthPct}% operational readiness rate (${m.assetsBagus} Good, ${m.assetsRusak} Damaged).`,
-                `Internal supply requests from ${m.activeEmployees} active HR staff totaled ${m.requestsTotal} requests (${m.hrDevRequests} HR Development, ${m.adminOpsRequests} Administration & Operation).`,
+                `Internal supply requests from ${m.activeEmployees} active HR staff totaled ${m.requestsTotal} requests (${m.dmRequests} Department Manager, ${m.hrDevRequests} HR Development, ${m.adminOpsRequests} Administration & Operation).`,
                 `Approval completion stands at ${m.requestProcessedPct}% (${m.requestsApproved} approved, ${m.requestsPending} pending PIC sign-off), ensuring stock is only deducted after verified approval.`,
               ]
             : [
                 `Modul Inventaris Overhead mencatat ${m.assetsTotal} aset departemen (${m.mchCount} MCH, ${m.elcCount} ELC, ${m.atkCount} ATK) dengan tingkat kesiapan pakai ${m.assetsHealthPct}% (${m.assetsBagus} Bagus, ${m.assetsRusak} Rusak).`,
-                `Layanan pengambilan barang mandiri oleh ${m.activeEmployees} karyawan aktif HR mencatat ${m.requestsTotal} permintaan (${m.hrDevRequests} dari HR Development, ${m.adminOpsRequests} dari Administration & Operation).`,
+                `Layanan pengambilan barang mandiri oleh ${m.activeEmployees} karyawan aktif HR mencatat ${m.requestsTotal} permintaan (${m.dmRequests} dari Department Manager, ${m.hrDevRequests} dari HR Development, ${m.adminOpsRequests} dari Administration & Operation).`,
                 `Tingkat penyelesaian persetujuan mencapai ${m.requestProcessedPct}% (${m.requestsApproved} disetujui, ${m.requestsPending} menunggu approval PIC), dengan pemotongan stok otomatis pasca-persetujuan.`,
               ],
         tip: tr(
@@ -1148,6 +1148,13 @@ export const BoardPresentationModal: React.FC<BoardPresentationModalProps> = ({
                   </div>
 
                   <div className="space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between py-2 border-b border-neutral-100 dark:border-neutral-800">
+                      <span className="font-semibold">Department Manager</span>
+                      <span className="font-mono-num text-neutral-600 dark:text-neutral-300">
+                        {metrics.dmEmployees} {tr('karyawan', 'staff')} ·{' '}
+                        <strong>{metrics.dmRequests}</strong> {tr('permintaan', 'requests')}
+                      </span>
+                    </div>
                     <div className="flex items-center justify-between py-2 border-b border-neutral-100 dark:border-neutral-800">
                       <span className="font-semibold">HR Development</span>
                       <span className="font-mono-num text-neutral-600 dark:text-neutral-300">

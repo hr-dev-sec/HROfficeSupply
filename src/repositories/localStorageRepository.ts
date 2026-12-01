@@ -13,7 +13,7 @@ function normalizeStore(parsed: SupplyHubStore): SupplyHubStore {
   if (!Array.isArray(next.documents)) {
     next.documents = [];
   }
-  if (!Array.isArray(next.employees) || next.employees.length === 0) {
+  if (!Array.isArray(next.employees)) {
     next.employees = buildSeedStore().employees;
   }
   // Remove legacy PPC user / VIEWER role from cached storage

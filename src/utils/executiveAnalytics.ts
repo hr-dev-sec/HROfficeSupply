@@ -141,6 +141,7 @@ export interface ExecutiveMetrics {
   damagedAssets: OverheadInventoryItem[];
   // 4. HR Employees & Supply Requests
   activeEmployees: number;
+  dmEmployees: number;
   hrDevEmployees: number;
   adminOpsEmployees: number;
   requestsTotal: number;
@@ -148,6 +149,7 @@ export interface ExecutiveMetrics {
   requestsApproved: number;
   requestsRejected: number;
   requestProcessedPct: number;
+  dmRequests: number;
   hrDevRequests: number;
   adminOpsRequests: number;
   // 5. Consumption & GA Rolling Forecast
@@ -274,6 +276,7 @@ export function computeExecutiveMetrics(
     filters.sectionScope === 'ALL'
       ? allActiveEmployees
       : allActiveEmployees.filter((e) => e.section === filters.sectionScope);
+  const dmEmployees = allActiveEmployees.filter((e) => e.section === 'Department Manager').length;
   const hrDevEmployees = allActiveEmployees.filter((e) => e.section === 'HR Development').length;
   const adminOpsEmployees = allActiveEmployees.filter(
     (e) => e.section === 'Administration & Operation'
@@ -294,6 +297,7 @@ export function computeExecutiveMetrics(
     requestsTotal > 0
       ? Math.round(((requestsApproved + requestsRejected) / requestsTotal) * 1000) / 10
       : 100;
+  const dmRequests = scopedRequests.filter((r) => r.requesterSection === 'Department Manager').length;
   const hrDevRequests = scopedRequests.filter((r) => r.requesterSection === 'HR Development').length;
   const adminOpsRequests = scopedRequests.filter(
     (r) => r.requesterSection === 'Administration & Operation'
@@ -454,6 +458,7 @@ export function computeExecutiveMetrics(
     atkCount,
     damagedAssets,
     activeEmployees: scopedEmployees.length,
+    dmEmployees,
     hrDevEmployees,
     adminOpsEmployees,
     requestsTotal,
@@ -461,6 +466,7 @@ export function computeExecutiveMetrics(
     requestsApproved,
     requestsRejected,
     requestProcessedPct,
+    dmRequests,
     hrDevRequests,
     adminOpsRequests,
     totalTerima,

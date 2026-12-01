@@ -428,6 +428,8 @@ const toInventoryMutationRows = (inv: OverheadInventoryItem) =>
     by_name: m.byName,
   }));
 
+const DM_SECTION_LEGACY_PREFIX = '[SEC:DM] ';
+
 const toEmployeeRow = (emp: HrEmployee) => ({
   id: emp.id,
   nik: emp.nik,
@@ -439,21 +441,63 @@ const toEmployeeRow = (emp: HrEmployee) => ({
   updated_at: emp.updatedAt,
 });
 
-const fromEmployeeRow = (r: Record<string, unknown>): HrEmployee => ({
-  id: String(r.id),
-  nik: String(r.nik ?? ''),
-  name: String(r.name),
-  section:
-    r.section === 'Department Manager' ||
-    r.section === 'HR Development' ||
-    r.section === 'Administration & Operation'
-      ? (r.section as HrSection)
-      : 'HR Development',
-  jabatan: String(r.jabatan ?? ''),
-  active: Boolean(r.active ?? true),
-  createdAt: String(r.created_at ?? new Date().toISOString()),
-  updatedAt: String(r.updated_at ?? new Date().toISOString()),
-});
+const toEmployeeRowLegacySection = (emp: HrEmployee) => {
+  const isDmSection = emp.section === 'Department Manager';
+  const cleanJabatan = emp.jabatan.replace(/^\[SEC:DM\]\s*/i, '').trim();
+  const jabatanSelfDescribesDm = /^department\s*manager/i.test(cleanJabatan);
+  return {
+    id: emp.id,
+    nik: emp.nik,
+    name: emp.name,
+    section: isDmSection ? 'HR Development' : emp.section,
+    jabatan: isDmSection && !jabatanSelfDescribesDm ? `${DM_SECTION_LEGACY_PREFIX}${cleanJabatan}` : cleanJabatan,
+    active: emp.active,
+    created_at: emp.createdAt,
+    updated_at: emp.updatedAt,
+  };
+};
+
+async function upsertHrEmployeesSafe(employees: HrEmployee[]) {
+  if (!supabase || employees.length === 0) return;
+  try {
+    await upsertInBatches('hr_employees', employees.map(toEmployeeRow));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (
+      msg.includes('hr_employees_section_check') ||
+      (msg.includes('check constraint') && msg.includes('section'))
+    ) {
+      // Fallback kompatibel untuk database Supabase yang masih menggunakan CHECK constraint 2 seksi lama
+      await upsertInBatches('hr_employees', employees.map(toEmployeeRowLegacySection));
+    } else {
+      throw err;
+    }
+  }
+}
+
+const fromEmployeeRow = (r: Record<string, unknown>): HrEmployee => {
+  const rawJabatan = String(r.jabatan ?? '');
+  const hasLegacyDmTag = /^\[SEC:DM\]\s*/i.test(rawJabatan);
+  const cleanJabatan = rawJabatan.replace(/^\[SEC:DM\]\s*/i, '').trim();
+  const isDmByJabatan = /^department\s*manager/i.test(cleanJabatan);
+  const section: HrSection =
+    r.section === 'Department Manager' || hasLegacyDmTag || isDmByJabatan
+      ? 'Department Manager'
+      : r.section === 'Administration & Operation'
+      ? 'Administration & Operation'
+      : 'HR Development';
+
+  return {
+    id: String(r.id),
+    nik: String(r.nik ?? ''),
+    name: String(r.name),
+    section,
+    jabatan: cleanJabatan,
+    active: Boolean(r.active ?? true),
+    createdAt: String(r.created_at ?? new Date().toISOString()),
+    updatedAt: String(r.updated_at ?? new Date().toISOString()),
+  };
+};
 
 const toRequestRow = (req: ItemRequest) => ({
   id: req.id,
@@ -955,7 +999,7 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
       // 7. Database Karyawan Dept. HR & Permintaan Pengambilan
       if (store.employees && store.employees.length > 0) {
         try {
-          await upsertInBatches('hr_employees', store.employees.map(toEmployeeRow));
+          await upsertHrEmployeesSafe(store.employees);
         } catch (empErr) {
           console.warn('Tabel hr_employees belum dimigrasi di Supabase:', empErr);
         }
@@ -1168,7 +1212,7 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
         const changed = nextList.filter((e) => prevMap.get(e.id) !== e);
         const deletedIds = prevList.filter((e) => !nextIds.has(e.id)).map((e) => e.id);
         await deleteByIds('hr_employees', deletedIds);
-        await upsertInBatches('hr_employees', changed.map(toEmployeeRow));
+        await upsertHrEmployeesSafe(changed);
       }
 
       if (prev.itemRequests !== next.itemRequests) {

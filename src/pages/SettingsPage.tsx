@@ -66,6 +66,7 @@ interface UserFormState {
 }
 
 const DEFAULT_SECTIONS = [
+  'Department Manager',
   'HR Development',
   'Administration & Operation',
   'Human Resources',

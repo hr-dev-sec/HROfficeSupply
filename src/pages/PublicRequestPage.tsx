@@ -206,6 +206,24 @@ export const PublicRequestPage: React.FC = () => {
       return;
     }
 
+    const liveItemsById = new Map(store.items.map((it) => [it.id, it]));
+    const stockConflict = cart.find((c) => {
+      const live = liveItemsById.get(c.itemId);
+      return !live || live.archived || live.currentStock < c.qty;
+    });
+    if (stockConflict) {
+      const live = liveItemsById.get(stockConflict.itemId);
+      toast(
+        tr('Stok barang berubah', 'Item stock changed'),
+        'warning',
+        tr(
+          `Stok "${stockConflict.itemName}" saat ini tersedia ${live && !live.archived ? live.currentStock : 0} ${stockConflict.uom}. Sesuaikan jumlah terlebih dahulu.`,
+          `Current stock for "${stockConflict.itemName}" is ${live && !live.archived ? live.currentStock : 0} ${stockConflict.uom}. Please adjust quantity first.`
+        )
+      );
+      return;
+    }
+
     const created = createItemRequest({
       employeeId: selectedEmployee.id,
       requesterNik: selectedEmployee.nik || undefined,
@@ -350,8 +368,8 @@ export const PublicRequestPage: React.FC = () => {
             </h1>
             <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400">
               {tr(
-                'Departemen Human Resources · Seksi HR Development & Administration & Operation · PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory',
-                'Human Resources Department · HR Development & Administration & Operation Sections · PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory'
+                'Departemen Human Resources · Seksi Department Manager, HR Development & Administration & Operation · PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory',
+                'Human Resources Department · Department Manager, HR Development & Administration & Operation Sections · PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory'
               )}
             </p>
           </div>

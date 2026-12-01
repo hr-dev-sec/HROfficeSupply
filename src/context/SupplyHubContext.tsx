@@ -684,6 +684,36 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
   }, [isSupabaseConnected, refreshFromSupabase]);
 
+  // Sinkronisasi instan lintas tab browser (misal: update di Admin langsung terbaca di /pengambilan)
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key !== 'hr_supplyhub_ajinomoto_v1' || !e.newValue) return;
+      if (pendingSyncCountRef.current > 0) return;
+      const reloaded = supplyHubRepository.loadStore();
+      storeRef.current = reloaded;
+      setStore(reloaded);
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  // Segarkan data dari Supabase saat pengguna kembali ke tab aktif (dibatasi minimal 5 detik)
+  useEffect(() => {
+    if (!isSupabaseConnected) return;
+    let lastVisibleRefresh = 0;
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (pendingSyncCountRef.current > 0) return;
+      const now = Date.now();
+      if (now - lastLocalWriteAtRef.current < 3000) return;
+      if (now - lastVisibleRefresh < 5000) return;
+      lastVisibleRefresh = now;
+      void refreshFromSupabase();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [isSupabaseConnected, refreshFromSupabase]);
+
   // Cegah penutupan tab mendadak tepat saat transaksi penulisan database masih berlangsung
   useEffect(() => {
     if (!isSupabaseConnected) return;
@@ -3492,8 +3522,9 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return { ok: false, error: 'Nama karyawan wajib diisi.' };
       }
 
+      const currentEmployees = storeRef.current.employees || [];
       if (cleanNik) {
-        const dupNik = (store.employees || []).find(
+        const dupNik = currentEmployees.find(
           (e) => e.id !== emp.id && e.nik.trim().toUpperCase() === cleanNik
         );
         if (dupNik) {
@@ -3505,7 +3536,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
 
       const now = new Date().toISOString();
-      const existing = emp.id ? (store.employees || []).find((e) => e.id === emp.id) : undefined;
+      const existing = emp.id ? currentEmployees.find((e) => e.id === emp.id) : undefined;
       const saved: HrEmployee = existing
         ? {
             ...existing,
@@ -3590,7 +3621,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const deleteEmployee = useCallback(
     (id: string, actor: User) => {
-      const target = (store.employees || []).find((e) => e.id === id);
+      const target = (storeRef.current.employees || []).find((e) => e.id === id);
       if (!target) return;
       commit((prev) => ({
         ...prev,
@@ -3608,7 +3639,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         ],
       }));
     },
-    [commit, store.employees]
+    [commit]
   );
 
   const importEmployeesBatch = useCallback(
