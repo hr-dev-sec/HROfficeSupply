@@ -25,7 +25,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { useToast } from '../context/ToastContext';
-import { HR_SECTIONS, type HrEmployee, type HrSection, type SupplyType } from '../types';
+import { HR_JOB_TITLES, HR_SECTIONS, type HrEmployee, type HrSection, type SupplyType } from '../types';
 import { formatDateIndo, formatDateTimeIndo } from '../utils/format';
 
 type ActiveTab = 'APPROVAL' | 'EMPLOYEES';
@@ -103,9 +103,10 @@ export const RequestsPage: React.FC = () => {
     const menunggu = store.itemRequests.filter((r) => r.status === 'MENUNGGU').length;
     const disetujui = store.itemRequests.filter((r) => r.status === 'DISETUJUI').length;
     const ditolak = store.itemRequests.filter((r) => r.status === 'DITOLAK').length;
+    const dmCount = activeEmployees.filter((e) => e.section === 'Department Manager').length;
     const hrDevCount = activeEmployees.filter((e) => e.section === 'HR Development').length;
     const admOpCount = activeEmployees.filter((e) => e.section === 'Administration & Operation').length;
-    return { menunggu, disetujui, ditolak, hrDevCount, admOpCount };
+    return { menunggu, disetujui, ditolak, dmCount, hrDevCount, admOpCount };
   }, [activeEmployees, store.itemRequests]);
 
   const filteredRequests = useMemo(() => {
@@ -302,16 +303,22 @@ export const RequestsPage: React.FC = () => {
   const handleDownloadEmployeeTemplate = () => {
     const sampleRows = [
       {
+        NIK: 'HR-009',
+        'Nama Lengkap': 'Contoh Nama Pimpinan',
+        Seksi: 'Department Manager',
+        Jabatan: 'Department Manager (DM)',
+      },
+      {
         NIK: 'HR-010',
         'Nama Lengkap': 'Contoh Nama Karyawan 1',
         Seksi: 'HR Development',
-        Jabatan: 'Staff HR Development',
+        Jabatan: 'Staff (SF)',
       },
       {
         NIK: 'HR-011',
         'Nama Lengkap': 'Contoh Nama Karyawan 2',
         Seksi: 'Administration & Operation',
-        Jabatan: 'Staff HR Adm. & Operation',
+        Jabatan: 'Staff (SF)',
       },
     ];
     const ws = XLSX.utils.json_to_sheet(sampleRows);
@@ -346,7 +353,9 @@ export const RequestsPage: React.FC = () => {
         if (!name) continue;
         const nik = getVal(['nik', 'npk', 'id karyawan', 'badge']);
         const secRaw = getVal(['seksi', 'section', 'unit']);
-        const section: HrSection = /dev/i.test(secRaw)
+        const section: HrSection = /dept|departemen|department|manager|\bdm\b/i.test(secRaw)
+          ? 'Department Manager'
+          : /dev/i.test(secRaw)
           ? 'HR Development'
           : 'Administration & Operation';
         const jabatan = getVal(['jabatan', 'posisi', 'title', 'role']);
@@ -468,7 +477,7 @@ export const RequestsPage: React.FC = () => {
             {activeEmployees.length}
           </div>
           <div className="text-[11px] text-neutral-500 mt-0.5 font-mono-num">
-            HR Dev: {stats.hrDevCount} · Adm &amp; Ops: {stats.admOpCount}
+            DM: {stats.dmCount} · HR Dev: {stats.hrDevCount} · Adm &amp; Ops: {stats.admOpCount}
           </div>
         </div>
       </div>
@@ -1230,13 +1239,22 @@ export const RequestsPage: React.FC = () => {
 
               <div>
                 <label className="block font-semibold mb-1">{tr('Jabatan / Posisi', 'Job Title / Position')}</label>
-                <input
-                  type="text"
+                <select
                   value={empModal.jabatan}
                   onChange={(e) => setEmpModal({ ...empModal, jabatan: e.target.value })}
-                  placeholder={tr('Contoh: Staff HR Development', 'Example: Staff HR Development')}
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
-                />
+                >
+                  <option value="">{tr('-- Pilih Jabatan / Posisi --', '-- Select Job Title / Position --')}</option>
+                  {empModal.jabatan &&
+                    !(HR_JOB_TITLES as readonly string[]).includes(empModal.jabatan) && (
+                      <option value={empModal.jabatan}>{empModal.jabatan}</option>
+                    )}
+                  {HR_JOB_TITLES.map((title) => (
+                    <option key={title} value={title}>
+                      {title}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">

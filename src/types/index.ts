@@ -227,11 +227,27 @@ export interface OverheadInventoryItem {
 }
 
 export const HR_SECTIONS = [
+  'Department Manager',
   'HR Development',
   'Administration & Operation',
 ] as const;
 
 export type HrSection = (typeof HR_SECTIONS)[number];
+
+export const HR_JOB_TITLES = [
+  'Department Manager (DM)',
+  'Section Manager (SM)',
+  'Associate Manager (SM)',
+  'Foreman (FOM)',
+  'Assistant Foreman (AF)',
+  'Group Leader (GL)',
+  'Line Leader (LL)',
+  'Staff (SF)',
+  'Outsourcing (OS)',
+  'Super Admin (ADM)',
+] as const;
+
+export type HrJobTitle = (typeof HR_JOB_TITLES)[number];
 
 export interface HrEmployee {
   id: string;

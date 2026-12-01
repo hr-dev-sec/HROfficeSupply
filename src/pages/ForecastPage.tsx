@@ -1,8 +1,12 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CalendarRange,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   ClipboardList,
   Copy,
   Download,
@@ -58,6 +62,22 @@ function forecastMonthKeyToPeriod(monthKey: ForecastMonthKey): string {
   return map[monthKey] || '2026-11';
 }
 
+const RF_DOCS_PRESET_SIZES = [3, 6, 9, 12] as const;
+const RF_DOCS_PAGE_SIZE_KEY = 'hr_supplyhub_rf_docs_page_size';
+
+function loadSavedRfDocsPageSize(): number {
+  try {
+    const raw = window.localStorage.getItem(RF_DOCS_PAGE_SIZE_KEY);
+    const parsed = Number(raw);
+    if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 100) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage unavailability
+  }
+  return 3;
+}
+
 export const ForecastPage: React.FC = () => {
   const { user, canEditOperational, isSuperAdmin } = useAuth();
   const { language, tr } = useLanguage();
@@ -79,6 +99,64 @@ export const ForecastPage: React.FC = () => {
     () => (store.documents || []).filter((d) => d.category === 'ROLLING_FORECAST_GA'),
     [store.documents]
   );
+
+  // Pagination state for GA Rolling Forecast Document Archive
+  const [docPageSize, setDocPageSize] = useState<number>(() => loadSavedRfDocsPageSize());
+  const [isDocCustomSize, setIsDocCustomSize] = useState<boolean>(
+    () =>
+      !RF_DOCS_PRESET_SIZES.includes(
+        loadSavedRfDocsPageSize() as (typeof RF_DOCS_PRESET_SIZES)[number]
+      )
+  );
+  const [docCustomSizeDraft, setDocCustomSizeDraft] = useState<string>(() =>
+    String(loadSavedRfDocsPageSize())
+  );
+  const [docPage, setDocPage] = useState(1);
+
+  const docTotalPages = Math.max(1, Math.ceil(forecastDocs.length / docPageSize));
+  const safeDocPage = Math.min(docPage, docTotalPages);
+
+  useEffect(() => {
+    if (docPage > docTotalPages) {
+      setDocPage(docTotalPages);
+    }
+  }, [docPage, docTotalPages]);
+
+  const applyDocPageSize = (next: number) => {
+    const clamped = Math.max(1, Math.min(100, Math.floor(next) || 3));
+    setDocPageSize(clamped);
+    setDocCustomSizeDraft(String(clamped));
+    setDocPage(1);
+    try {
+      window.localStorage.setItem(RF_DOCS_PAGE_SIZE_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const paginatedForecastDocs = useMemo(() => {
+    const start = (safeDocPage - 1) * docPageSize;
+    return forecastDocs.slice(start, start + docPageSize);
+  }, [docPageSize, forecastDocs, safeDocPage]);
+
+  const docPageNumbers = useMemo(() => {
+    const pages: Array<number | 'ellipsis'> = [];
+    if (docTotalPages <= 7) {
+      for (let i = 1; i <= docTotalPages; i += 1) pages.push(i);
+      return pages;
+    }
+    pages.push(1);
+    const start = Math.max(2, safeDocPage - 1);
+    const end = Math.min(docTotalPages - 1, safeDocPage + 1);
+    if (start > 2) pages.push('ellipsis');
+    for (let i = start; i <= end; i += 1) pages.push(i);
+    if (end < docTotalPages - 1) pages.push('ellipsis');
+    pages.push(docTotalPages);
+    return pages;
+  }, [docTotalPages, safeDocPage]);
+
+  const docRangeStart = forecastDocs.length === 0 ? 0 : (safeDocPage - 1) * docPageSize + 1;
+  const docRangeEnd = Math.min(forecastDocs.length, safeDocPage * docPageSize);
 
   const [tab, setTab] = useState<'FORM' | 'DOCUMENT' | 'CATALOG'>('FORM');
   const [search, setSearch] = useState('');
@@ -390,15 +468,81 @@ export const ForecastPage: React.FC = () => {
 
       {/* Arsip Dokumen Rolling Forecast GA */}
       {forecastDocs.length > 0 && (
-        <div className="no-print p-4 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-2.5 text-xs">
-          <div className="flex items-center justify-between gap-2">
+        <div className="no-print p-4 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="font-bold flex items-center gap-1.5">
               <Paperclip className="w-3.5 h-3.5 text-theme-primary" />
               {tr('Arsip Dokumen Rolling Forecast GA', 'GA Rolling Forecast Document Archive')} ({forecastDocs.length})
             </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-500">
+              <span>
+                {tr('Menampilkan', 'Showing')}{' '}
+                <strong className="font-mono-num text-neutral-900 dark:text-white">
+                  {docRangeStart}–{docRangeEnd}
+                </strong>{' '}
+                {tr('dari', 'of')}{' '}
+                <strong className="font-mono-num text-neutral-900 dark:text-white">
+                  {forecastDocs.length}
+                </strong>
+              </span>
+              <span className="text-neutral-300 dark:text-neutral-700">·</span>
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="rf-docs-page-size" className="text-neutral-500">
+                  {tr('Tampilkan:', 'Show:')}
+                </label>
+                <select
+                  id="rf-docs-page-size"
+                  value={isDocCustomSize ? 'CUSTOM' : String(docPageSize)}
+                  onChange={(e) => {
+                    if (e.target.value === 'CUSTOM') {
+                      setIsDocCustomSize(true);
+                      setDocCustomSizeDraft(String(docPageSize));
+                    } else {
+                      setIsDocCustomSize(false);
+                      applyDocPageSize(Number(e.target.value));
+                    }
+                  }}
+                  className="px-2 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] text-[11px] font-semibold font-mono-num text-neutral-800 dark:text-neutral-200 cursor-pointer"
+                >
+                  {RF_DOCS_PRESET_SIZES.map((size) => (
+                    <option key={size} value={size}>
+                      {size} / {tr('hal', 'page')}
+                    </option>
+                  ))}
+                  <option value="CUSTOM">{tr('Custom...', 'Custom...')}</option>
+                </select>
+                {isDocCustomSize && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      applyDocPageSize(Number(docCustomSizeDraft));
+                    }}
+                    className="inline-flex items-center gap-1"
+                  >
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={docCustomSizeDraft}
+                      onChange={(e) => setDocCustomSizeDraft(e.target.value)}
+                      onBlur={() => applyDocPageSize(Number(docCustomSizeDraft))}
+                      aria-label={tr('Jumlah dokumen per halaman', 'Documents per page')}
+                      className="w-14 px-1.5 py-1 rounded-lg border border-theme-primary bg-white dark:bg-[#0F1114] text-[11px] font-mono-num font-semibold text-center text-neutral-900 dark:text-white"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2 py-1 rounded-lg bg-theme-primary bg-theme-primary-hover text-white text-[10.5px] font-semibold cursor-pointer"
+                    >
+                      {tr('OK', 'OK')}
+                    </button>
+                  </form>
+                )}
+              </div>
+            </div>
           </div>
+
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
-            {forecastDocs.map((doc) => (
+            {paginatedForecastDocs.map((doc) => (
               <div
                 key={doc.id}
                 className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#0F1114]"
@@ -453,6 +597,77 @@ export const ForecastPage: React.FC = () => {
               </div>
             ))}
           </div>
+
+          {docTotalPages > 1 && (
+            <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2">
+              <span className="text-[11px] text-neutral-500 font-mono-num">
+                {tr('Halaman', 'Page')} {safeDocPage} / {docTotalPages}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={safeDocPage <= 1}
+                  onClick={() => setDocPage(1)}
+                  title={tr('Halaman Pertama', 'First Page')}
+                  className="p-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0F1114] hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronsLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={safeDocPage <= 1}
+                  onClick={() => setDocPage((p) => Math.max(1, p - 1))}
+                  title={tr('Halaman Sebelumnya', 'Previous Page')}
+                  className="p-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0F1114] hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+
+                {docPageNumbers.map((item, idx) =>
+                  item === 'ellipsis' ? (
+                    <span
+                      key={`rf-doc-ellipsis-${idx}`}
+                      className="px-1 text-neutral-400 select-none font-mono-num"
+                    >
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setDocPage(item)}
+                      className={`min-w-[26px] h-6 px-1.5 rounded-lg text-[11px] font-mono-num font-semibold transition cursor-pointer ${
+                        item === safeDocPage
+                          ? 'bg-theme-primary text-white shadow-sm'
+                          : 'border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0F1114] text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  disabled={safeDocPage >= docTotalPages}
+                  onClick={() => setDocPage((p) => Math.min(docTotalPages, p + 1))}
+                  title={tr('Halaman Berikutnya', 'Next Page')}
+                  className="p-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0F1114] hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={safeDocPage >= docTotalPages}
+                  onClick={() => setDocPage(docTotalPages)}
+                  title={tr('Halaman Terakhir', 'Last Page')}
+                  className="p-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0F1114] hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronsRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

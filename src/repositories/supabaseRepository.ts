@@ -444,7 +444,9 @@ const fromEmployeeRow = (r: Record<string, unknown>): HrEmployee => ({
   nik: String(r.nik ?? ''),
   name: String(r.name),
   section:
-    r.section === 'HR Development' || r.section === 'Administration & Operation'
+    r.section === 'Department Manager' ||
+    r.section === 'HR Development' ||
+    r.section === 'Administration & Operation'
       ? (r.section as HrSection)
       : 'HR Development',
   jabatan: String(r.jabatan ?? ''),

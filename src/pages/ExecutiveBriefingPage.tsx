@@ -404,6 +404,7 @@ export const ExecutiveBriefingPage: React.FC = () => {
                   className="bg-transparent font-semibold focus:outline-none cursor-pointer"
                 >
                   <option value="ALL">{tr('Semua Seksi HR', 'All HR Sections')}</option>
+                  <option value="Department Manager">Department Manager</option>
                   <option value="HR Development">HR Development</option>
                   <option value="Administration & Operation">Administration &amp; Operation</option>
                 </select>
