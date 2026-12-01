@@ -1,13 +1,20 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
   Bell,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Filter,
   GripVertical,
   PenTool,
   Plus,
+  RotateCcw,
   Save,
+  Search,
   Settings2,
   Trash2,
   XCircle,
@@ -18,8 +25,42 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { useToast } from '../context/ToastContext';
-import type { ReportType, SignatureSlot, SignatureTemplate } from '../types';
-import { formatDateTimeIndo } from '../utils/format';
+import type { MonthlyReport, ReportType, SignatureSlot, SignatureTemplate } from '../types';
+import { formatDateTimeIndo, formatPeriodLong } from '../utils/format';
+
+const SIGNATURES_PAGE_SIZE_STORAGE_KEY = 'hr_supplyhub_signatures_page_size';
+const PRESET_PAGE_SIZES = [4, 8, 12, 20];
+
+function getCurrentYearMonth(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function resolveDefaultSignaturePeriod(reports: MonthlyReport[]): string {
+  if (reports.length === 0) return 'ALL';
+  const currentYM = getCurrentYearMonth();
+  if (reports.some((r) => r.period === currentYM)) {
+    return currentYM;
+  }
+  let latest = reports[0].period;
+  for (const r of reports) {
+    if (r.period.localeCompare(latest) > 0) latest = r.period;
+  }
+  return latest;
+}
+
+function readStoredPageSize(): number {
+  try {
+    const raw = window.localStorage.getItem(SIGNATURES_PAGE_SIZE_STORAGE_KEY);
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 200) {
+      return Math.floor(parsed);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 8;
+}
 
 export const SignaturesPage: React.FC = () => {
   const { user, isSuperAdmin, verifyPassword } = useAuth();
@@ -44,6 +85,136 @@ export const SignaturesPage: React.FC = () => {
   } | null>(null);
   const [rejectModal, setRejectModal] = useState<{ reportId: string; title: string } | null>(null);
   const [rejectNote, setRejectNote] = useState('');
+
+  // Queue Workflow Filter & Pagination State
+  const defaultPeriod = useMemo(
+    () => resolveDefaultSignaturePeriod(store.reports),
+    [store.reports]
+  );
+  const [filterPeriod, setFilterPeriod] = useState<string>(() =>
+    resolveDefaultSignaturePeriod(store.reports)
+  );
+  const userChangedPeriodRef = useRef(false);
+  const [filterJenis, setFilterJenis] = useState<'ALL' | ReportType>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const [pageSize, setPageSize] = useState<number>(() => readStoredPageSize());
+  const [isCustomSize, setIsCustomSize] = useState<boolean>(
+    () => !PRESET_PAGE_SIZES.includes(readStoredPageSize())
+  );
+  const [customSizeDraft, setCustomSizeDraft] = useState<string>(() =>
+    String(readStoredPageSize())
+  );
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const availablePeriods = useMemo(() => {
+    const set = new Set<string>();
+    store.reports.forEach((r) => {
+      if (r.period) set.add(r.period);
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [store.reports]);
+
+  // Keep default period synced after async Supabase hydration unless user manually picked a period
+  useEffect(() => {
+    if (userChangedPeriodRef.current) return;
+    if (filterPeriod !== defaultPeriod) {
+      setFilterPeriod(defaultPeriod);
+    }
+  }, [defaultPeriod, filterPeriod]);
+
+  // Fallback if previously chosen period no longer exists in store
+  useEffect(() => {
+    if (
+      filterPeriod !== 'ALL' &&
+      availablePeriods.length > 0 &&
+      !availablePeriods.includes(filterPeriod)
+    ) {
+      setFilterPeriod(defaultPeriod);
+    }
+  }, [availablePeriods, defaultPeriod, filterPeriod]);
+
+  const getJenisLabel = (jenis: ReportType) => {
+    if (jenis === 'OFFICE_SUPPLIES') return 'Office Supplies';
+    if (jenis === 'OVERHEAD_GOODS') return 'Overhead Goods';
+    return tr('Inventaris Overhead', 'Overhead Inventory');
+  };
+
+  const filteredReports = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return [...store.reports]
+      .filter((rep) => {
+        if (filterPeriod !== 'ALL' && rep.period !== filterPeriod) return false;
+        if (filterJenis !== 'ALL' && rep.jenis !== filterJenis) return false;
+        if (!q) return true;
+        const signerText = rep.signatureGroups
+          .flatMap((g) => g.slots.map((s) => `${s.name} ${s.jabatan}`))
+          .join(' ')
+          .toLowerCase();
+        return (
+          rep.title.toLowerCase().includes(q) ||
+          rep.documentId.toLowerCase().includes(q) ||
+          rep.periodLabel.toLowerCase().includes(q) ||
+          rep.period.toLowerCase().includes(q) ||
+          signerText.includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const periodCmp = b.period.localeCompare(a.period);
+        if (periodCmp !== 0) return periodCmp;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      });
+  }, [filterJenis, filterPeriod, searchQuery, store.reports]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredReports.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filterPeriod, filterJenis, searchQuery, pageSize]);
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages);
+    }
+  }, [currentPage, totalPages]);
+
+  const applyPageSize = (next: number) => {
+    const clamped = Math.max(1, Math.min(200, Math.floor(next) || 8));
+    setPageSize(clamped);
+    setCustomSizeDraft(String(clamped));
+    try {
+      window.localStorage.setItem(SIGNATURES_PAGE_SIZE_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const paginatedReports = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredReports.slice(start, start + pageSize);
+  }, [filteredReports, pageSize, safePage]);
+
+  const pageNumbers = useMemo(() => {
+    const pages: Array<number | 'ellipsis'> = [];
+    if (totalPages <= 7) {
+      for (let i = 1; i <= totalPages; i += 1) pages.push(i);
+      return pages;
+    }
+    pages.push(1);
+    const start = Math.max(2, safePage - 1);
+    const end = Math.min(totalPages - 1, safePage + 1);
+    if (start > 2) pages.push('ellipsis');
+    for (let i = start; i <= end; i += 1) pages.push(i);
+    if (end < totalPages - 1) pages.push('ellipsis');
+    pages.push(totalPages);
+    return pages;
+  }, [safePage, totalPages]);
+
+  const rangeStart = filteredReports.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const rangeEnd = Math.min(filteredReports.length, safePage * pageSize);
+  const hasCustomFilter =
+    filterJenis !== 'ALL' || searchQuery.trim() !== '' || filterPeriod !== defaultPeriod;
 
   // Template Builder State (Super Admin)
   const [editingTplId, setEditingTplId] = useState<string>(store.templates[0]?.id || '');
@@ -222,20 +393,116 @@ export const SignaturesPage: React.FC = () => {
             )}
           </div>
 
-          {/* All Reports Workflow List */}
-          <div className="space-y-4">
-            {store.reports.map((rep) => (
-              <div
-                key={rep.id}
-                className="p-5 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-4"
+          {/* Filter Bar for Report Workflow List */}
+          <div className="p-4 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] flex flex-col lg:flex-row lg:items-center gap-3">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={tr(
+                  'Cari judul laporan, ID dokumen, periode, atau penanda tangan...',
+                  'Search report title, document ID, period, or signer...'
+                )}
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] text-xs focus:outline-none focus:border-theme-primary"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 text-xs text-neutral-500">
+                <Filter className="w-3.5 h-3.5 shrink-0" />
+              </div>
+
+              <select
+                value={filterJenis}
+                onChange={(e) => setFilterJenis(e.target.value as 'ALL' | ReportType)}
+                aria-label={tr('Filter Jenis Laporan', 'Filter Report Type')}
+                className="px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] text-xs font-medium cursor-pointer focus:outline-none focus:border-theme-primary"
               >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="text-xs font-mono-num text-neutral-500">
-                      {rep.documentId} · {tr('Periode', 'Period')} {rep.periodLabel}
+                <option value="ALL">{tr('Semua Jenis Data', 'All Data Types')}</option>
+                <option value="OFFICE_SUPPLIES">Office Supplies</option>
+                <option value="OVERHEAD_GOODS">Overhead Goods</option>
+                <option value="INVENTARIS_OVERHEAD">
+                  {tr('Inventaris Overhead', 'Overhead Inventory')}
+                </option>
+              </select>
+
+              <select
+                value={filterPeriod}
+                onChange={(e) => {
+                  userChangedPeriodRef.current = true;
+                  setFilterPeriod(e.target.value);
+                }}
+                aria-label={tr('Filter Periode', 'Filter Period')}
+                className="px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] text-xs font-medium font-mono-num cursor-pointer focus:outline-none focus:border-theme-primary"
+              >
+                <option value="ALL">{tr('Semua Periode', 'All Periods')}</option>
+                {availablePeriods.map((p) => (
+                  <option key={p} value={p}>
+                    {formatPeriodLong(p, language)} ({p})
+                  </option>
+                ))}
+              </select>
+
+              {hasCustomFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    userChangedPeriodRef.current = false;
+                    setFilterPeriod(defaultPeriod);
+                    setFilterJenis('ALL');
+                    setSearchQuery('');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  {tr('Reset', 'Reset')}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* All Reports Workflow List */}
+          {filteredReports.length === 0 ? (
+            <div className="p-10 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] text-center space-y-3">
+              <p className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">
+                {tr(
+                  'Tidak ada laporan yang cocok dengan filter periode atau jenis data saat ini.',
+                  'No reports match the current period or data type filter.'
+                )}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  userChangedPeriodRef.current = true;
+                  setFilterPeriod('ALL');
+                  setFilterJenis('ALL');
+                  setSearchQuery('');
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {tr('Tampilkan Semua Laporan', 'Show All Reports')}
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {paginatedReports.map((rep) => (
+                <div
+                  key={rep.id}
+                  className="p-5 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-mono-num text-neutral-500">
+                        {rep.documentId} · {tr('Periode', 'Period')} {rep.periodLabel} ·{' '}
+                        <span className="font-sans font-semibold text-theme-primary">
+                          {getJenisLabel(rep.jenis)}
+                        </span>
+                      </div>
+                      <h4 className="text-sm font-bold mt-0.5">{rep.title}</h4>
                     </div>
-                    <h4 className="text-sm font-bold mt-0.5">{rep.title}</h4>
-                  </div>
 
                   <div className="flex flex-wrap items-center gap-2">
                     {!rep.locked && user && (
@@ -351,9 +618,146 @@ export const SignaturesPage: React.FC = () => {
                     </div>
                   ))}
                 </div>
+                </div>
+              ))}
+
+              {/* Pagination & Custom Page Size Footer */}
+              <div className="px-4 py-3 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3 text-neutral-600 dark:text-neutral-400">
+                  <span>
+                    {tr('Menampilkan', 'Showing')}{' '}
+                    <strong className="font-mono-num text-neutral-900 dark:text-white">
+                      {rangeStart}–{rangeEnd}
+                    </strong>{' '}
+                    {tr('dari', 'of')}{' '}
+                    <strong className="font-mono-num text-neutral-900 dark:text-white">
+                      {filteredReports.length}
+                    </strong>{' '}
+                    {tr('laporan', 'reports')}
+                  </span>
+
+                  <span className="hidden sm:inline text-neutral-300 dark:text-neutral-700">·</span>
+
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor="signatures-page-size" className="text-neutral-500">
+                      {tr('Tampilkan:', 'Show:')}
+                    </label>
+                    <select
+                      id="signatures-page-size"
+                      value={isCustomSize ? 'CUSTOM' : String(pageSize)}
+                      onChange={(e) => {
+                        if (e.target.value === 'CUSTOM') {
+                          setIsCustomSize(true);
+                          setCustomSizeDraft(String(pageSize));
+                        } else {
+                          setIsCustomSize(false);
+                          applyPageSize(Number(e.target.value));
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] text-xs font-semibold font-mono-num cursor-pointer"
+                    >
+                      {PRESET_PAGE_SIZES.map((size) => (
+                        <option key={size} value={size}>
+                          {size} / {tr('halaman', 'page')}
+                        </option>
+                      ))}
+                      <option value="CUSTOM">{tr('Custom...', 'Custom...')}</option>
+                    </select>
+
+                    {isCustomSize && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          applyPageSize(Number(customSizeDraft));
+                        }}
+                        className="inline-flex items-center gap-1"
+                      >
+                        <input
+                          type="number"
+                          min={1}
+                          max={200}
+                          value={customSizeDraft}
+                          onChange={(e) => setCustomSizeDraft(e.target.value)}
+                          aria-label={tr('Jumlah per halaman', 'Items per page')}
+                          className="w-16 px-2 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] text-xs font-mono-num text-center"
+                        />
+                        <button
+                          type="submit"
+                          className="px-2.5 py-1 rounded-lg bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold cursor-pointer"
+                        >
+                          {tr('Terapkan', 'Apply')}
+                        </button>
+                      </form>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1 self-end sm:self-auto">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage(1)}
+                    aria-label={tr('Halaman pertama', 'First page')}
+                    className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <ChevronsLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    aria-label={tr('Halaman sebelumnya', 'Previous page')}
+                    className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+
+                  {pageNumbers.map((item, idx) =>
+                    item === 'ellipsis' ? (
+                      <span
+                        key={`ellipsis-${idx}`}
+                        className="px-1.5 text-neutral-400 select-none"
+                      >
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={item}
+                        type="button"
+                        onClick={() => setCurrentPage(item)}
+                        className={`min-w-[28px] h-7 px-2 rounded-lg text-xs font-semibold font-mono-num transition-colors cursor-pointer ${
+                          item === safePage
+                            ? 'bg-theme-primary text-white shadow-sm'
+                            : 'border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-300'
+                        }`}
+                      >
+                        {item}
+                      </button>
+                    )
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    aria-label={tr('Halaman berikutnya', 'Next page')}
+                    className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage(totalPages)}
+                    aria-label={tr('Halaman terakhir', 'Last page')}
+                    className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    <ChevronsRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
         </div>
       ) : (
         /* Super Admin Template Builder */
@@ -624,33 +1028,46 @@ export const SignaturesPage: React.FC = () => {
       )}
 
       {/* Sign Modal */}
-      {user && (
-        <SignatureModal
-          open={Boolean(signModal)}
-          onClose={() => setSignModal(null)}
-          slot={signModal?.slot || null}
-          groupLabel={signModal?.groupLabel || ''}
-          currentUser={user}
-          verifyPassword={verifyPassword}
-          onConfirmSign={(dataUrl, saveToProfile) => {
-            if (!signModal) return;
-            if (saveToProfile) updateUserSavedSignature(user.id, dataUrl, user);
-            const res = signReportSlot(
-              signModal.reportId,
-              signModal.groupId,
-              signModal.slot.id,
-              dataUrl,
-              user
-            );
-            if (!res.ok) {
-              toast(tr('Gagal menandatangani', 'Signing failed'), 'error', res.error);
-              return;
-            }
-            setSignModal(null);
-            toast(tr('Tanda tangan digital berhasil dibubuhkan', 'Digital signature applied successfully'), 'success');
-          }}
-        />
-      )}
+      {user && (() => {
+        const targetSigner = signModal
+          ? store.users.find((u) => u.id === signModal.slot.allowedUserId) ||
+            store.users.find(
+              (u) => u.name.trim().toLowerCase() === signModal.slot.name.trim().toLowerCase()
+            ) ||
+            null
+          : null;
+        return (
+          <SignatureModal
+            open={Boolean(signModal)}
+            onClose={() => setSignModal(null)}
+            slot={signModal?.slot || null}
+            groupLabel={signModal?.groupLabel || ''}
+            currentUser={user}
+            targetSigner={targetSigner}
+            verifyPassword={verifyPassword}
+            onConfirmSign={(dataUrl, saveToProfile, targetSignerId) => {
+              if (!signModal) return;
+              const saveUserId = targetSignerId || targetSigner?.id;
+              if (saveToProfile && saveUserId) {
+                updateUserSavedSignature(saveUserId, dataUrl, user);
+              }
+              const res = signReportSlot(
+                signModal.reportId,
+                signModal.groupId,
+                signModal.slot.id,
+                dataUrl,
+                user
+              );
+              if (!res.ok) {
+                toast(tr('Gagal menandatangani', 'Signing failed'), 'error', res.error);
+                return;
+              }
+              setSignModal(null);
+              toast(tr('Tanda tangan digital berhasil dibubuhkan', 'Digital signature applied successfully'), 'success');
+            }}
+          />
+        );
+      })()}
     </div>
   );
 };

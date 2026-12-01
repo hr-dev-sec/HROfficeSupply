@@ -9,8 +9,10 @@ interface SignatureModalProps {
   slot: SignatureSlot | null;
   groupLabel: string;
   currentUser: User;
+  /** The specific user who owns this signature slot (so saved signatures are stored & loaded per person). */
+  targetSigner?: User | null;
   verifyPassword: (pwd: string) => boolean;
-  onConfirmSign: (signatureDataUrl: string, saveToProfile: boolean) => void;
+  onConfirmSign: (signatureDataUrl: string, saveToProfile: boolean, targetSignerId?: string) => void;
 }
 
 type SignMode = 'DRAW' | 'UPLOAD' | 'SAVED';
@@ -21,10 +23,16 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
   slot,
   groupLabel,
   currentUser,
+  targetSigner,
   verifyPassword,
   onConfirmSign,
 }) => {
   const { tr } = useLanguage();
+  const signerUser = targetSigner === undefined ? currentUser : targetSigner;
+  const savedSignatureUrl = signerUser?.savedSignatureDataUrl;
+  const signerDisplayName = signerUser?.name || slot?.name || currentUser.name;
+  const canSaveToSignerProfile = Boolean(signerUser);
+
   const [mode, setMode] = useState<SignMode>('DRAW');
   const [inkColor, setInkColor] = useState('#111827');
   const [strokeWidth, setStrokeWidth] = useState(2.5);
@@ -37,6 +45,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
   const [error, setError] = useState('');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isDrawingRef = useRef(false);
 
   useEffect(() => {
@@ -45,7 +54,11 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
       setError('');
       setHasDrawn(false);
       setUploadedDataUrl(null);
-      setMode(currentUser.savedSignatureDataUrl ? 'DRAW' : 'DRAW');
+      setSaveToProfile(Boolean(signerUser));
+      setMode(savedSignatureUrl ? 'SAVED' : 'DRAW');
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
       setTimeout(() => {
         const canvas = canvasRef.current;
         if (canvas) {
@@ -54,7 +67,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
         }
       }, 40);
     }
-  }, [open, currentUser.savedSignatureDataUrl]);
+  }, [open, slot?.id, signerUser?.id, savedSignatureUrl]);
 
   if (!open || !slot) return null;
 
@@ -184,19 +197,23 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
       }
       finalSignature = uploadedDataUrl;
     } else {
-      if (!currentUser.savedSignatureDataUrl) {
+      if (!savedSignatureUrl) {
         setError(
           tr(
-            'Profil Anda belum memiliki tanda tangan tersimpan.',
-            'Your profile does not have a saved signature yet.'
+            `Profil ${signerDisplayName} belum memiliki tanda tangan tersimpan.`,
+            `${signerDisplayName}'s profile does not have a saved signature yet.`
           )
         );
         return;
       }
-      finalSignature = currentUser.savedSignatureDataUrl;
+      finalSignature = savedSignatureUrl;
     }
 
-    onConfirmSign(finalSignature, saveToProfile && mode !== 'SAVED');
+    onConfirmSign(
+      finalSignature,
+      canSaveToSignerProfile && saveToProfile && mode !== 'SAVED',
+      signerUser?.id
+    );
   };
 
   return (
@@ -382,6 +399,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
                   </>
                 )}
                 <input
+                  ref={fileInputRef}
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   onChange={handleFileUpload}
@@ -393,22 +411,29 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
 
           {mode === 'SAVED' && (
             <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white p-5 flex flex-col items-center justify-center min-h-[150px]">
-              {currentUser.savedSignatureDataUrl ? (
+              {savedSignatureUrl ? (
                 <>
                   <img
-                    src={currentUser.savedSignatureDataUrl}
-                    alt={tr('Tanda tangan tersimpan', 'Saved signature')}
+                    src={savedSignatureUrl}
+                    alt={tr(`Tanda tangan tersimpan ${signerDisplayName}`, `Saved signature of ${signerDisplayName}`)}
                     className="max-h-24 object-contain"
                   />
-                  <span className="text-xs text-neutral-500 mt-3">
-                    {tr('Tanda tangan tersimpan milik', 'Saved signature of')} {currentUser.name}
+                  <span className="text-xs font-medium text-neutral-700 mt-3 text-center">
+                    {tr('Tanda tangan tersimpan milik', 'Saved signature of')}{' '}
+                    <strong className="text-neutral-900">{signerDisplayName}</strong>
+                  </span>
+                  <span className="text-[11px] text-neutral-400 mt-1 text-center">
+                    {tr(
+                      'Tersimpan khusus untuk akun ini. Gunakan tab Gambar atau Unggah untuk memperbarui.',
+                      'Stored specifically for this person. Use Draw or Upload tab to update.'
+                    )}
                   </span>
                 </>
               ) : (
-                <p className="text-xs text-neutral-500 text-center">
+                <p className="text-xs text-neutral-500 text-center max-w-sm">
                   {tr(
-                    'Belum ada tanda tangan tersimpan di profil Anda. Silakan gambar atau unggah terlebih dahulu.',
-                    'No saved signature in your profile yet. Please draw or upload one first.'
+                    `Belum ada tanda tangan tersimpan khusus untuk ${signerDisplayName}. Silakan gambar atau unggah terlebih dahulu agar tersimpan otomatis.`,
+                    `No saved signature yet for ${signerDisplayName}. Please draw or upload one first to save it to their profile.`
                   )}
                 </p>
               )}
@@ -416,18 +441,31 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
           )}
 
           {mode !== 'SAVED' && (
-            <label className="flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={saveToProfile}
-                onChange={(e) => setSaveToProfile(e.target.checked)}
-                className="rounded border-neutral-300"
-              />
-              {tr(
-                'Simpan tanda tangan ini ke profil saya untuk penggunaan berikutnya',
-                'Save this signature to my profile for future use'
-              )}
-            </label>
+            canSaveToSignerProfile ? (
+              <label className="flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={saveToProfile}
+                  onChange={(e) => setSaveToProfile(e.target.checked)}
+                  className="rounded border-neutral-300"
+                />
+                <span>
+                  {tr(
+                    'Simpan tanda tangan ini khusus ke profil',
+                    'Save this signature specifically to'
+                  )}{' '}
+                  <strong className="text-[#1F2328] dark:text-neutral-100">{signerDisplayName}</strong>{' '}
+                  {tr('untuk penggunaan berikutnya', 'for future use')}
+                </span>
+              </label>
+            ) : (
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                {tr(
+                  'Slot ini belum terhubung ke akun pengguna sehingga tanda tangan tidak dapat disimpan otomatis ke profil.',
+                  'This slot is not linked to a user account, so the signature cannot be auto-saved to a profile.'
+                )}
+              </p>
+            )
           )}
 
           {/* Password Verification */}

@@ -2303,35 +2303,46 @@ export const ReportsPage: React.FC = () => {
       )}
 
       {/* Signing Modal */}
-      {user && report && (
-        <SignatureModal
-          open={Boolean(signTarget)}
-          onClose={() => setSignTarget(null)}
-          slot={signTarget?.slot || null}
-          groupLabel={signTarget?.groupLabel || ''}
-          currentUser={user}
-          verifyPassword={verifyPassword}
-          onConfirmSign={(dataUrl, saveToProfile) => {
-            if (!signTarget) return;
-            if (saveToProfile) {
-              updateUserSavedSignature(user.id, dataUrl, user);
-            }
-            const res = signReportSlot(
-              report.id,
-              signTarget.groupId,
-              signTarget.slot.id,
-              dataUrl,
-              user
-            );
-            if (!res.ok) {
-              toast(tr('Gagal menandatangani', 'Signing failed'), 'error', res.error);
-              return;
-            }
-            setSignTarget(null);
-            toast(tr('Tanda tangan digital berhasil dibubuhkan', 'Digital signature applied successfully'), 'success');
-          }}
-        />
-      )}
+      {user && report && (() => {
+        const targetSigner = signTarget
+          ? store.users.find((u) => u.id === signTarget.slot.allowedUserId) ||
+            store.users.find(
+              (u) => u.name.trim().toLowerCase() === signTarget.slot.name.trim().toLowerCase()
+            ) ||
+            null
+          : null;
+        return (
+          <SignatureModal
+            open={Boolean(signTarget)}
+            onClose={() => setSignTarget(null)}
+            slot={signTarget?.slot || null}
+            groupLabel={signTarget?.groupLabel || ''}
+            currentUser={user}
+            targetSigner={targetSigner}
+            verifyPassword={verifyPassword}
+            onConfirmSign={(dataUrl, saveToProfile, targetSignerId) => {
+              if (!signTarget) return;
+              const saveUserId = targetSignerId || targetSigner?.id;
+              if (saveToProfile && saveUserId) {
+                updateUserSavedSignature(saveUserId, dataUrl, user);
+              }
+              const res = signReportSlot(
+                report.id,
+                signTarget.groupId,
+                signTarget.slot.id,
+                dataUrl,
+                user
+              );
+              if (!res.ok) {
+                toast(tr('Gagal menandatangani', 'Signing failed'), 'error', res.error);
+                return;
+              }
+              setSignTarget(null);
+              toast(tr('Tanda tangan digital berhasil dibubuhkan', 'Digital signature applied successfully'), 'success');
+            }}
+          />
+        );
+      })()}
       {/* Upload & Preview Modals for Report Attachments */}
       {report && (
         <DocumentUploadModal

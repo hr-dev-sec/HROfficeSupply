@@ -1213,30 +1213,46 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const updateUserSavedSignature = useCallback(
     (userId: string, dataUrl: string, actor: User) => {
-      const applySignature = (finalUrl: string) => {
-        commit((prev) => ({
-          ...prev,
-          users: prev.users.map((u) =>
-            u.id === userId ? { ...u, savedSignatureDataUrl: finalUrl || undefined } : u
-          ),
-          auditLogs: [
-            makeAudit({
-              userId: actor.id,
-              userName: actor.name,
-              userRole: actor.role,
-              action: 'UPDATE',
-              objectType: 'Tanda Tangan Profil',
-              objectLabel: actor.name,
-            }),
-            ...prev.auditLogs,
-          ],
-        }));
-      };
+      const normalized = dataUrl || undefined;
+      const targetUser = storeRef.current.users.find((u) => u.id === userId);
+      const targetLabel = targetUser ? targetUser.name : actor.name;
 
-      if (dataUrl && dataUrl.startsWith('data:') && isSupabaseConnected) {
-        void uploadDataUrlToStorage(dataUrl, 'signatures', userId).then(applySignature);
-      } else {
-        applySignature(dataUrl);
+      // Apply immediately so subsequent signature modals for this person see the updated signature right away
+      commit((prev) => ({
+        ...prev,
+        users: prev.users.map((u) =>
+          u.id === userId ? { ...u, savedSignatureDataUrl: normalized } : u
+        ),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'UPDATE',
+            objectType: 'Tanda Tangan Profil',
+            objectLabel: targetLabel,
+            newValue:
+              actor.id !== userId
+                ? `Diperbarui oleh ${actor.name} untuk ${targetLabel}`
+                : undefined,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+
+      // If connected to Supabase Storage, upload in background and replace base64 with public URL without duplicate audit entry
+      if (normalized && normalized.startsWith('data:') && isSupabaseConnected) {
+        void uploadDataUrlToStorage(normalized, 'signatures', userId).then((uploadedUrl) => {
+          if (!uploadedUrl || uploadedUrl === normalized) return;
+          commit((prev) => ({
+            ...prev,
+            users: prev.users.map((u) =>
+              u.id === userId && u.savedSignatureDataUrl === normalized
+                ? { ...u, savedSignatureDataUrl: uploadedUrl }
+                : u
+            ),
+          }));
+        });
       }
     },
     [commit, isSupabaseConnected]
