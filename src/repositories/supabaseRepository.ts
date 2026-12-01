@@ -428,7 +428,8 @@ const toInventoryMutationRows = (inv: OverheadInventoryItem) =>
     by_name: m.byName,
   }));
 
-const DM_SECTION_LEGACY_PREFIX = '[SEC:DM] ';
+const LEGACY_ALLOWED_HR_SECTIONS = new Set(['HR Development', 'Administration & Operation']);
+const LEGACY_SECTION_TAG_RE = /^\[SEC:([^\]]+)\]\s*/i;
 
 const toEmployeeRow = (emp: HrEmployee) => ({
   id: emp.id,
@@ -442,15 +443,21 @@ const toEmployeeRow = (emp: HrEmployee) => ({
 });
 
 const toEmployeeRowLegacySection = (emp: HrEmployee) => {
-  const isDmSection = emp.section === 'Department Manager';
-  const cleanJabatan = emp.jabatan.replace(/^\[SEC:DM\]\s*/i, '').trim();
-  const jabatanSelfDescribesDm = /^department\s*manager/i.test(cleanJabatan);
+  const cleanSection = emp.section.trim() || 'HR Development';
+  const isLegacyAllowed = LEGACY_ALLOWED_HR_SECTIONS.has(cleanSection);
+  const cleanJabatan = emp.jabatan.replace(LEGACY_SECTION_TAG_RE, '').trim();
+  const jabatanSelfDescribesDm =
+    cleanSection === 'Department Manager' && /^department\s*manager/i.test(cleanJabatan);
+
   return {
     id: emp.id,
     nik: emp.nik,
     name: emp.name,
-    section: isDmSection ? 'HR Development' : emp.section,
-    jabatan: isDmSection && !jabatanSelfDescribesDm ? `${DM_SECTION_LEGACY_PREFIX}${cleanJabatan}` : cleanJabatan,
+    section: isLegacyAllowed ? cleanSection : 'HR Development',
+    jabatan:
+      !isLegacyAllowed && !jabatanSelfDescribesDm
+        ? `[SEC:${cleanSection}] ${cleanJabatan}`.trim()
+        : cleanJabatan,
     active: emp.active,
     created_at: emp.createdAt,
     updated_at: emp.updatedAt,
@@ -467,7 +474,7 @@ async function upsertHrEmployeesSafe(employees: HrEmployee[]) {
       msg.includes('hr_employees_section_check') ||
       (msg.includes('check constraint') && msg.includes('section'))
     ) {
-      // Fallback kompatibel untuk database Supabase yang masih menggunakan CHECK constraint 2 seksi lama
+      // Fallback kompatibel untuk database Supabase yang masih menggunakan CHECK constraint seksi lama
       await upsertInBatches('hr_employees', employees.map(toEmployeeRowLegacySection));
     } else {
       throw err;
@@ -477,15 +484,22 @@ async function upsertHrEmployeesSafe(employees: HrEmployee[]) {
 
 const fromEmployeeRow = (r: Record<string, unknown>): HrEmployee => {
   const rawJabatan = String(r.jabatan ?? '');
-  const hasLegacyDmTag = /^\[SEC:DM\]\s*/i.test(rawJabatan);
-  const cleanJabatan = rawJabatan.replace(/^\[SEC:DM\]\s*/i, '').trim();
-  const isDmByJabatan = /^department\s*manager/i.test(cleanJabatan);
-  const section: HrSection =
-    r.section === 'Department Manager' || hasLegacyDmTag || isDmByJabatan
-      ? 'Department Manager'
-      : r.section === 'Administration & Operation'
-      ? 'Administration & Operation'
-      : 'HR Development';
+  const tagMatch = LEGACY_SECTION_TAG_RE.exec(rawJabatan);
+  const cleanJabatan = rawJabatan.replace(LEGACY_SECTION_TAG_RE, '').trim();
+  const dbSection = String(r.section ?? '').trim();
+
+  let section: HrSection;
+  if (tagMatch && tagMatch[1]) {
+    const tagVal = tagMatch[1].trim();
+    section = tagVal.toUpperCase() === 'DM' ? 'Department Manager' : tagVal;
+  } else if (
+    (dbSection === 'HR Development' || !dbSection) &&
+    /^department\s*manager/i.test(cleanJabatan)
+  ) {
+    section = 'Department Manager';
+  } else {
+    section = dbSection || 'HR Development';
+  }
 
   return {
     id: String(r.id),
@@ -759,7 +773,7 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
         supabase.from('app_users').select('*').order('created_at', { ascending: true }),
         supabase.from('hr_employees').select('*').order('name', { ascending: true }),
         supabase.from('company_settings').select('*').eq('id', 'default').maybeSingle(),
-        supabase.from('master_data_config').select('*').eq('id', 'default').maybeSingle(),
+        supabase.from('master_data_config').select('*').in('id', ['default', 'hr_org_options']),
         supabase.from('supply_items').select('*').order('sort_order', { ascending: true }),
         supabase.from('stock_transactions').select('*').order('created_at', { ascending: false }).limit(1000),
         supabase.from('opname_sessions').select('*').order('created_at', { ascending: false }),
@@ -847,15 +861,30 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
           }
         : fallback.settings;
 
-      const mdData = masterDataRes.data as Record<string, unknown> | null;
+      const mdRows = (masterDataRes.data || []) as Record<string, unknown>[];
+      const mdData = mdRows.find((r) => String(r.id) === 'default') || null;
+      const hrOrgData = mdRows.find((r) => String(r.id) === 'hr_org_options') || null;
+      const remoteHrSections = Array.isArray(hrOrgData?.categories_office)
+        ? (hrOrgData?.categories_office as string[]).filter((s) => typeof s === 'string' && s.trim())
+        : undefined;
+      const remoteHrJobTitles = Array.isArray(hrOrgData?.categories_overhead)
+        ? (hrOrgData?.categories_overhead as string[]).filter((s) => typeof s === 'string' && s.trim())
+        : undefined;
+
       const masterData: MasterData = mdData
         ? {
             categoriesOffice: (mdData.categories_office as string[]) || fallback.masterData.categoriesOffice,
             categoriesOverhead: (mdData.categories_overhead as string[]) || fallback.masterData.categoriesOverhead,
             uoms: (mdData.uoms as string[]) || fallback.masterData.uoms,
             locations: (mdData.locations as string[]) || fallback.masterData.locations,
+            ...(remoteHrSections && remoteHrSections.length > 0 ? { hrSections: remoteHrSections } : {}),
+            ...(remoteHrJobTitles && remoteHrJobTitles.length > 0 ? { hrJobTitles: remoteHrJobTitles } : {}),
           }
-        : fallback.masterData;
+        : {
+            ...fallback.masterData,
+            ...(remoteHrSections && remoteHrSections.length > 0 ? { hrSections: remoteHrSections } : {}),
+            ...(remoteHrJobTitles && remoteHrJobTitles.length > 0 ? { hrJobTitles: remoteHrJobTitles } : {}),
+          };
 
       const localCached = this.cache.loadStore();
       const rfMeta = rfMetaRes.data as Record<string, unknown> | null;
@@ -961,7 +990,7 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
         },
       ]);
 
-      await upsertInBatches('master_data_config', [
+      const masterDataRows: Record<string, unknown>[] = [
         {
           id: 'default',
           categories_office: store.masterData.categoriesOffice,
@@ -969,7 +998,20 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
           uoms: store.masterData.uoms,
           locations: store.masterData.locations,
         },
-      ]);
+      ];
+      if (
+        (store.masterData.hrSections && store.masterData.hrSections.length > 0) ||
+        (store.masterData.hrJobTitles && store.masterData.hrJobTitles.length > 0)
+      ) {
+        masterDataRows.push({
+          id: 'hr_org_options',
+          categories_office: store.masterData.hrSections || [],
+          categories_overhead: store.masterData.hrJobTitles || [],
+          uoms: [],
+          locations: [],
+        });
+      }
+      await upsertInBatches('master_data_config', masterDataRows);
 
       // 2. Users & Templates (referenced by FK)
       await upsertInBatches('app_users', store.users.map(toUserRow));
@@ -1092,7 +1134,7 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
       }
 
       if (prev.masterData !== next.masterData) {
-        await upsertInBatches('master_data_config', [
+        const masterDataRows: Record<string, unknown>[] = [
           {
             id: 'default',
             categories_office: next.masterData.categoriesOffice,
@@ -1100,7 +1142,20 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
             uoms: next.masterData.uoms,
             locations: next.masterData.locations,
           },
-        ]);
+        ];
+        if (
+          (next.masterData.hrSections && next.masterData.hrSections.length > 0) ||
+          (next.masterData.hrJobTitles && next.masterData.hrJobTitles.length > 0)
+        ) {
+          masterDataRows.push({
+            id: 'hr_org_options',
+            categories_office: next.masterData.hrSections || [],
+            categories_overhead: next.masterData.hrJobTitles || [],
+            uoms: [],
+            locations: [],
+          });
+        }
+        await upsertInBatches('master_data_config', masterDataRows);
       }
 
       if (prev.users !== next.users) {
@@ -1311,7 +1366,14 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
       { table: 'app_users', localCount: localStore.users.length },
       { table: 'hr_employees', localCount: (localStore.employees || []).length },
       { table: 'company_settings', localCount: 1 },
-      { table: 'master_data_config', localCount: 1 },
+      {
+        table: 'master_data_config',
+        localCount:
+          (localStore.masterData.hrSections && localStore.masterData.hrSections.length > 0) ||
+          (localStore.masterData.hrJobTitles && localStore.masterData.hrJobTitles.length > 0)
+            ? 2
+            : 1,
+      },
       { table: 'supply_items', localCount: localStore.items.length },
       { table: 'stock_transactions', localCount: localStore.transactions.length },
       { table: 'opname_sessions', localCount: localStore.opnames.length },

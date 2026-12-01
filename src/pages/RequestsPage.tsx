@@ -3,7 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   CalendarRange,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -17,8 +20,10 @@ import {
   Minus,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Upload,
   UserPlus,
@@ -30,7 +35,16 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { isSuperAdminJobTitle, useSupplyHub } from '../context/SupplyHubContext';
 import { useToast } from '../context/ToastContext';
-import { HR_JOB_TITLES, HR_SECTIONS, type HrEmployee, type HrSection, type SupplyType } from '../types';
+import {
+  getHrJobTitles,
+  getHrSections,
+  HR_JOB_TITLES,
+  HR_SECTIONS,
+  type HrEmployee,
+  type HrSection,
+  type ItemRequest,
+  type SupplyType,
+} from '../types';
 import { formatDateIndo, formatDateTimeIndo } from '../utils/format';
 
 type ActiveTab = 'APPROVAL' | 'EMPLOYEES';
@@ -68,6 +82,9 @@ export const RequestsPage: React.FC = () => {
     deleteEmployee,
     importEmployeesBatch,
     createItemRequest,
+    updateItemRequest,
+    deleteItemRequest,
+    updateHrOrgOptions,
     processItemRequest,
   } = useSupplyHub();
   const { toast } = useToast();
@@ -114,6 +131,47 @@ export const RequestsPage: React.FC = () => {
   } | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
+  // Edit & Delete Request modals (Antrean Approval Management)
+  const [editReqModal, setEditReqModal] = useState<{
+    id: string;
+    status: ItemRequest['status'];
+    employeeId: string;
+    requesterNik: string;
+    requesterName: string;
+    requesterSection: string;
+    requestDate: string;
+    note: string;
+    rejectionNote: string;
+    reopenToPending: boolean;
+    items: ItemRequest['items'];
+  } | null>(null);
+  const [editReqAddItemId, setEditReqAddItemId] = useState('');
+  const [editReqAddQty, setEditReqAddQty] = useState(1);
+  const [deleteReqTarget, setDeleteReqTarget] = useState<ItemRequest | null>(null);
+
+  // Master Seksi & Jabatan HR modal
+  const [orgOptionsModal, setOrgOptionsModal] = useState<{
+    tab: 'SECTIONS' | 'TITLES';
+    sections: Array<{ key: string; original?: string; value: string }>;
+    titles: Array<{ key: string; original?: string; value: string }>;
+    newInput: string;
+    editingKey: string | null;
+    editingDraft: string;
+  } | null>(null);
+
+  const hrSections = useMemo(() => getHrSections(store.masterData), [store.masterData]);
+  const hrJobTitles = useMemo(() => getHrJobTitles(store.masterData), [store.masterData]);
+
+  // Reset filter seksi jika seksi aktif dihapus/diubah
+  useEffect(() => {
+    if (sectionFilter !== 'ALL' && !hrSections.includes(sectionFilter)) {
+      setSectionFilter('ALL');
+    }
+    if (empSectionFilter !== 'ALL' && !hrSections.includes(empSectionFilter)) {
+      setEmpSectionFilter('ALL');
+    }
+  }, [empSectionFilter, hrSections, sectionFilter]);
+
   const employees = store.employees || [];
   const activeEmployees = useMemo(
     () => employees.filter((e) => e.active).sort((a, b) => a.name.localeCompare(b.name, 'id')),
@@ -130,11 +188,22 @@ export const RequestsPage: React.FC = () => {
     const menunggu = store.itemRequests.filter((r) => r.status === 'MENUNGGU').length;
     const disetujui = store.itemRequests.filter((r) => r.status === 'DISETUJUI').length;
     const ditolak = store.itemRequests.filter((r) => r.status === 'DITOLAK').length;
-    const dmCount = activeEmployees.filter((e) => e.section === 'Department Manager').length;
-    const hrDevCount = activeEmployees.filter((e) => e.section === 'HR Development').length;
-    const admOpCount = activeEmployees.filter((e) => e.section === 'Administration & Operation').length;
-    return { menunggu, disetujui, ditolak, dmCount, hrDevCount, admOpCount };
-  }, [activeEmployees, store.itemRequests]);
+    const sectionCounts = hrSections.map((sec) => ({
+      section: sec,
+      shortLabel:
+        sec === 'Department Manager'
+          ? 'DM'
+          : sec === 'HR Development'
+          ? 'HR Dev'
+          : sec === 'Administration & Operation'
+          ? 'Adm & Ops'
+          : sec.length > 14
+          ? `${sec.slice(0, 12)}…`
+          : sec,
+      count: activeEmployees.filter((e) => e.section === sec).length,
+    }));
+    return { menunggu, disetujui, ditolak, sectionCounts };
+  }, [activeEmployees, hrSections, store.itemRequests]);
 
   const filteredRequests = useMemo(() => {
     const q = reqSearch.trim().toLowerCase();
@@ -253,6 +322,266 @@ export const RequestsPage: React.FC = () => {
     setRejectTargetId(null);
     setRejectReason('');
     toast(tr('Permintaan ditolak', 'Request rejected'), 'warning');
+  };
+
+  // Edit & Delete Request handlers (Antrean Approval Management)
+  const openEditRequestModal = (req: ItemRequest) => {
+    const firstAvailItem = store.items.find((i) => !i.archived && i.currentStock > 0)?.id || store.items.find((i) => !i.archived)?.id || '';
+    setEditReqAddItemId(firstAvailItem);
+    setEditReqAddQty(1);
+    setEditReqModal({
+      id: req.id,
+      status: req.status,
+      employeeId: req.employeeId || '',
+      requesterNik: req.requesterNik || '',
+      requesterName: req.requesterName,
+      requesterSection: req.requesterSection,
+      requestDate: req.requestDate,
+      note: req.note || '',
+      rejectionNote: req.rejectionNote || '',
+      reopenToPending: false,
+      items: req.items.map((it) => ({ ...it })),
+    });
+  };
+
+  const handleEditReqAddLine = () => {
+    if (!editReqModal || !editReqAddItemId) return;
+    const item = store.items.find((i) => i.id === editReqAddItemId);
+    if (!item) return;
+    const addQty = Math.max(1, Math.round(editReqAddQty) || 1);
+    setEditReqModal((prev) => {
+      if (!prev) return prev;
+      const existing = prev.items.find((l) => l.itemId === item.id);
+      if (existing) {
+        return {
+          ...prev,
+          items: prev.items.map((l) =>
+            l.itemId === item.id ? { ...l, qty: l.qty + addQty } : l
+          ),
+        };
+      }
+      return {
+        ...prev,
+        items: [
+          ...prev.items,
+          {
+            itemId: item.id,
+            itemName: item.itemName,
+            jenis: item.jenis,
+            uom: item.uom,
+            qty: addQty,
+          },
+        ],
+      };
+    });
+    setEditReqAddQty(1);
+  };
+
+  const handleSaveEditRequest = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !editReqModal) return;
+    const res = updateItemRequest(
+      editReqModal.id,
+      {
+        employeeId: editReqModal.employeeId || undefined,
+        requesterNik: editReqModal.requesterNik || undefined,
+        requesterName: editReqModal.requesterName,
+        requesterSection: editReqModal.requesterSection,
+        requestDate: editReqModal.requestDate,
+        note: editReqModal.note,
+        rejectionNote: editReqModal.rejectionNote,
+        items: editReqModal.status !== 'DISETUJUI' ? editReqModal.items : undefined,
+        reopenToPending: editReqModal.status === 'DITOLAK' ? editReqModal.reopenToPending : false,
+      },
+      user
+    );
+    if (!res.ok) {
+      toast(tr('Gagal memperbarui permintaan', 'Failed to update request'), 'error', res.error);
+      return;
+    }
+    toast(
+      editReqModal.reopenToPending
+        ? tr('Permintaan diperbarui & dikembalikan ke Menunggu Approval', 'Request updated & reopened for approval')
+        : tr('Data antrean approval berhasil diperbarui', 'Approval queue entry updated'),
+      'success'
+    );
+    setEditReqModal(null);
+  };
+
+  const handleConfirmDeleteRequest = () => {
+    if (!user || !deleteReqTarget) return;
+    const res = deleteItemRequest(deleteReqTarget.id, user);
+    if (!res.ok) {
+      toast(tr('Gagal menghapus permintaan', 'Failed to delete request'), 'error', res.error);
+      return;
+    }
+    toast(
+      tr(
+        `Permintaan atas nama ${deleteReqTarget.requesterName} dihapus dari antrean`,
+        `Request for ${deleteReqTarget.requesterName} deleted from queue`
+      ),
+      'info'
+    );
+    setDeleteReqTarget(null);
+  };
+
+  // Master Seksi & Jabatan HR modal handlers
+  const openOrgOptionsModal = (initialTab: 'SECTIONS' | 'TITLES' = 'SECTIONS') => {
+    setOrgOptionsModal({
+      tab: initialTab,
+      sections: hrSections.map((s, idx) => ({ key: `sec-${idx}-${s}`, original: s, value: s })),
+      titles: hrJobTitles.map((t, idx) => ({ key: `title-${idx}-${t}`, original: t, value: t })),
+      newInput: '',
+      editingKey: null,
+      editingDraft: '',
+    });
+  };
+
+  const handleAddOrgOption = () => {
+    if (!orgOptionsModal) return;
+    const val = orgOptionsModal.newInput.trim();
+    if (!val) return;
+    const field = orgOptionsModal.tab === 'SECTIONS' ? 'sections' : 'titles';
+    const current = orgOptionsModal[field];
+    if (current.some((item) => item.value.toLowerCase() === val.toLowerCase())) {
+      toast(
+        orgOptionsModal.tab === 'SECTIONS'
+          ? tr('Nama seksi sudah ada dalam daftar', 'Section name already exists in list')
+          : tr('Nama jabatan sudah ada dalam daftar', 'Job title already exists in list'),
+        'warning'
+      );
+      return;
+    }
+    setOrgOptionsModal({
+      ...orgOptionsModal,
+      [field]: [...current, { key: `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, value: val }],
+      newInput: '',
+    });
+  };
+
+  const handleSaveInlineOrgOption = (key: string) => {
+    if (!orgOptionsModal) return;
+    const draft = orgOptionsModal.editingDraft.trim();
+    if (!draft) return;
+    const field = orgOptionsModal.tab === 'SECTIONS' ? 'sections' : 'titles';
+    const current = orgOptionsModal[field];
+    if (current.some((item) => item.key !== key && item.value.toLowerCase() === draft.toLowerCase())) {
+      toast(tr('Nama opsi duplikat dengan item lain', 'Duplicate option name'), 'warning');
+      return;
+    }
+    setOrgOptionsModal({
+      ...orgOptionsModal,
+      [field]: current.map((item) => (item.key === key ? { ...item, value: draft } : item)),
+      editingKey: null,
+      editingDraft: '',
+    });
+  };
+
+  const handleMoveOrgOption = (idx: number, dir: -1 | 1) => {
+    if (!orgOptionsModal) return;
+    const field = orgOptionsModal.tab === 'SECTIONS' ? 'sections' : 'titles';
+    const current = [...orgOptionsModal[field]];
+    const targetIdx = idx + dir;
+    if (targetIdx < 0 || targetIdx >= current.length) return;
+    const [moved] = current.splice(idx, 1);
+    current.splice(targetIdx, 0, moved);
+    setOrgOptionsModal({ ...orgOptionsModal, [field]: current });
+  };
+
+  const handleDeleteOrgOption = (key: string) => {
+    if (!orgOptionsModal) return;
+    const field = orgOptionsModal.tab === 'SECTIONS' ? 'sections' : 'titles';
+    const current = orgOptionsModal[field];
+    if (current.length <= 1) {
+      toast(
+        orgOptionsModal.tab === 'SECTIONS'
+          ? tr('Minimal harus menyisakan 1 Seksi HR', 'At least 1 HR Section is required')
+          : tr('Minimal harus menyisakan 1 Jabatan', 'At least 1 Job Title is required'),
+        'warning'
+      );
+      return;
+    }
+    setOrgOptionsModal({
+      ...orgOptionsModal,
+      [field]: current.filter((item) => item.key !== key),
+      editingKey: orgOptionsModal.editingKey === key ? null : orgOptionsModal.editingKey,
+    });
+  };
+
+  const handleResetOrgOptionsTab = () => {
+    if (!orgOptionsModal) return;
+    if (orgOptionsModal.tab === 'SECTIONS') {
+      setOrgOptionsModal({
+        ...orgOptionsModal,
+        sections: HR_SECTIONS.map((s, idx) => ({ key: `def-sec-${idx}-${s}`, original: s, value: s })),
+        editingKey: null,
+        editingDraft: '',
+      });
+    } else {
+      setOrgOptionsModal({
+        ...orgOptionsModal,
+        titles: HR_JOB_TITLES.map((t, idx) => ({ key: `def-title-${idx}-${t}`, original: t, value: t })),
+        editingKey: null,
+        editingDraft: '',
+      });
+    }
+  };
+
+  const handleSaveOrgOptions = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !orgOptionsModal) return;
+
+    const renamedSections: Record<string, string> = {};
+    for (const item of orgOptionsModal.sections) {
+      if (item.original && item.original !== item.value.trim()) {
+        renamedSections[item.original] = item.value.trim();
+      }
+    }
+    const renamedJobTitles: Record<string, string> = {};
+    for (const item of orgOptionsModal.titles) {
+      if (item.original && item.original !== item.value.trim()) {
+        renamedJobTitles[item.original] = item.value.trim();
+      }
+    }
+
+    const res = updateHrOrgOptions(
+      {
+        hrSections: orgOptionsModal.sections.map((s) => s.value),
+        hrJobTitles: orgOptionsModal.titles.map((t) => t.value),
+        renamedSections,
+        renamedJobTitles,
+      },
+      user
+    );
+    if (!res.ok) {
+      toast(tr('Gagal menyimpan master seksi & jabatan', 'Failed to save sections & job titles'), 'error', res.error);
+      return;
+    }
+
+    // Jika modal Edit/Tambah Karyawan sedang terbuka di belakang, selaraskan nilainya
+    setEmpModal((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        section: renamedSections[prev.section] ?? prev.section,
+        jabatan: renamedJobTitles[prev.jabatan] ?? prev.jabatan,
+      };
+    });
+
+    toast(
+      tr('Opsi Seksi & Jabatan HR berhasil diperbarui', 'HR Section & Job Title options updated'),
+      'success',
+      res.updatedEmployees > 0 || res.updatedRequests > 0
+        ? tr(
+            `${res.updatedEmployees} data karyawan & ${res.updatedRequests} data antrean ikut diselaraskan otomatis.`,
+            `${res.updatedEmployees} employee record(s) & ${res.updatedRequests} queue record(s) synced automatically.`
+          )
+        : tr(
+            'Seluruh dropdown dan filter di sistem langsung diperbarui.',
+            'All dropdowns and filters across the system have been updated.'
+          )
+    );
+    setOrgOptionsModal(null);
   };
 
   // Walk-in handlers
@@ -446,11 +775,24 @@ export const RequestsPage: React.FC = () => {
         if (!name) continue;
         const nik = getVal(['nik', 'npk', 'id karyawan', 'badge']);
         const secRaw = getVal(['seksi', 'section', 'unit']);
-        const section: HrSection = /dept|departemen|department|manager|\bdm\b/i.test(secRaw)
-          ? 'Department Manager'
-          : /dev/i.test(secRaw)
-          ? 'HR Development'
-          : 'Administration & Operation';
+        const exactSection = hrSections.find(
+          (s) => s.toLowerCase() === secRaw.trim().toLowerCase()
+        );
+        const partialSection = !exactSection && secRaw.trim()
+          ? hrSections.find(
+              (s) =>
+                s.toLowerCase().includes(secRaw.trim().toLowerCase()) ||
+                secRaw.trim().toLowerCase().includes(s.toLowerCase())
+            )
+          : undefined;
+        const section: HrSection =
+          exactSection ||
+          partialSection ||
+          (/dept|departemen|department|manager|\bdm\b/i.test(secRaw)
+            ? hrSections.find((s) => /department\s*manager/i.test(s)) || 'Department Manager'
+            : /dev/i.test(secRaw)
+            ? hrSections.find((s) => /dev/i.test(s)) || 'HR Development'
+            : secRaw.trim() || hrSections[hrSections.length - 1] || 'Administration & Operation');
         const jabatan = getVal(['jabatan', 'posisi', 'title', 'role']);
         parsed.push({ nik, name, section, jabatan });
       }
@@ -495,8 +837,8 @@ export const RequestsPage: React.FC = () => {
           </h2>
           <p className="text-xs text-neutral-500 mt-0.5">
             {tr(
-              'Kelola persetujuan pengambilan Office Supplies & Overhead Goods untuk Seksi HR Development dan Administration & Operation. Stok otomatis terpotong setelah disetujui.',
-              'Manage Office Supplies & Overhead Goods pickup approvals for HR Development and Administration & Operation sections. Stock is deducted automatically upon approval.'
+              `Kelola persetujuan pengambilan Office Supplies & Overhead Goods untuk Seksi ${hrSections.join(', ')}. Stok otomatis terpotong setelah disetujui.`,
+              `Manage Office Supplies & Overhead Goods pickup approvals for ${hrSections.join(', ')} sections. Stock is deducted automatically upon approval.`
             )}
           </p>
         </div>
@@ -569,8 +911,8 @@ export const RequestsPage: React.FC = () => {
           <div className="text-2xl font-extrabold font-mono-num mt-1">
             {activeEmployees.length}
           </div>
-          <div className="text-[11px] text-neutral-500 mt-0.5 font-mono-num">
-            DM: {stats.dmCount} · HR Dev: {stats.hrDevCount} · Adm &amp; Ops: {stats.admOpCount}
+          <div className="text-[11px] text-neutral-500 mt-0.5 font-mono-num truncate">
+            {stats.sectionCounts.map((sc) => `${sc.shortLabel}: ${sc.count}`).join(' · ')}
           </div>
         </div>
       </div>
@@ -626,6 +968,14 @@ export const RequestsPage: React.FC = () => {
             />
             <button
               type="button"
+              onClick={() => openOrgOptionsModal('TITLES')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 hover:border-theme-primary hover:text-theme-primary text-xs font-semibold transition whitespace-nowrap cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              {tr('Kelola Seksi & Jabatan', 'Manage Sections & Titles')}
+            </button>
+            <button
+              type="button"
               onClick={handleDownloadEmployeeTemplate}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 hover:border-theme-primary text-xs font-semibold transition whitespace-nowrap cursor-pointer"
             >
@@ -646,7 +996,7 @@ export const RequestsPage: React.FC = () => {
                 setEmpModal({
                   nik: '',
                   name: '',
-                  section: 'HR Development',
+                  section: hrSections[0] || 'HR Development',
                   jabatan: '',
                   active: true,
                 })
@@ -709,7 +1059,7 @@ export const RequestsPage: React.FC = () => {
               className="px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0F1114] font-semibold"
             >
               <option value="ALL">{tr('Semua Seksi HR', 'All HR Sections')}</option>
-              {HR_SECTIONS.map((sec) => (
+              {hrSections.map((sec) => (
                 <option key={sec} value={sec}>
                   {sec}
                 </option>
@@ -829,49 +1179,74 @@ export const RequestsPage: React.FC = () => {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      {req.status === 'MENUNGGU' && canManage && user ? (
-                        <>
+                    <div className="flex flex-wrap lg:flex-col items-center lg:items-end gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {req.status === 'MENUNGGU' && canManage && user ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={stockIssues.length > 0}
+                              onClick={() => handleApproveRequest(req.id)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold transition cursor-pointer whitespace-nowrap"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {tr('Setujui & Catat Pakai', 'Approve & Record Usage')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRejectTargetId(req.id);
+                                setRejectReason('');
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-300 dark:border-red-800 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 font-semibold transition cursor-pointer whitespace-nowrap"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              {tr('Tolak', 'Reject')}
+                            </button>
+                          </>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1.5 font-bold ${
+                              req.status === 'DISETUJUI'
+                                ? 'text-emerald-600'
+                                : req.status === 'DITOLAK'
+                                ? 'text-red-600'
+                                : 'text-amber-600'
+                            }`}
+                          >
+                            {req.status === 'MENUNGGU' && <Clock className="w-3.5 h-3.5" />}
+                            {req.status === 'DISETUJUI' && <CheckCircle2 className="w-3.5 h-3.5" />}
+                            {req.status === 'DITOLAK' && <XCircle className="w-3.5 h-3.5" />}
+                            {req.status === 'MENUNGGU'
+                              ? tr('Menunggu Approval', 'Pending Approval')
+                              : req.status === 'DISETUJUI'
+                              ? tr('Disetujui', 'Approved')
+                              : tr('Ditolak', 'Rejected')}
+                          </span>
+                        )}
+                      </div>
+
+                      {canManage && user && (
+                        <div className="inline-flex items-center gap-1.5">
                           <button
                             type="button"
-                            disabled={stockIssues.length > 0}
-                            onClick={() => handleApproveRequest(req.id)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold transition cursor-pointer whitespace-nowrap"
+                            onClick={() => openEditRequestModal(req)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-theme-primary hover:text-theme-primary font-semibold transition cursor-pointer whitespace-nowrap"
+                            title={tr('Edit permintaan ini', 'Edit this request')}
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            {tr('Setujui & Catat Pakai', 'Approve & Record Usage')}
+                            <Pencil className="w-3 h-3" />
+                            {tr('Edit', 'Edit')}
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setRejectTargetId(req.id);
-                              setRejectReason('');
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-300 dark:border-red-800 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 font-semibold transition cursor-pointer whitespace-nowrap"
+                            onClick={() => setDeleteReqTarget(req)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-500 hover:border-red-400 hover:text-red-600 font-semibold transition cursor-pointer whitespace-nowrap"
+                            title={tr('Hapus permintaan dari antrean', 'Delete request from queue')}
                           >
-                            <XCircle className="w-3.5 h-3.5" />
-                            {tr('Tolak', 'Reject')}
+                            <Trash2 className="w-3 h-3" />
+                            {tr('Hapus', 'Delete')}
                           </button>
-                        </>
-                      ) : (
-                        <span
-                          className={`inline-flex items-center gap-1.5 font-bold ${
-                            req.status === 'DISETUJUI'
-                              ? 'text-emerald-600'
-                              : req.status === 'DITOLAK'
-                              ? 'text-red-600'
-                              : 'text-amber-600'
-                          }`}
-                        >
-                          {req.status === 'MENUNGGU' && <Clock className="w-3.5 h-3.5" />}
-                          {req.status === 'DISETUJUI' && <CheckCircle2 className="w-3.5 h-3.5" />}
-                          {req.status === 'DITOLAK' && <XCircle className="w-3.5 h-3.5" />}
-                          {req.status === 'MENUNGGU'
-                            ? tr('Menunggu Approval', 'Pending Approval')
-                            : req.status === 'DISETUJUI'
-                            ? tr('Disetujui', 'Approved')
-                            : tr('Ditolak', 'Rejected')}
-                        </span>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -914,8 +1289,8 @@ export const RequestsPage: React.FC = () => {
               />
             </div>
 
-            <div className="inline-flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800">
-              {(['ALL', ...HR_SECTIONS] as const).map((sec) => (
+            <div className="inline-flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800 overflow-x-auto max-w-full">
+              {(['ALL', ...hrSections] as const).map((sec) => (
                 <button
                   key={sec}
                   type="button"
@@ -1474,15 +1849,27 @@ export const RequestsPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">
-                  {tr('Seksi Departemen HR *', 'HR Department Section *')}
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-semibold">
+                    {tr('Seksi Departemen HR *', 'HR Department Section *')}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => openOrgOptionsModal('SECTIONS')}
+                    className="text-[11px] font-semibold text-theme-primary hover:underline cursor-pointer"
+                  >
+                    {tr('Kelola pilihan seksi', 'Manage sections')}
+                  </button>
+                </div>
                 <select
                   value={empModal.section}
                   onChange={(e) => setEmpModal({ ...empModal, section: e.target.value as HrSection })}
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
                 >
-                  {HR_SECTIONS.map((sec) => (
+                  {empModal.section && !hrSections.includes(empModal.section) && (
+                    <option value={empModal.section}>{empModal.section}</option>
+                  )}
+                  {hrSections.map((sec) => (
                     <option key={sec} value={sec}>
                       {sec}
                     </option>
@@ -1491,18 +1878,26 @@ export const RequestsPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block font-semibold mb-1">{tr('Jabatan / Posisi', 'Job Title / Position')}</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-semibold">{tr('Jabatan / Posisi', 'Job Title / Position')}</label>
+                  <button
+                    type="button"
+                    onClick={() => openOrgOptionsModal('TITLES')}
+                    className="text-[11px] font-semibold text-theme-primary hover:underline cursor-pointer"
+                  >
+                    {tr('Kelola pilihan jabatan', 'Manage titles')}
+                  </button>
+                </div>
                 <select
                   value={empModal.jabatan}
                   onChange={(e) => setEmpModal({ ...empModal, jabatan: e.target.value })}
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
                 >
                   <option value="">{tr('-- Pilih Jabatan / Posisi --', '-- Select Job Title / Position --')}</option>
-                  {empModal.jabatan &&
-                    !(HR_JOB_TITLES as readonly string[]).includes(empModal.jabatan) && (
-                      <option value={empModal.jabatan}>{empModal.jabatan}</option>
-                    )}
-                  {HR_JOB_TITLES.map((title) => (
+                  {empModal.jabatan && !hrJobTitles.includes(empModal.jabatan) && (
+                    <option value={empModal.jabatan}>{empModal.jabatan}</option>
+                  )}
+                  {hrJobTitles.map((title) => (
                     <option key={title} value={title}>
                       {title}
                     </option>
@@ -1550,6 +1945,636 @@ export const RequestsPage: React.FC = () => {
                 className="px-4 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white font-semibold cursor-pointer"
               >
                 {tr('Simpan Data', 'Save Record')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Edit Antrean Approval */}
+      {editReqModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <form
+            onSubmit={handleSaveEditRequest}
+            className="w-full max-w-xl rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-6 space-y-4 text-xs max-h-[90vh] overflow-y-auto shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold">
+                  {tr('Edit Data Antrean Approval', 'Edit Approval Queue Entry')}
+                </h3>
+                <p className="text-[11px] text-neutral-500">
+                  {tr(
+                    'Perbarui data pemohon, tanggal, keperluan, atau rincian barang permintaan.',
+                    'Update requester details, date, purpose, or requested item lines.'
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditReqModal(null)}
+                className="p-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block font-semibold mb-1">
+                  {tr('Tautkan ke Karyawan HR (Opsional)', 'Link to HR Employee (Optional)')}
+                </label>
+                <select
+                  value={editReqModal.employeeId}
+                  onChange={(e) => {
+                    const empId = e.target.value;
+                    const matched = activeEmployees.find((em) => em.id === empId);
+                    if (matched) {
+                      setEditReqModal({
+                        ...editReqModal,
+                        employeeId: matched.id,
+                        requesterName: matched.name,
+                        requesterNik: matched.nik,
+                        requesterSection: matched.section,
+                      });
+                    } else {
+                      setEditReqModal({ ...editReqModal, employeeId: '' });
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+                >
+                  <option value="">
+                    {tr('-- Isi / Edit Manual Nama Pemohon --', '-- Enter / Edit Requester Manually --')}
+                  </option>
+                  {activeEmployees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.name} {emp.nik ? `(${emp.nik})` : ''} — {emp.section}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">{tr('Nama Pemohon *', 'Requester Name *')}</label>
+                  <input
+                    type="text"
+                    required
+                    value={editReqModal.requesterName}
+                    onChange={(e) => setEditReqModal({ ...editReqModal, requesterName: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">{tr('NIK Karyawan', 'Employee NIK')}</label>
+                  <input
+                    type="text"
+                    value={editReqModal.requesterNik}
+                    onChange={(e) => setEditReqModal({ ...editReqModal, requesterNik: e.target.value })}
+                    placeholder={tr('Opsional', 'Optional')}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] font-mono-num uppercase"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">
+                    {tr('Seksi Departemen HR *', 'HR Department Section *')}
+                  </label>
+                  <select
+                    value={editReqModal.requesterSection}
+                    onChange={(e) => setEditReqModal({ ...editReqModal, requesterSection: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+                  >
+                    {editReqModal.requesterSection && !hrSections.includes(editReqModal.requesterSection) && (
+                      <option value={editReqModal.requesterSection}>{editReqModal.requesterSection}</option>
+                    )}
+                    {hrSections.map((sec) => (
+                      <option key={sec} value={sec}>
+                        {sec}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">{tr('Tanggal Permintaan *', 'Request Date *')}</label>
+                  <input
+                    type="date"
+                    required
+                    value={editReqModal.requestDate}
+                    onChange={(e) => setEditReqModal({ ...editReqModal, requestDate: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] font-mono-num"
+                  />
+                </div>
+              </div>
+
+              {/* Rincian Barang */}
+              <div className="space-y-2 pt-1">
+                <label className="block font-semibold">
+                  {tr('Daftar Barang Diminta', 'Requested Items')}
+                </label>
+
+                {editReqModal.status === 'DISETUJUI' ? (
+                  <div className="space-y-2">
+                    <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-xl overflow-hidden">
+                      {editReqModal.items.map((line, idx) => (
+                        <div
+                          key={`${line.itemId}-${idx}`}
+                          className="px-3 py-2 flex items-center justify-between gap-2 bg-neutral-50/70 dark:bg-[#0F1114]/70"
+                        >
+                          <span className="font-medium truncate">{line.itemName}</span>
+                          <span className="font-mono-num font-bold shrink-0">
+                            {line.qty} {line.uom}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-amber-700 dark:text-amber-400 flex items-start gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        {tr(
+                          'Permintaan sudah disetujui & tercatat di Transaksi Stok. Rincian jumlah barang dikunci agar saldo stok tetap akurat; Anda tetap dapat mengubah data pemohon, tanggal, dan catatan.',
+                          'This request is already approved and posted to Stock Transactions. Item quantities are locked to keep stock balances accurate; you can still update requester info, date, and notes.'
+                        )}
+                      </span>
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex gap-2">
+                      <select
+                        value={editReqAddItemId}
+                        onChange={(e) => setEditReqAddItemId(e.target.value)}
+                        className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+                      >
+                        {store.items
+                          .filter((i) => !i.archived)
+                          .map((it) => (
+                            <option key={it.id} value={it.id}>
+                              {it.itemName} ({tr('Stok', 'Stock')}: {it.currentStock} {it.uom})
+                            </option>
+                          ))}
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        value={editReqAddQty}
+                        onChange={(e) => setEditReqAddQty(Math.max(1, Number(e.target.value) || 1))}
+                        className="w-20 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] font-mono-num"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleEditReqAddLine}
+                        className="px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 hover:border-theme-primary font-semibold shrink-0 cursor-pointer"
+                      >
+                        + {tr('Tambah', 'Add')}
+                      </button>
+                    </div>
+
+                    <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-xl">
+                      {editReqModal.items.length === 0 ? (
+                        <div className="px-3 py-4 text-center text-neutral-500">
+                          {tr('Belum ada barang. Tambahkan minimal 1 barang.', 'No items yet. Add at least 1 item.')}
+                        </div>
+                      ) : (
+                        editReqModal.items.map((line) => (
+                          <div key={line.itemId} className="px-3 py-2 flex items-center justify-between gap-2">
+                            <span className="font-medium truncate">{line.itemName}</span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditReqModal((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          items: prev.items
+                                            .map((l) => (l.itemId === line.itemId ? { ...l, qty: l.qty - 1 } : l))
+                                            .filter((l) => l.qty > 0),
+                                        }
+                                      : prev
+                                  )
+                                }
+                                className="w-6 h-6 rounded border border-neutral-200 dark:border-neutral-700 flex items-center justify-center cursor-pointer"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <input
+                                type="number"
+                                min={1}
+                                value={line.qty}
+                                onChange={(e) => {
+                                  const nextQty = Math.max(1, Number(e.target.value) || 1);
+                                  setEditReqModal((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          items: prev.items.map((l) =>
+                                            l.itemId === line.itemId ? { ...l, qty: nextQty } : l
+                                          ),
+                                        }
+                                      : prev
+                                  );
+                                }}
+                                className="w-14 py-1 text-center rounded border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] font-mono-num font-bold"
+                              />
+                              <span className="text-[11px] text-neutral-500 w-9">{line.uom}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditReqModal((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          items: prev.items.filter((l) => l.itemId !== line.itemId),
+                                        }
+                                      : prev
+                                  )
+                                }
+                                className="p-1 text-neutral-400 hover:text-red-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">{tr('Keperluan / Catatan', 'Purpose / Notes')}</label>
+                <textarea
+                  rows={2}
+                  value={editReqModal.note}
+                  onChange={(e) => setEditReqModal({ ...editReqModal, note: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+                />
+              </div>
+
+              {editReqModal.status === 'DITOLAK' && (
+                <>
+                  <div>
+                    <label className="block font-semibold mb-1">
+                      {tr('Alasan Penolakan', 'Rejection Reason')}
+                    </label>
+                    <input
+                      type="text"
+                      disabled={editReqModal.reopenToPending}
+                      value={editReqModal.rejectionNote}
+                      onChange={(e) => setEditReqModal({ ...editReqModal, rejectionNote: e.target.value })}
+                      className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] disabled:opacity-50"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer select-none pt-0.5">
+                    <input
+                      type="checkbox"
+                      checked={editReqModal.reopenToPending}
+                      onChange={(e) => setEditReqModal({ ...editReqModal, reopenToPending: e.target.checked })}
+                      className="rounded accent-current text-theme-primary"
+                    />
+                    <span className="font-medium">
+                      {tr(
+                        'Kembalikan status ke Menunggu Approval untuk ditinjau ulang',
+                        'Revert status to Pending Approval for re-review'
+                      )}
+                    </span>
+                  </label>
+                </>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditReqModal(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold cursor-pointer"
+              >
+                {tr('Batal', 'Cancel')}
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white font-semibold cursor-pointer"
+              >
+                {tr('Simpan Perubahan', 'Save Changes')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Hapus Antrean Approval */}
+      {deleteReqTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-6 space-y-4 text-xs shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-red-600">
+                {tr('Hapus Data Antrean Approval?', 'Delete Approval Queue Entry?')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeleteReqTarget(null)}
+                className="p-1 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/80 dark:border-neutral-800 space-y-1">
+              <div className="font-bold text-neutral-900 dark:text-white">
+                {deleteReqTarget.requesterName} · {deleteReqTarget.requesterSection}
+              </div>
+              <div className="text-[11px] text-neutral-500 font-mono-num">
+                {formatDateIndo(deleteReqTarget.requestDate, language)} ·{' '}
+                {deleteReqTarget.items.map((it) => `${it.itemName} (${it.qty} ${it.uom})`).join(', ')}
+              </div>
+            </div>
+
+            {deleteReqTarget.status === 'DISETUJUI' && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-400 flex items-start gap-1.5 leading-relaxed">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>
+                  {tr(
+                    'Permintaan ini sudah disetujui sebelumnya. Menghapus entri ini hanya membersihkan riwayat antrean approval dan tidak mengubah saldo atau catatan di Transaksi Stok.',
+                    'This request was previously approved. Deleting it only removes the approval queue entry and does not alter stock balances or Stock Transaction logs.'
+                  )}
+                </span>
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteReqTarget(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold cursor-pointer"
+              >
+                {tr('Batal', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteRequest}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold cursor-pointer"
+              >
+                {tr('Ya, Hapus', 'Yes, Delete')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Kelola Master Seksi & Jabatan HR (Terintegrasi Dropdown) */}
+      {orgOptionsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+          <form
+            onSubmit={handleSaveOrgOptions}
+            className="w-full max-w-xl rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-6 space-y-4 text-xs max-h-[90vh] flex flex-col shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 shrink-0">
+              <div>
+                <h3 className="text-base font-bold">
+                  {tr('Kelola Pilihan Seksi & Jabatan HR', 'Manage HR Section & Job Title Options')}
+                </h3>
+                <p className="text-[11px] text-neutral-500 mt-0.5">
+                  {tr(
+                    'Tambah, ubah nama, atur urutan, atau hapus pilihan dropdown Seksi dan Jabatan. Perubahan nama otomatis menyelaraskan data karyawan terkait.',
+                    'Add, rename, reorder, or remove Section and Job Title dropdown options. Renamed values automatically sync existing employee records.'
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrgOptionsModal(null)}
+                className="p-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Segmented Switcher */}
+            <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="inline-flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOrgOptionsModal({
+                      ...orgOptionsModal,
+                      tab: 'SECTIONS',
+                      newInput: '',
+                      editingKey: null,
+                      editingDraft: '',
+                    })
+                  }
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
+                    orgOptionsModal.tab === 'SECTIONS'
+                      ? 'bg-white dark:bg-[#171A1F] text-neutral-900 dark:text-white shadow-sm'
+                      : 'text-neutral-500'
+                  }`}
+                >
+                  {tr('Seksi Departemen HR', 'HR Sections')} ({orgOptionsModal.sections.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOrgOptionsModal({
+                      ...orgOptionsModal,
+                      tab: 'TITLES',
+                      newInput: '',
+                      editingKey: null,
+                      editingDraft: '',
+                    })
+                  }
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
+                    orgOptionsModal.tab === 'TITLES'
+                      ? 'bg-white dark:bg-[#171A1F] text-neutral-900 dark:text-white shadow-sm'
+                      : 'text-neutral-500'
+                  }`}
+                >
+                  {tr('Jabatan / Posisi', 'Job Titles')} ({orgOptionsModal.titles.length})
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleResetOrgOptionsTab}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-theme-primary text-neutral-600 dark:text-neutral-300 font-semibold transition cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                {tr('Reset Default', 'Reset Default')}
+              </button>
+            </div>
+
+            {/* Add New Option Input */}
+            <div className="flex gap-2 shrink-0">
+              <input
+                type="text"
+                value={orgOptionsModal.newInput}
+                onChange={(e) => setOrgOptionsModal({ ...orgOptionsModal, newInput: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddOrgOption();
+                  }
+                }}
+                placeholder={
+                  orgOptionsModal.tab === 'SECTIONS'
+                    ? tr('Ketik nama seksi HR baru, lalu klik Tambah...', 'Type new HR section name, then click Add...')
+                    : tr('Contoh: Assistant Manager (AM) atau Intern (IN)...', 'Example: Assistant Manager (AM) or Intern (IN)...')
+                }
+                className="flex-1 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114]"
+              />
+              <button
+                type="button"
+                onClick={handleAddOrgOption}
+                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white font-semibold shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {tr('Tambah', 'Add')}
+              </button>
+            </div>
+
+            {/* Options List */}
+            <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-neutral-100 dark:divide-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-xl">
+              {(orgOptionsModal.tab === 'SECTIONS' ? orgOptionsModal.sections : orgOptionsModal.titles).map(
+                (item, idx, arr) => {
+                  const isEditing = orgOptionsModal.editingKey === item.key;
+                  const usageCount =
+                    orgOptionsModal.tab === 'SECTIONS'
+                      ? employees.filter((em) => em.section === (item.original || item.value)).length
+                      : employees.filter((em) => em.jabatan === (item.original || item.value)).length;
+                  const isSuperAdminOption =
+                    orgOptionsModal.tab === 'TITLES' && isSuperAdminJobTitle(item.value);
+
+                  return (
+                    <div
+                      key={item.key}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-neutral-50/70 dark:hover:bg-neutral-800/30"
+                    >
+                      {isEditing ? (
+                        <div className="flex items-center gap-2 flex-1 min-w-0">
+                          <input
+                            type="text"
+                            autoFocus
+                            value={orgOptionsModal.editingDraft}
+                            onChange={(e) =>
+                              setOrgOptionsModal({ ...orgOptionsModal, editingDraft: e.target.value })
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleSaveInlineOrgOption(item.key);
+                              } else if (e.key === 'Escape') {
+                                setOrgOptionsModal({ ...orgOptionsModal, editingKey: null, editingDraft: '' });
+                              }
+                            }}
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-theme-primary bg-white dark:bg-[#0F1114]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSaveInlineOrgOption(item.key)}
+                            className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                            title={tr('Simpan', 'Save')}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOrgOptionsModal({ ...orgOptionsModal, editingKey: null, editingDraft: '' })
+                            }
+                            className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                            title={tr('Batal', 'Cancel')}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="min-w-0 flex-1 flex items-center gap-2">
+                            <span className="font-mono-num text-[11px] text-neutral-400 w-5 shrink-0">
+                              {idx + 1}.
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-neutral-900 dark:text-white truncate flex items-center gap-1.5">
+                                {isSuperAdminOption && (
+                                  <ShieldCheck className="w-3.5 h-3.5 text-theme-primary shrink-0" />
+                                )}
+                                <span className="truncate">{item.value}</span>
+                              </div>
+                              {usageCount > 0 && (
+                                <div className="text-[10px] text-neutral-400 font-mono-num">
+                                  {usageCount} {tr('karyawan menggunakan opsi ini', 'employee(s) using this option')}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="inline-flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => handleMoveOrgOption(idx, -1)}
+                              className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-500 hover:border-theme-primary disabled:opacity-30 cursor-pointer"
+                              title={tr('Naikkan urutan', 'Move up')}
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === arr.length - 1}
+                              onClick={() => handleMoveOrgOption(idx, 1)}
+                              className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-500 hover:border-theme-primary disabled:opacity-30 cursor-pointer"
+                              title={tr('Turunkan urutan', 'Move down')}
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOrgOptionsModal({
+                                  ...orgOptionsModal,
+                                  editingKey: item.key,
+                                  editingDraft: item.value,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-theme-primary hover:text-theme-primary font-semibold transition cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              disabled={arr.length <= 1}
+                              onClick={() => handleDeleteOrgOption(item.key)}
+                              className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 text-neutral-400 hover:border-red-400 hover:text-red-600 disabled:opacity-30 transition cursor-pointer"
+                              title={tr('Hapus opsi', 'Remove option')}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                }
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setOrgOptionsModal(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold cursor-pointer"
+              >
+                {tr('Batal', 'Cancel')}
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white font-semibold cursor-pointer"
+              >
+                {tr('Simpan Perubahan', 'Save Changes')}
               </button>
             </div>
           </form>

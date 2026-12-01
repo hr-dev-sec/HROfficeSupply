@@ -62,6 +62,14 @@ export function generateCurrentStoreSeedSql(store: SupplyHubStore): string {
     `insert into public.master_data_config (id, categories_office, categories_overhead, uoms, locations) values (` +
       `'default', ${sqlJson(store.masterData.categoriesOffice)}, ${sqlJson(store.masterData.categoriesOverhead)}, ${sqlJson(store.masterData.uoms)}, ${sqlJson(store.masterData.locations)}) ` +
       `on conflict (id) do update set categories_office = excluded.categories_office, categories_overhead = excluded.categories_overhead, uoms = excluded.uoms, locations = excluded.locations;`,
+    ...((store.masterData.hrSections && store.masterData.hrSections.length > 0) ||
+    (store.masterData.hrJobTitles && store.masterData.hrJobTitles.length > 0)
+      ? [
+          `insert into public.master_data_config (id, categories_office, categories_overhead, uoms, locations) values (` +
+            `'hr_org_options', ${sqlJson(store.masterData.hrSections || [])}, ${sqlJson(store.masterData.hrJobTitles || [])}, '[]'::jsonb, '[]'::jsonb) ` +
+            `on conflict (id) do update set categories_office = excluded.categories_office, categories_overhead = excluded.categories_overhead;`,
+        ]
+      : []),
     '',
     `-- 3. Akun Pengguna (${store.users.length} akun)`,
   ];

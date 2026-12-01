@@ -283,7 +283,7 @@ create table if not exists public.hr_employees (
   id text primary key,
   nik text not null default '',
   name text not null,
-  section text not null check (section in ('Department Manager', 'HR Development', 'Administration & Operation')),
+  section text not null check (length(trim(section)) > 0),
   jabatan text not null default '',
   active boolean not null default true,
   created_at timestamptz not null default timezone('utc', now()),

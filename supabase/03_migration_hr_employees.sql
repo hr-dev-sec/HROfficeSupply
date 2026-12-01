@@ -10,18 +10,18 @@ create table if not exists public.hr_employees (
   id text primary key,
   nik text not null default '',
   name text not null,
-  section text not null check (section in ('Department Manager', 'HR Development', 'Administration & Operation')),
+  section text not null check (length(trim(section)) > 0),
   jabatan text not null default '',
   active boolean not null default true,
   created_at timestamptz not null default timezone('utc', now()),
   updated_at timestamptz not null default timezone('utc', now())
 );
 
--- Pastikan constraint section pada database lama juga mendukung 3 Seksi HR (idempotent)
+-- Pastikan constraint section pada database lama mendukung seksi HR kustom (idempotent)
 alter table public.hr_employees drop constraint if exists hr_employees_section_check;
 alter table public.hr_employees
   add constraint hr_employees_section_check
-  check (section in ('Department Manager', 'HR Development', 'Administration & Operation'));
+  check (length(trim(section)) > 0);
 
 create index if not exists idx_hr_employees_section on public.hr_employees(section);
 create index if not exists idx_hr_employees_active on public.hr_employees(active);

@@ -232,7 +232,7 @@ export const HR_SECTIONS = [
   'Administration & Operation',
 ] as const;
 
-export type HrSection = (typeof HR_SECTIONS)[number];
+export type HrSection = string;
 
 export const HR_JOB_TITLES = [
   'Department Manager (DM)',
@@ -247,7 +247,7 @@ export const HR_JOB_TITLES = [
   'Super Admin (ADM)',
 ] as const;
 
-export type HrJobTitle = (typeof HR_JOB_TITLES)[number];
+export type HrJobTitle = string;
 
 export interface HrEmployee {
   id: string;
@@ -429,6 +429,31 @@ export interface MasterData {
   categoriesOverhead: string[];
   uoms: string[];
   locations: string[];
+  hrSections?: string[];
+  hrJobTitles?: string[];
+}
+
+function normalizeStringList(values: string[] | undefined, fallback: readonly string[]): string[] {
+  if (!Array.isArray(values) || values.length === 0) return [...fallback];
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const raw of values) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(trimmed);
+  }
+  return cleaned.length > 0 ? cleaned : [...fallback];
+}
+
+export function getHrSections(masterData?: MasterData): string[] {
+  return normalizeStringList(masterData?.hrSections, HR_SECTIONS);
+}
+
+export function getHrJobTitles(masterData?: MasterData): string[] {
+  return normalizeStringList(masterData?.hrJobTitles, HR_JOB_TITLES);
 }
 
 export interface SupplyHubStore {

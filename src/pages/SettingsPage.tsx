@@ -39,7 +39,7 @@ import { useSupplyHub } from '../context/SupplyHubContext';
 import { COLOR_THEMES, useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
 import { processAndUploadImage } from '../services/mediaStorageService';
-import type { User, UserRole } from '../types';
+import { getHrJobTitles, getHrSections, type User, type UserRole } from '../types';
 import { formatDateTimeIndo, getRoleLabel } from '../utils/format';
 import {
   downloadTextFile,
@@ -1612,10 +1612,16 @@ export const SettingsPage: React.FC = () => {
                   type="text"
                   required
                   value={userForm.jabatan}
+                  list="hr-job-title-suggestions"
                   onChange={(e) => setUserForm({ ...userForm, jabatan: e.target.value })}
                   placeholder={tr('Contoh: Sect. Manager HR Development', 'Example: Sect. Manager HR Development')}
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
                 />
+                <datalist id="hr-job-title-suggestions">
+                  {getHrJobTitles(store.masterData).map((title) => (
+                    <option key={title} value={title} />
+                  ))}
+                </datalist>
               </div>
 
               <div>
@@ -1630,7 +1636,7 @@ export const SettingsPage: React.FC = () => {
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
                 />
                 <datalist id="hr-section-suggestions">
-                  {DEFAULT_SECTIONS.map((sec) => (
+                  {Array.from(new Set([...getHrSections(store.masterData), ...DEFAULT_SECTIONS])).map((sec) => (
                     <option key={sec} value={sec} />
                   ))}
                 </datalist>

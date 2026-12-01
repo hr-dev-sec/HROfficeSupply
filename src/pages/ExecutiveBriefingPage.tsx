@@ -24,6 +24,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
+import { getHrSections } from '../types';
 import {
   buildExecutiveCsv,
   buildExecutiveSummaryText,
@@ -404,9 +405,11 @@ export const ExecutiveBriefingPage: React.FC = () => {
                   className="bg-transparent font-semibold focus:outline-none cursor-pointer"
                 >
                   <option value="ALL">{tr('Semua Seksi HR', 'All HR Sections')}</option>
-                  <option value="Department Manager">Department Manager</option>
-                  <option value="HR Development">HR Development</option>
-                  <option value="Administration & Operation">Administration &amp; Operation</option>
+                  {getHrSections(store.masterData).map((sec) => (
+                    <option key={sec} value={sec}>
+                      {sec}
+                    </option>
+                  ))}
                 </select>
               </label>
             </div>

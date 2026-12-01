@@ -24,7 +24,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
-import { HR_SECTIONS, type HrEmployee, type HrSection, type ItemRequest, type SupplyType } from '../types';
+import { getHrSections, type HrEmployee, type HrSection, type ItemRequest, type SupplyType } from '../types';
 import { formatDateIndo } from '../utils/format';
 
 interface CartLine {
@@ -77,6 +77,8 @@ export const PublicRequestPage: React.FC = () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [statusModalOpen]);
+
+  const hrSections = useMemo(() => getHrSections(store.masterData), [store.masterData]);
 
   const activeEmployees = useMemo(
     () =>
@@ -368,8 +370,8 @@ export const PublicRequestPage: React.FC = () => {
             </h1>
             <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400">
               {tr(
-                'Departemen Human Resources · Seksi Department Manager, HR Development & Administration & Operation · PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory',
-                'Human Resources Department · Department Manager, HR Development & Administration & Operation Sections · PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory'
+                `Departemen Human Resources · Seksi ${hrSections.join(', ')} · PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory`,
+                `Human Resources Department · Sections: ${hrSections.join(', ')} · PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory`
               )}
             </p>
           </div>
@@ -494,7 +496,7 @@ export const PublicRequestPage: React.FC = () => {
                       />
                     </div>
                     <div className="inline-flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 text-xs shrink-0 overflow-x-auto">
-                      {(['ALL', ...HR_SECTIONS] as const).map((sec) => (
+                      {(['ALL', ...hrSections] as const).map((sec) => (
                         <button
                           key={sec}
                           type="button"
@@ -1012,7 +1014,7 @@ export const PublicRequestPage: React.FC = () => {
                 </div>
 
                 <div className="inline-flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 overflow-x-auto shrink-0">
-                  {(['ALL', ...HR_SECTIONS] as const).map((sec) => (
+                  {(['ALL', ...hrSections] as const).map((sec) => (
                     <button
                       key={sec}
                       type="button"

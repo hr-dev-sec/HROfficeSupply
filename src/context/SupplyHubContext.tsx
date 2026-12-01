@@ -404,6 +404,31 @@ interface SupplyHubContextValue {
     actor: User
   ) => { added: number; updated: number; superAdminSynced: number };
   createItemRequest: (req: Omit<ItemRequest, 'id' | 'status'>, actor?: User) => ItemRequest;
+  updateItemRequest: (
+    reqId: string,
+    patch: {
+      employeeId?: string;
+      requesterNik?: string;
+      requesterName: string;
+      requesterSection: string;
+      requestDate: string;
+      note: string;
+      rejectionNote?: string;
+      items?: ItemRequest['items'];
+      reopenToPending?: boolean;
+    },
+    actor: User
+  ) => { ok: boolean; error?: string };
+  deleteItemRequest: (reqId: string, actor: User) => { ok: boolean; error?: string };
+  updateHrOrgOptions: (
+    payload: {
+      hrSections: string[];
+      hrJobTitles: string[];
+      renamedSections?: Record<string, string>;
+      renamedJobTitles?: Record<string, string>;
+    },
+    actor: User
+  ) => { ok: boolean; updatedEmployees: number; updatedRequests: number; error?: string };
   processItemRequest: (
     reqId: string,
     approve: boolean,
@@ -3867,6 +3892,246 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [commit, recordTransactions, store.itemRequests]
   );
 
+  const updateItemRequest = useCallback(
+    (
+      reqId: string,
+      patch: {
+        employeeId?: string;
+        requesterNik?: string;
+        requesterName: string;
+        requesterSection: string;
+        requestDate: string;
+        note: string;
+        rejectionNote?: string;
+        items?: ItemRequest['items'];
+        reopenToPending?: boolean;
+      },
+      actor: User
+    ): { ok: boolean; error?: string } => {
+      const target = storeRef.current.itemRequests.find((r) => r.id === reqId);
+      if (!target) return { ok: false, error: 'Data permintaan tidak ditemukan.' };
+
+      const cleanName = patch.requesterName.trim();
+      const cleanSection = patch.requesterSection.trim();
+      const cleanDate = patch.requestDate.trim() || target.requestDate;
+      if (!cleanName) return { ok: false, error: 'Nama pemohon wajib diisi.' };
+      if (!cleanSection) return { ok: false, error: 'Seksi HR wajib dipilih.' };
+
+      const isApproved = target.status === 'DISETUJUI';
+      let nextItems = target.items;
+      if (!isApproved && patch.items) {
+        const sanitized = patch.items
+          .map((it) => ({ ...it, qty: Math.max(1, Math.round(Number(it.qty) || 1)) }))
+          .filter((it) => it.itemId && it.itemName);
+        if (sanitized.length === 0) {
+          return { ok: false, error: 'Minimal harus ada 1 barang pada permintaan.' };
+        }
+        nextItems = sanitized;
+      }
+
+      const shouldReopen = target.status === 'DITOLAK' && Boolean(patch.reopenToPending);
+      const nextStatus: ItemRequest['status'] = shouldReopen ? 'MENUNGGU' : target.status;
+
+      commit((prev) => ({
+        ...prev,
+        itemRequests: prev.itemRequests.map((r) =>
+          r.id === reqId
+            ? {
+                ...r,
+                employeeId: patch.employeeId?.trim() || undefined,
+                requesterNik: patch.requesterNik?.trim().toUpperCase() || undefined,
+                requesterName: cleanName,
+                requesterSection: cleanSection,
+                requestDate: cleanDate,
+                note: patch.note.trim(),
+                items: nextItems,
+                status: nextStatus,
+                rejectionNote:
+                  nextStatus === 'DITOLAK'
+                    ? patch.rejectionNote?.trim() || undefined
+                    : undefined,
+                processedByName: shouldReopen ? undefined : r.processedByName,
+                processedAt: shouldReopen ? undefined : r.processedAt,
+              }
+            : r
+        ),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'UPDATE',
+            objectType: 'Antrean Approval Pengambilan',
+            objectLabel: `${cleanName} (${cleanSection})`,
+            oldValue: `${target.requesterName} · ${target.status} · ${target.items.length} item`,
+            newValue: `${cleanName} · ${nextStatus} · ${nextItems.length} item`,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+
+      return { ok: true };
+    },
+    [commit]
+  );
+
+  const deleteItemRequest = useCallback(
+    (reqId: string, actor: User): { ok: boolean; error?: string } => {
+      const target = storeRef.current.itemRequests.find((r) => r.id === reqId);
+      if (!target) return { ok: false, error: 'Data permintaan tidak ditemukan.' };
+
+      commit((prev) => ({
+        ...prev,
+        itemRequests: prev.itemRequests.filter((r) => r.id !== reqId),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'DELETE',
+            objectType: 'Antrean Approval Pengambilan',
+            objectLabel: `${target.requesterName} (${target.requesterSection})`,
+            oldValue: `${target.status} · ${target.requestDate} · ${target.items.length} item`,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+
+      return { ok: true };
+    },
+    [commit]
+  );
+
+  const updateHrOrgOptions = useCallback(
+    (
+      payload: {
+        hrSections: string[];
+        hrJobTitles: string[];
+        renamedSections?: Record<string, string>;
+        renamedJobTitles?: Record<string, string>;
+      },
+      actor: User
+    ): { ok: boolean; updatedEmployees: number; updatedRequests: number; error?: string } => {
+      const dedupeList = (arr: string[]) => {
+        const seen = new Set<string>();
+        const out: string[] = [];
+        for (const raw of arr) {
+          const clean = raw.trim();
+          if (!clean) continue;
+          const key = clean.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push(clean);
+        }
+        return out;
+      };
+
+      const cleanSections = dedupeList(payload.hrSections);
+      const cleanJobTitles = dedupeList(payload.hrJobTitles);
+      if (cleanSections.length === 0) {
+        return {
+          ok: false,
+          updatedEmployees: 0,
+          updatedRequests: 0,
+          error: 'Minimal harus ada 1 Seksi Departemen HR.',
+        };
+      }
+      if (cleanJobTitles.length === 0) {
+        return {
+          ok: false,
+          updatedEmployees: 0,
+          updatedRequests: 0,
+          error: 'Minimal harus ada 1 Jabatan / Posisi.',
+        };
+      }
+
+      const secRenameMap = new Map<string, string>();
+      for (const [oldVal, newVal] of Object.entries(payload.renamedSections || {})) {
+        const o = oldVal.trim();
+        const n = newVal.trim();
+        if (o && n && o !== n) secRenameMap.set(o, n);
+      }
+
+      const titleRenameMap = new Map<string, string>();
+      for (const [oldVal, newVal] of Object.entries(payload.renamedJobTitles || {})) {
+        const o = oldVal.trim();
+        const n = newVal.trim();
+        if (o && n && o !== n) titleRenameMap.set(o, n);
+      }
+
+      let updatedEmployees = 0;
+      let updatedRequests = 0;
+      const now = new Date().toISOString();
+
+      commit((prev) => {
+        let nextUsers = prev.users;
+        const nextEmployees = (prev.employees || []).map((emp) => {
+          const nextSec = secRenameMap.get(emp.section) ?? emp.section;
+          const nextTitle = titleRenameMap.get(emp.jabatan) ?? emp.jabatan;
+          if (nextSec === emp.section && nextTitle === emp.jabatan) return emp;
+          updatedEmployees += 1;
+          const updatedEmp: HrEmployee = {
+            ...emp,
+            section: nextSec,
+            jabatan: nextTitle,
+            updatedAt: now,
+          };
+          const syncRes = syncSuperAdminUserForEmployee(nextUsers, updatedEmp, emp);
+          if (syncRes.changed) {
+            nextUsers = syncRes.users;
+          }
+          return updatedEmp;
+        });
+
+        const nextRequests = prev.itemRequests.map((req) => {
+          const nextSec = secRenameMap.get(req.requesterSection);
+          if (!nextSec || nextSec === req.requesterSection) return req;
+          updatedRequests += 1;
+          return { ...req, requesterSection: nextSec };
+        });
+
+        if (secRenameMap.size > 0 || titleRenameMap.size > 0) {
+          nextUsers = nextUsers.map((u) => {
+            const nextSeksi = secRenameMap.get(u.seksi) ?? u.seksi;
+            const nextJabatan = titleRenameMap.get(u.jabatan) ?? u.jabatan;
+            if (nextSeksi === u.seksi && nextJabatan === u.jabatan) return u;
+            return { ...u, seksi: nextSeksi, jabatan: nextJabatan };
+          });
+        }
+
+        return {
+          ...prev,
+          masterData: {
+            ...prev.masterData,
+            hrSections: cleanSections,
+            hrJobTitles: cleanJobTitles,
+          },
+          employees: nextEmployees,
+          itemRequests: nextRequests,
+          users: nextUsers,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'UPDATE',
+              objectType: 'Master Seksi & Jabatan HR',
+              objectLabel: `${cleanSections.length} Seksi · ${cleanJobTitles.length} Jabatan`,
+              newValue:
+                updatedEmployees > 0 || updatedRequests > 0
+                  ? `${updatedEmployees} karyawan & ${updatedRequests} permintaan diselaraskan`
+                  : undefined,
+            }),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+
+      return { ok: true, updatedEmployees, updatedRequests };
+    },
+    [commit]
+  );
+
   const setActiveForecastMonth = useCallback(
     (month: ForecastMonthKey, actor: User) => {
       const now = new Date().toISOString();
@@ -4379,6 +4644,9 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         deleteEmployee,
         importEmployeesBatch,
         createItemRequest,
+        updateItemRequest,
+        deleteItemRequest,
+        updateHrOrgOptions,
         processItemRequest,
         setActiveForecastMonth,
         updateForecastRow,
