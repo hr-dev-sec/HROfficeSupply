@@ -115,6 +115,37 @@ interface SupplyHubContextValue {
     confirmResetSignatures?: boolean
   ) => { requiresSignatureResetConfirm?: boolean };
   duplicateReportToNextMonth: (reportId: string, actor: User) => MonthlyReport | null;
+  duplicateReportCustom: (
+    reportId: string,
+    targetPeriod: string,
+    placeDateText: string,
+    copyMode: 'ROLLOVER_NEXT' | 'EXACT_COPY',
+    actor: User
+  ) => MonthlyReport | null;
+  deleteMonthlyReport: (reportId: string, actor: User) => { ok: boolean; error?: string };
+  syncReportWithMaster: (
+    reportId: string,
+    actor: User
+  ) => { ok: boolean; updatedCount: number; addedCount: number; error?: string };
+  importReportDataFromExcel: (
+    options: {
+      mode: 'REPLACE_ACTIVE' | 'CREATE_NEW';
+      targetReportId?: string;
+      jenis: ReportType;
+      period: string;
+      placeDateText: string;
+      checkRows?: ReportCheckRow[];
+      inventoryRows?: ReportInventoryRow[];
+      syncToMaster: boolean;
+      confirmResetSignatures?: boolean;
+    },
+    actor: User
+  ) => {
+    ok: boolean;
+    report?: MonthlyReport;
+    requiresSignatureResetConfirm?: boolean;
+    error?: string;
+  };
   signReportSlot: (
     reportId: string,
     groupId: string,
@@ -936,25 +967,97 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             updatedAt: now,
           };
 
-      commit((prev) => ({
-        ...prev,
-        items: existing
+      commit((prev) => {
+        const nextItems = existing
           ? prev.items.map((i) => (i.id === saved.id ? saved : i))
-          : [saved, ...prev.items],
-        auditLogs: [
-          makeAudit({
-            userId: actor.id,
-            userName: actor.name,
-            userRole: actor.role,
-            action: existing ? 'UPDATE' : 'CREATE',
-            objectType: 'Master Item',
-            objectLabel: `${saved.codeItem || '-'} ${saved.itemName}`,
-            oldValue: existing ? `Stok: ${existing.currentStock}, Min: ${existing.minStock}` : undefined,
-            newValue: `Stok: ${saved.currentStock}, Min: ${saved.minStock}`,
-          }),
-          ...prev.auditLogs,
-        ],
-      }));
+          : [saved, ...prev.items];
+
+        // Automatically propagate Master Item changes (minStock, location, kategori, codeItem, itemName, uom)
+        // into all DRAFT reports of the same supply type (FINAL / signed reports stay immutable snapshots)
+        const nextReports = prev.reports.map((r) => {
+          if (r.locked || r.status !== 'DRAFT' || !r.checkRows || r.jenis !== saved.jenis) {
+            return r;
+          }
+          let changed = false;
+          let foundInReport = false;
+          const nextRows = r.checkRows.map((row) => {
+            const isMatch =
+              row.itemId === saved.id ||
+              (saved.codeItem &&
+                row.codeItem &&
+                row.codeItem.trim().toLowerCase() === saved.codeItem.trim().toLowerCase());
+            if (!isMatch) return row;
+            foundInReport = true;
+            if (
+              row.minStock !== saved.minStock ||
+              row.location !== saved.location ||
+              row.kategori !== saved.kategori ||
+              row.codeItem !== saved.codeItem ||
+              row.itemName !== saved.itemName ||
+              row.uom !== saved.uom
+            ) {
+              changed = true;
+              return {
+                ...row,
+                itemId: saved.id,
+                kategori: saved.kategori,
+                codeItem: saved.codeItem,
+                itemName: saved.itemName,
+                uom: saved.uom,
+                minStock: saved.minStock,
+                location: saved.location,
+              };
+            }
+            return row;
+          });
+
+          // If this is a newly created active item not yet in the DRAFT report, include it automatically
+          if (!existing && !saved.archived && !foundInReport) {
+            changed = true;
+            nextRows.push({
+              itemId: saved.id,
+              kategori: saved.kategori,
+              codeItem: saved.codeItem,
+              itemName: saved.itemName,
+              uom: saved.uom,
+              stokAwal: saved.currentStock,
+              terima: 0,
+              pakai: 0,
+              stockAkhir: saved.currentStock,
+              minStock: saved.minStock,
+              location: saved.location,
+              notes: saved.notes,
+            });
+          }
+
+          if (!changed) return r;
+          return {
+            ...r,
+            checkRows: nextRows,
+            docHash: computeDocHash(JSON.stringify({ id: r.documentId, nextRows })),
+            updatedAt: now,
+          };
+        });
+
+        return {
+          ...prev,
+          items: nextItems,
+          reports: nextReports,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: existing ? 'UPDATE' : 'CREATE',
+              objectType: 'Master Item',
+              objectLabel: `${saved.codeItem || '-'} ${saved.itemName}`,
+              oldValue: existing ? `Stok: ${existing.currentStock}, Min: ${existing.minStock}` : undefined,
+              newValue: `Stok: ${saved.currentStock}, Min: ${saved.minStock}`,
+            }),
+            ...prev.auditLogs,
+          ],
+        };
+      });
       return saved;
     },
     [commit, store.items]
@@ -963,9 +1066,31 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const bulkUpdateItems = useCallback(
     (ids: string[], patch: Partial<Pick<SupplyItem, 'location' | 'minStock'>>, actor: User) => {
       const now = new Date().toISOString();
+      const idSet = new Set(ids);
       commit((prev) => ({
         ...prev,
-        items: prev.items.map((i) => (ids.includes(i.id) ? { ...i, ...patch, updatedAt: now } : i)),
+        items: prev.items.map((i) => (idSet.has(i.id) ? { ...i, ...patch, updatedAt: now } : i)),
+        // Propagate bulk minStock / location updates to DRAFT reports
+        reports: prev.reports.map((r) => {
+          if (r.locked || r.status !== 'DRAFT' || !r.checkRows) return r;
+          let changed = false;
+          const nextRows = r.checkRows.map((row) => {
+            if (!idSet.has(row.itemId)) return row;
+            changed = true;
+            return {
+              ...row,
+              ...(patch.minStock !== undefined ? { minStock: patch.minStock } : {}),
+              ...(patch.location !== undefined ? { location: patch.location } : {}),
+            };
+          });
+          if (!changed) return r;
+          return {
+            ...r,
+            checkRows: nextRows,
+            docHash: computeDocHash(JSON.stringify({ id: r.documentId, nextRows })),
+            updatedAt: now,
+          };
+        }),
         auditLogs: [
           makeAudit({
             userId: actor.id,
@@ -1577,6 +1702,664 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       );
     },
     [createMonthlyReport, store.reports, store.settings.locationCity]
+  );
+
+  const duplicateReportCustom = useCallback(
+    (
+      reportId: string,
+      targetPeriod: string,
+      placeDateText: string,
+      copyMode: 'ROLLOVER_NEXT' | 'EXACT_COPY',
+      actor: User
+    ): MonthlyReport | null => {
+      const src = store.reports.find((r) => r.id === reportId);
+      if (!src) return null;
+
+      const now = new Date().toISOString();
+      const tpl =
+        store.templates.find((t) => t.id === src.templateId) ||
+        store.templates.find((t) => t.jenis === src.jenis && t.isDefault) ||
+        store.templates[0];
+
+      const signatureGroups: SignatureGroup[] = tpl.groups.map((g) => ({
+        id: g.id,
+        label: g.label,
+        stage: g.stage,
+        order: g.order,
+        slots: g.slots.map((s) => ({
+          id: s.id,
+          name: s.name,
+          jabatan: s.jabatan,
+          allowedUserId: s.allowedUserId,
+          order: s.order,
+          status: 'PENDING',
+        })),
+      }));
+
+      const itemById = new Map(store.items.map((i) => [i.id, i]));
+      let checkRows: ReportCheckRow[] | undefined;
+      let inventoryRows: ReportInventoryRow[] | undefined;
+
+      if (src.jenis === 'INVENTARIS_OVERHEAD') {
+        inventoryRows = (src.inventoryRows || []).map((row) => ({ ...row }));
+      } else if (copyMode === 'EXACT_COPY') {
+        checkRows = (src.checkRows || []).map((row) => {
+          const master = itemById.get(row.itemId);
+          return {
+            ...row,
+            minStock: master ? master.minStock : row.minStock,
+            location: master ? master.location : row.location,
+          };
+        });
+      } else {
+        // ROLLOVER_NEXT: source stockAkhir becomes target stokAwal + pull transactions for targetPeriod + latest Master minStock
+        checkRows = (src.checkRows || []).map((row) => {
+          const master = itemById.get(row.itemId);
+          const periodTxs = store.transactions.filter(
+            (t) => t.itemId === row.itemId && t.period === targetPeriod
+          );
+          const terima = periodTxs
+            .filter((t) => t.type === 'TERIMA')
+            .reduce((s, t) => s + t.qty, 0);
+          const pakai = periodTxs
+            .filter((t) => t.type === 'PAKAI')
+            .reduce((s, t) => s + t.qty, 0);
+          const stokAwal = row.stockAkhir;
+          return {
+            ...row,
+            kategori: master ? master.kategori : row.kategori,
+            codeItem: master ? master.codeItem : row.codeItem,
+            itemName: master ? master.itemName : row.itemName,
+            uom: master ? master.uom : row.uom,
+            minStock: master ? master.minStock : row.minStock,
+            location: master ? master.location : row.location,
+            stokAwal,
+            terima,
+            pakai,
+            stockAkhir: stokAwal + terima - pakai,
+          };
+        });
+      }
+
+      const prefixCode =
+        src.jenis === 'OFFICE_SUPPLIES' ? 'OS' : src.jenis === 'OVERHEAD_GOODS' ? 'OG' : 'INV';
+      const existingDocIds = new Set(store.reports.map((r) => r.documentId));
+      let seq = store.reports.length + 1;
+      let documentId = `DOC-HR-${prefixCode}-${targetPeriod.replace('-', '')}-${String(seq).padStart(2, '0')}`;
+      while (existingDocIds.has(documentId)) {
+        seq += 1;
+        documentId = `DOC-HR-${prefixCode}-${targetPeriod.replace('-', '')}-${String(seq).padStart(2, '0')}`;
+      }
+
+      const duplicated: MonthlyReport = {
+        id: `rep-${src.jenis.toLowerCase()}-${targetPeriod}-${Date.now()}`,
+        documentId,
+        docHash: computeDocHash(JSON.stringify({ documentId, targetPeriod, checkRows, inventoryRows })),
+        jenis: src.jenis,
+        title: src.title,
+        period: targetPeriod,
+        periodLabel:
+          src.jenis === 'INVENTARIS_OVERHEAD'
+            ? formatPeriodLong(targetPeriod)
+            : formatPeriodShort(targetPeriod),
+        department: src.department,
+        section: src.section,
+        placeDateText,
+        status: 'DRAFT',
+        checkRows,
+        inventoryRows,
+        signatureGroups,
+        templateId: tpl.id,
+        locked: false,
+        version: 1,
+        versions: [
+          {
+            version: 1,
+            savedAt: now,
+            savedBy: actor.name,
+            note:
+              copyMode === 'EXACT_COPY'
+                ? `Duplikasi persis dari ${src.documentId} (${src.periodLabel})`
+                : `Duplikasi rollover saldo dari ${src.documentId} (${src.periodLabel})`,
+          },
+        ],
+        rejectionHistory: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      commit((prev) => ({
+        ...prev,
+        reports: [duplicated, ...prev.reports],
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'CREATE',
+            objectType: 'Duplikasi Laporan Bulanan',
+            objectLabel: `${duplicated.documentId} (${duplicated.periodLabel})`,
+            oldValue: src.documentId,
+            newValue: copyMode,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+
+      return duplicated;
+    },
+    [commit, store.items, store.reports, store.templates, store.transactions]
+  );
+
+  const deleteMonthlyReport = useCallback(
+    (reportId: string, actor: User): { ok: boolean; error?: string } => {
+      const target = store.reports.find((r) => r.id === reportId);
+      if (!target) return { ok: false, error: 'Laporan tidak ditemukan.' };
+      if (target.locked && actor.role !== 'SUPER_ADMIN') {
+        return {
+          ok: false,
+          error: 'Laporan Final terkunci hanya dapat dihapus oleh Super Admin.',
+        };
+      }
+
+      commit((prev) => ({
+        ...prev,
+        reports: prev.reports.filter((r) => r.id !== reportId),
+        // Preserve attached archived files by cleanly unlinking linkedReportId
+        documents: (prev.documents || []).map((d) =>
+          d.linkedReportId === reportId ? { ...d, linkedReportId: undefined } : d
+        ),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'DELETE',
+            objectType: 'Laporan Bulanan',
+            objectLabel: `${target.documentId} · ${target.periodLabel} (${target.status})`,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: true };
+    },
+    [commit, store.reports]
+  );
+
+  const syncReportWithMaster = useCallback(
+    (
+      reportId: string,
+      actor: User
+    ): { ok: boolean; updatedCount: number; addedCount: number; error?: string } => {
+      const rep = store.reports.find((r) => r.id === reportId);
+      if (!rep) return { ok: false, updatedCount: 0, addedCount: 0, error: 'Laporan tidak ditemukan.' };
+      if (rep.locked) {
+        return {
+          ok: false,
+          updatedCount: 0,
+          addedCount: 0,
+          error: 'Laporan sudah Final & terkunci, tidak dapat diubah.',
+        };
+      }
+
+      const now = new Date().toISOString();
+      let updatedCount = 0;
+      let addedCount = 0;
+
+      if (rep.jenis === 'INVENTARIS_OVERHEAD') {
+        const nextInvRows: ReportInventoryRow[] = store.inventories.map((inv) => ({
+          inventoryId: inv.id,
+          kategori: inv.kategori,
+          partId: inv.partId,
+          itemName: inv.itemName,
+          qty: inv.qty,
+          uom: inv.uom,
+          location: inv.location,
+          condition: inv.condition,
+          notes: inv.notes,
+        }));
+        updatedCount = nextInvRows.length;
+
+        commit((prev) => ({
+          ...prev,
+          reports: prev.reports.map((r) =>
+            r.id === reportId
+              ? {
+                  ...r,
+                  inventoryRows: nextInvRows,
+                  version: r.version + 1,
+                  versions: [
+                    {
+                      version: r.version + 1,
+                      savedAt: now,
+                      savedBy: actor.name,
+                      note: `Sinkronisasi data dari Master Inventaris Overhead (${updatedCount} aset)`,
+                    },
+                    ...r.versions,
+                  ],
+                  docHash: computeDocHash(JSON.stringify({ id: r.documentId, nextInvRows })),
+                  updatedAt: now,
+                }
+              : r
+          ),
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'UPDATE',
+              objectType: 'Sinkron Master Laporan',
+              objectLabel: rep.documentId,
+              newValue: `${updatedCount} aset disinkronkan`,
+            }),
+            ...prev.auditLogs,
+          ],
+        }));
+
+        return { ok: true, updatedCount, addedCount: 0 };
+      }
+
+      const activeMasterOfType = store.items.filter(
+        (i) => !i.archived && i.jenis === rep.jenis
+      );
+      const byId = new Map(activeMasterOfType.map((i) => [i.id, i]));
+      const byCode = new Map(
+        activeMasterOfType
+          .filter((i) => i.codeItem)
+          .map((i) => [i.codeItem.trim().toLowerCase(), i])
+      );
+      const byName = new Map(
+        activeMasterOfType.map((i) => [i.itemName.trim().toLowerCase(), i])
+      );
+
+      const matchedMasterIds = new Set<string>();
+      const nextRows: ReportCheckRow[] = (rep.checkRows || []).map((row) => {
+        const master =
+          byId.get(row.itemId) ||
+          (row.codeItem ? byCode.get(row.codeItem.trim().toLowerCase()) : undefined) ||
+          byName.get(row.itemName.trim().toLowerCase());
+        if (!master) return row;
+        matchedMasterIds.add(master.id);
+        const changed =
+          row.itemId !== master.id ||
+          row.minStock !== master.minStock ||
+          row.location !== master.location ||
+          row.kategori !== master.kategori ||
+          row.codeItem !== master.codeItem ||
+          row.itemName !== master.itemName ||
+          row.uom !== master.uom;
+        if (changed) updatedCount += 1;
+        return {
+          ...row,
+          itemId: master.id,
+          kategori: master.kategori,
+          codeItem: master.codeItem,
+          itemName: master.itemName,
+          uom: master.uom,
+          minStock: master.minStock,
+          location: master.location,
+        };
+      });
+
+      // Append active master items of this type not yet in the draft report
+      for (const master of activeMasterOfType) {
+        if (!matchedMasterIds.has(master.id)) {
+          addedCount += 1;
+          nextRows.push({
+            itemId: master.id,
+            kategori: master.kategori,
+            codeItem: master.codeItem,
+            itemName: master.itemName,
+            uom: master.uom,
+            stokAwal: master.currentStock,
+            terima: 0,
+            pakai: 0,
+            stockAkhir: master.currentStock,
+            minStock: master.minStock,
+            location: master.location,
+            notes: master.notes,
+          });
+        }
+      }
+
+      commit((prev) => ({
+        ...prev,
+        reports: prev.reports.map((r) =>
+          r.id === reportId
+            ? {
+                ...r,
+                checkRows: nextRows,
+                version: r.version + 1,
+                versions: [
+                  {
+                    version: r.version + 1,
+                    savedAt: now,
+                    savedBy: actor.name,
+                    note: `Sinkronisasi Master Item (${updatedCount} diperbarui, ${addedCount} ditambahkan)`,
+                  },
+                  ...r.versions,
+                ],
+                docHash: computeDocHash(JSON.stringify({ id: r.documentId, nextRows })),
+                updatedAt: now,
+              }
+            : r
+        ),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'UPDATE',
+            objectType: 'Sinkron Master Laporan',
+            objectLabel: rep.documentId,
+            newValue: `${updatedCount} item diperbarui, ${addedCount} baru ditambahkan`,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+
+      return { ok: true, updatedCount, addedCount };
+    },
+    [commit, store.inventories, store.items, store.reports]
+  );
+
+  const importReportDataFromExcel = useCallback(
+    (
+      options: {
+        mode: 'REPLACE_ACTIVE' | 'CREATE_NEW';
+        targetReportId?: string;
+        jenis: ReportType;
+        period: string;
+        placeDateText: string;
+        checkRows?: ReportCheckRow[];
+        inventoryRows?: ReportInventoryRow[];
+        syncToMaster: boolean;
+        confirmResetSignatures?: boolean;
+      },
+      actor: User
+    ): {
+      ok: boolean;
+      report?: MonthlyReport;
+      requiresSignatureResetConfirm?: boolean;
+      error?: string;
+    } => {
+      const now = new Date().toISOString();
+      const {
+        mode,
+        targetReportId,
+        jenis,
+        period,
+        placeDateText,
+        checkRows,
+        inventoryRows,
+        syncToMaster,
+        confirmResetSignatures = false,
+      } = options;
+
+      if (mode === 'REPLACE_ACTIVE') {
+        const rep = store.reports.find((r) => r.id === targetReportId);
+        if (!rep) return { ok: false, error: 'Laporan target tidak ditemukan.' };
+        if (rep.locked) {
+          return {
+            ok: false,
+            error: 'Laporan Final yang terkunci tidak dapat ditimpa. Pilih opsi "Buat sebagai Laporan Draft Baru".',
+          };
+        }
+        const hasAnySignature = rep.signatureGroups.some((g) =>
+          g.slots.some((s) => s.status === 'SIGNED')
+        );
+        if (hasAnySignature && !confirmResetSignatures) {
+          return { ok: false, requiresSignatureResetConfirm: true };
+        }
+
+        const nextGroups: SignatureGroup[] = hasAnySignature
+          ? rep.signatureGroups.map((g) => ({
+              ...g,
+              slots: g.slots.map((s) => ({
+                ...s,
+                status: 'PENDING',
+                signedByUserId: undefined,
+                signedByName: undefined,
+                signedAt: undefined,
+                signatureImageUrl: undefined,
+              })),
+            }))
+          : rep.signatureGroups;
+
+        const updatedRep: MonthlyReport = {
+          ...rep,
+          checkRows: jenis === 'INVENTARIS_OVERHEAD' ? undefined : checkRows || [],
+          inventoryRows: jenis === 'INVENTARIS_OVERHEAD' ? inventoryRows || [] : undefined,
+          signatureGroups: nextGroups,
+          status: hasAnySignature ? 'DRAFT' : rep.status,
+          version: rep.version + 1,
+          versions: [
+            {
+              version: rep.version + 1,
+              savedAt: now,
+              savedBy: actor.name,
+              note: `Impor & penyesuaian otomatis dari Excel (${
+                jenis === 'INVENTARIS_OVERHEAD'
+                  ? `${(inventoryRows || []).length} aset`
+                  : `${(checkRows || []).length} baris item`
+              })`,
+            },
+            ...rep.versions,
+          ],
+          docHash: computeDocHash(
+            JSON.stringify({ id: rep.documentId, checkRows, inventoryRows })
+          ),
+          updatedAt: now,
+        };
+
+        commit((prev) => {
+          let nextItems = prev.items;
+          let nextInventories = prev.inventories;
+
+          if (syncToMaster && jenis !== 'INVENTARIS_OVERHEAD' && checkRows) {
+            const byId = new Map(checkRows.map((row) => [row.itemId, row]));
+            nextItems = prev.items.map((item) => {
+              const imported = byId.get(item.id);
+              if (!imported) return item;
+              return {
+                ...item,
+                kategori: imported.kategori || item.kategori,
+                codeItem: imported.codeItem || item.codeItem,
+                itemName: imported.itemName || item.itemName,
+                uom: imported.uom || item.uom,
+                minStock: imported.minStock,
+                currentStock: Math.max(0, imported.stockAkhir),
+                location: imported.location || item.location,
+                notes: imported.notes || item.notes,
+                updatedAt: now,
+              };
+            });
+          } else if (syncToMaster && jenis === 'INVENTARIS_OVERHEAD' && inventoryRows) {
+            const byId = new Map(inventoryRows.map((row) => [row.inventoryId, row]));
+            nextInventories = prev.inventories.map((inv) => {
+              const imported = byId.get(inv.id);
+              if (!imported) return inv;
+              return {
+                ...inv,
+                kategori: imported.kategori || inv.kategori,
+                itemName: imported.itemName || inv.itemName,
+                qty: imported.qty,
+                uom: imported.uom || inv.uom,
+                location: imported.location || inv.location,
+                condition: imported.condition,
+                notes: imported.notes || inv.notes,
+                updatedAt: now,
+              };
+            });
+          }
+
+          return {
+            ...prev,
+            items: nextItems,
+            inventories: nextInventories,
+            reports: prev.reports.map((r) => (r.id === rep.id ? updatedRep : r)),
+            auditLogs: [
+              makeAudit({
+                userId: actor.id,
+                userName: actor.name,
+                userRole: actor.role,
+                action: 'IMPORT',
+                objectType: 'Impor Excel Laporan',
+                objectLabel: `${rep.documentId} (${rep.periodLabel})`,
+                newValue: `${
+                  jenis === 'INVENTARIS_OVERHEAD'
+                    ? (inventoryRows || []).length
+                    : (checkRows || []).length
+                } baris${syncToMaster ? ' + Sinkron Master' : ''}`,
+              }),
+              ...prev.auditLogs,
+            ],
+          };
+        });
+
+        return { ok: true, report: updatedRep };
+      }
+
+      // CREATE_NEW
+      const tpl =
+        store.templates.find((t) => t.jenis === jenis && t.isDefault) || store.templates[0];
+      const signatureGroups: SignatureGroup[] = tpl.groups.map((g) => ({
+        id: g.id,
+        label: g.label,
+        stage: g.stage,
+        order: g.order,
+        slots: g.slots.map((s) => ({
+          id: s.id,
+          name: s.name,
+          jabatan: s.jabatan,
+          allowedUserId: s.allowedUserId,
+          order: s.order,
+          status: 'PENDING',
+        })),
+      }));
+
+      const prefixCode =
+        jenis === 'OFFICE_SUPPLIES' ? 'OS' : jenis === 'OVERHEAD_GOODS' ? 'OG' : 'INV';
+      const existingDocIds = new Set(store.reports.map((r) => r.documentId));
+      let seq = store.reports.length + 1;
+      let documentId = `DOC-HR-${prefixCode}-${period.replace('-', '')}-${String(seq).padStart(2, '0')}`;
+      while (existingDocIds.has(documentId)) {
+        seq += 1;
+        documentId = `DOC-HR-${prefixCode}-${period.replace('-', '')}-${String(seq).padStart(2, '0')}`;
+      }
+
+      const title =
+        jenis === 'OFFICE_SUPPLIES'
+          ? 'LIST PENGECHEKAN BARANG OFFICE SUPPLIES'
+          : jenis === 'OVERHEAD_GOODS'
+          ? 'LIST PENGECHEKAN BARANG OVERHEAD GOODS'
+          : 'LIST INVENTARIS OVERHEAD';
+
+      const createdRep: MonthlyReport = {
+        id: `rep-${jenis.toLowerCase()}-${period}-${Date.now()}`,
+        documentId,
+        docHash: computeDocHash(JSON.stringify({ documentId, period, checkRows, inventoryRows })),
+        jenis,
+        title,
+        period,
+        periodLabel:
+          jenis === 'INVENTARIS_OVERHEAD' ? formatPeriodLong(period) : formatPeriodShort(period),
+        department:
+          jenis === 'INVENTARIS_OVERHEAD' ? 'Human Resource' : store.settings.department,
+        section: store.settings.section,
+        placeDateText,
+        status: 'DRAFT',
+        checkRows: jenis === 'INVENTARIS_OVERHEAD' ? undefined : checkRows || [],
+        inventoryRows: jenis === 'INVENTARIS_OVERHEAD' ? inventoryRows || [] : undefined,
+        signatureGroups,
+        templateId: tpl.id,
+        locked: false,
+        version: 1,
+        versions: [
+          {
+            version: 1,
+            savedAt: now,
+            savedBy: actor.name,
+            note: `Dibuat otomatis dari impor Excel (${
+              jenis === 'INVENTARIS_OVERHEAD'
+                ? `${(inventoryRows || []).length} aset`
+                : `${(checkRows || []).length} baris item`
+            })`,
+          },
+        ],
+        rejectionHistory: [],
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      commit((prev) => {
+        let nextItems = prev.items;
+        let nextInventories = prev.inventories;
+
+        if (syncToMaster && jenis !== 'INVENTARIS_OVERHEAD' && checkRows) {
+          const byId = new Map(checkRows.map((row) => [row.itemId, row]));
+          nextItems = prev.items.map((item) => {
+            const imported = byId.get(item.id);
+            if (!imported) return item;
+            return {
+              ...item,
+              kategori: imported.kategori || item.kategori,
+              codeItem: imported.codeItem || item.codeItem,
+              itemName: imported.itemName || item.itemName,
+              uom: imported.uom || item.uom,
+              minStock: imported.minStock,
+              currentStock: Math.max(0, imported.stockAkhir),
+              location: imported.location || item.location,
+              notes: imported.notes || item.notes,
+              updatedAt: now,
+            };
+          });
+        } else if (syncToMaster && jenis === 'INVENTARIS_OVERHEAD' && inventoryRows) {
+          const byId = new Map(inventoryRows.map((row) => [row.inventoryId, row]));
+          nextInventories = prev.inventories.map((inv) => {
+            const imported = byId.get(inv.id);
+            if (!imported) return inv;
+            return {
+              ...inv,
+              kategori: imported.kategori || inv.kategori,
+              itemName: imported.itemName || inv.itemName,
+              qty: imported.qty,
+              uom: imported.uom || inv.uom,
+              location: imported.location || inv.location,
+              condition: imported.condition,
+              notes: imported.notes || inv.notes,
+              updatedAt: now,
+            };
+          });
+        }
+
+        return {
+          ...prev,
+          items: nextItems,
+          inventories: nextInventories,
+          reports: [createdRep, ...prev.reports],
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'IMPORT',
+              objectType: 'Impor Excel Laporan Baru',
+              objectLabel: `${createdRep.documentId} (${createdRep.periodLabel})`,
+              newValue: `${
+                jenis === 'INVENTARIS_OVERHEAD'
+                  ? (inventoryRows || []).length
+                  : (checkRows || []).length
+              } baris${syncToMaster ? ' + Sinkron Master' : ''}`,
+            }),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+
+      return { ok: true, report: createdRep };
+    },
+    [commit, store.reports, store.settings, store.templates]
   );
 
   const signReportSlot = useCallback(
@@ -2810,6 +3593,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         updateReportPlaceDate,
         updateReportCheckRow,
         duplicateReportToNextMonth,
+        duplicateReportCustom,
+        deleteMonthlyReport,
+        syncReportWithMaster,
+        importReportDataFromExcel,
         signReportSlot,
         rejectReport,
         applyTemplateToReport,

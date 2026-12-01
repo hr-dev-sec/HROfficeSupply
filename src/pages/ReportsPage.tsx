@@ -2,16 +2,24 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   Edit3,
   Eye,
   FileSpreadsheet,
+  FileUp,
+  Filter,
   History,
+  ListFilter,
   Lock,
   Paperclip,
   Plus,
   Printer,
+  RefreshCw,
+  Search,
   Trash2,
   Upload,
   X,
@@ -31,9 +39,24 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { useToast } from '../context/ToastContext';
-import type { DocumentCategory, ReportCheckRow, ReportType, SignatureSlot, SystemDocument } from '../types';
+import type {
+  DocumentCategory,
+  MonthlyReport,
+  ReportCheckRow,
+  ReportInventoryRow,
+  ReportType,
+  SignatureSlot,
+  SystemDocument,
+  WorkflowStage,
+} from '../types';
 import { exportElementToA3Pdf, exportReportToExcel } from '../utils/exportUtils';
-import { formatDateTimeIndo, formatPeriodLong, getNextPeriod } from '../utils/format';
+import { formatDateTimeIndo, formatPeriodLong, getNextPeriod, getStageLabel } from '../utils/format';
+import { parseReportExcelFile, type ParsedReportExcelResult } from '../utils/reportExcelImport';
+
+function buildDefaultPlaceDate(period: string): string {
+  const next = getNextPeriod(period);
+  return `Mojokerto, 05 ${formatPeriodLong(next, 'id')}`;
+}
 
 export const ReportsPage: React.FC = () => {
   const { user, canEditOperational, isSuperAdmin, verifyPassword } = useAuth();
@@ -43,7 +66,10 @@ export const ReportsPage: React.FC = () => {
     createMonthlyReport,
     updateReportPlaceDate,
     updateReportCheckRow,
-    duplicateReportToNextMonth,
+    duplicateReportCustom,
+    deleteMonthlyReport,
+    syncReportWithMaster,
+    importReportDataFromExcel,
     signReportSlot,
     updateUserSavedSignature,
     deleteDocument,
@@ -66,6 +92,13 @@ export const ReportsPage: React.FC = () => {
     }
   }, [searchParams, store.reports]);
 
+  // Filter & Management panel state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterJenis, setFilterJenis] = useState<'ALL' | ReportType>('ALL');
+  const [filterStatus, setFilterStatus] = useState<'ALL' | 'DRAFT' | 'IN_PROGRESS' | 'FINAL'>('ALL');
+  const [filterPeriod, setFilterPeriod] = useState<string>('ALL');
+  const [manageListOpen, setManageListOpen] = useState(false);
+
   const [editMode, setEditMode] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -77,6 +110,28 @@ export const ReportsPage: React.FC = () => {
   const [newTplId, setNewTplId] = useState('');
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
+
+  // Duplicate Report Modal state
+  const [duplicateTarget, setDuplicateTarget] = useState<MonthlyReport | null>(null);
+  const [dupPeriod, setDupPeriod] = useState('2026-11');
+  const [dupPlaceDate, setDupPlaceDate] = useState('Mojokerto, 05 Desember 2026');
+  const [dupMode, setDupMode] = useState<'ROLLOVER_NEXT' | 'EXACT_COPY'>('ROLLOVER_NEXT');
+
+  // Delete Report Confirmation Modal state
+  const [deleteTarget, setDeleteTarget] = useState<MonthlyReport | null>(null);
+
+  // Excel Import & Auto-Adjust Modal state
+  const [importOpen, setImportOpen] = useState(false);
+  const [importParsing, setImportParsing] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importParsed, setImportParsed] = useState<ParsedReportExcelResult | null>(null);
+  const [importJenis, setImportJenis] = useState<ReportType>('OFFICE_SUPPLIES');
+  const [importPeriod, setImportPeriod] = useState('2026-10');
+  const [importPlaceDate, setImportPlaceDate] = useState('Mojokerto, 05 November 2026');
+  const [importMode, setImportMode] = useState<'REPLACE_ACTIVE' | 'CREATE_NEW'>('REPLACE_ACTIVE');
+  const [importSyncToMaster, setImportSyncToMaster] = useState(true);
+  const [importNeedSigResetConfirm, setImportNeedSigResetConfirm] = useState(false);
+  const excelInputRef = useRef<HTMLInputElement | null>(null);
 
   // Confirm reset signatures dialog when editing after signing
   const [pendingRowEdit, setPendingRowEdit] = useState<{
@@ -91,10 +146,69 @@ export const ReportsPage: React.FC = () => {
 
   const reportRef = useRef<HTMLDivElement | null>(null);
 
-  const report = useMemo(
-    () => store.reports.find((r) => r.id === selectedReportId) || store.reports[0] || null,
-    [selectedReportId, store.reports]
-  );
+  // Available unique periods sorted descending
+  const availablePeriods = useMemo(() => {
+    const map = new Map<string, string>();
+    store.reports.forEach((r) => {
+      if (!map.has(r.period)) map.set(r.period, r.periodLabel);
+    });
+    return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [store.reports]);
+
+  // Filtered & sorted reports
+  const filteredReports = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return [...store.reports]
+      .filter((r) => {
+        if (filterJenis !== 'ALL' && r.jenis !== filterJenis) return false;
+        if (filterStatus === 'DRAFT' && r.status !== 'DRAFT') return false;
+        if (filterStatus === 'FINAL' && r.status !== 'FINAL') return false;
+        if (
+          filterStatus === 'IN_PROGRESS' &&
+          r.status !== 'DILAPORKAN' &&
+          r.status !== 'DICHECK' &&
+          r.status !== 'MENGETAHUI'
+        ) {
+          return false;
+        }
+        if (filterPeriod !== 'ALL' && r.period !== filterPeriod) return false;
+        if (q) {
+          const hay = `${r.documentId} ${r.title} ${r.periodLabel} ${r.period} ${r.status}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const pCmp = b.period.localeCompare(a.period);
+        if (pCmp !== 0) return pCmp;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      });
+  }, [store.reports, searchQuery, filterJenis, filterStatus, filterPeriod]);
+
+  const hasActiveFilter =
+    searchQuery.trim().length > 0 ||
+    filterJenis !== 'ALL' ||
+    filterStatus !== 'ALL' ||
+    filterPeriod !== 'ALL';
+
+  // Keep selected report aligned with existing reports & active filters
+  useEffect(() => {
+    if (filteredReports.length > 0 && !filteredReports.some((r) => r.id === selectedReportId)) {
+      setSelectedReportId(filteredReports[0].id);
+      setEditMode(false);
+    } else if (store.reports.length === 0 && selectedReportId !== '') {
+      setSelectedReportId('');
+      setEditMode(false);
+    }
+  }, [filteredReports, selectedReportId, store.reports.length]);
+
+  const report = useMemo(() => {
+    if (filteredReports.length > 0) {
+      return filteredReports.find((r) => r.id === selectedReportId) || filteredReports[0];
+    }
+    if (hasActiveFilter) return null;
+    return store.reports.find((r) => r.id === selectedReportId) || store.reports[0] || null;
+  }, [filteredReports, hasActiveFilter, selectedReportId, store.reports]);
 
   const instructions = useMemo(() => {
     if (!report) return store.settings.instructionsCheck;
@@ -114,6 +228,30 @@ export const ReportsPage: React.FC = () => {
     if (report.jenis === 'INVENTARIS_OVERHEAD') return 'LAPORAN_INVENTARIS';
     return 'LAPORAN_OFFICE_SUPPLIES';
   }, [report]);
+
+  const getJenisLabel = (jenis: ReportType) => {
+    if (jenis === 'OFFICE_SUPPLIES') return 'Office Supplies';
+    if (jenis === 'OVERHEAD_GOODS') return 'Overhead Goods';
+    return tr('Inventaris Overhead', 'Overhead Inventory');
+  };
+
+  const getStatusLabel = (status: WorkflowStage) => getStageLabel(status, language);
+
+  const getSignatureProgress = (rep: MonthlyReport) => {
+    const total = rep.signatureGroups.reduce((acc, g) => acc + g.slots.length, 0);
+    const signed = rep.signatureGroups.reduce(
+      (acc, g) => acc + g.slots.filter((s) => s.status === 'SIGNED').length,
+      0
+    );
+    return { signed, total };
+  };
+
+  const resetAllFilters = () => {
+    setSearchQuery('');
+    setFilterJenis('ALL');
+    setFilterStatus('ALL');
+    setFilterPeriod('ALL');
+  };
 
   const handlePrintA3 = () => {
     if (report && user) {
@@ -201,35 +339,226 @@ export const ReportsPage: React.FC = () => {
       newTplId || undefined,
       user
     );
+    resetAllFilters();
     setSelectedReportId(created.id);
     setCreateOpen(false);
     toast(
       tr('Laporan bulanan baru dibuat', 'New monthly report created'),
       'success',
       tr(
-        'Stok Awal otomatis disinkronkan dari laporan Final periode sebelumnya.',
-        'Opening stock is automatically synced from the previous period Final report.'
+        'Stok Awal & Minimum Stok otomatis disinkronkan dari laporan Final sebelumnya dan Master Item.',
+        'Opening Stock & Minimum Stock are automatically synced from the previous Final report and Master Items.'
       )
     );
   };
 
-  const handleDuplicateNext = () => {
-    if (!user || !report) return;
-    const nextRep = duplicateReportToNextMonth(report.id, user);
-    if (nextRep) {
-      setSelectedReportId(nextRep.id);
+  const openDuplicateModal = (src: MonthlyReport) => {
+    const nextP = getNextPeriod(src.period);
+    setDuplicateTarget(src);
+    setDupPeriod(nextP);
+    setDupPlaceDate(buildDefaultPlaceDate(nextP));
+    setDupMode('ROLLOVER_NEXT');
+  };
+
+  const handleConfirmDuplicate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !duplicateTarget) return;
+    const created = duplicateReportCustom(
+      duplicateTarget.id,
+      dupPeriod,
+      dupPlaceDate,
+      dupMode,
+      user
+    );
+    if (created) {
+      resetAllFilters();
+      setSelectedReportId(created.id);
+      setEditMode(false);
+      setDuplicateTarget(null);
       toast(
         tr(
-          `Laporan diduplikasi ke ${formatPeriodLong(getNextPeriod(report.period), language)}`,
-          `Report duplicated to ${formatPeriodLong(getNextPeriod(report.period), language)}`
+          `Laporan diduplikasi ke ${formatPeriodLong(dupPeriod, language)}`,
+          `Report duplicated to ${formatPeriodLong(dupPeriod, language)}`
         ),
         'success',
+        dupMode === 'ROLLOVER_NEXT'
+          ? tr(
+              'Stock Akhir sumber menjadi Stok Awal periode tujuan + Minimum Stok terbaru dari Master Item.',
+              'Source closing stock became opening stock + latest Minimum Stock from Master Items.'
+            )
+          : tr(
+              'Seluruh baris dan angka laporan berhasil disalin sebagai Draft baru.',
+              'All report rows and numbers were cloned as a new Draft.'
+            )
+      );
+    }
+  };
+
+  const handleConfirmDelete = () => {
+    if (!user || !deleteTarget) return;
+    const deletedId = deleteTarget.id;
+    const deletedLabel = `${deleteTarget.periodLabel} · ${deleteTarget.documentId}`;
+    const res = deleteMonthlyReport(deletedId, user);
+    if (!res.ok) {
+      toast(tr('Gagal menghapus laporan', 'Failed to delete report'), 'error', res.error);
+      return;
+    }
+    setDeleteTarget(null);
+    if (selectedReportId === deletedId) {
+      const remaining = store.reports.filter((r) => r.id !== deletedId);
+      setSelectedReportId(remaining[0]?.id || '');
+      setEditMode(false);
+    }
+    toast(
+      tr('Laporan bulanan dihapus', 'Monthly report deleted'),
+      'success',
+      deletedLabel
+    );
+  };
+
+  const handleSyncMaster = () => {
+    if (!user || !report) return;
+    const res = syncReportWithMaster(report.id, user);
+    if (!res.ok) {
+      toast(tr('Gagal sinkronisasi Master', 'Master sync failed'), 'error', res.error);
+      return;
+    }
+    if (res.updatedCount === 0 && res.addedCount === 0) {
+      toast(
+        tr('Laporan sudah sesuai dengan Master Item terbaru', 'Report is already up to date with Master Items'),
+        'info'
+      );
+    } else {
+      toast(
+        tr('Laporan disinkronkan dengan Master Item', 'Report synced with Master Items'),
+        'success',
         tr(
-          'Stock Akhir periode ini otomatis menjadi Stok Awal periode berikutnya.',
-          'Closing stock from this period automatically becomes Opening stock for next period.'
+          `${res.updatedCount} item diperbarui (termasuk Minimum Stok & lokasi), ${res.addedCount} item baru ditambahkan.`,
+          `${res.updatedCount} items updated (including Min. Stock & location), ${res.addedCount} new items added.`
         )
       );
     }
+  };
+
+  const openExcelImportModal = () => {
+    setImportError(null);
+    setImportParsed(null);
+    setImportNeedSigResetConfirm(false);
+    const baseJenis = report?.jenis || 'OFFICE_SUPPLIES';
+    const basePeriod = report?.period || newPeriod;
+    setImportJenis(baseJenis);
+    setImportPeriod(basePeriod);
+    setImportPlaceDate(report?.placeDateText || buildDefaultPlaceDate(basePeriod));
+    setImportMode(report && !report.locked ? 'REPLACE_ACTIVE' : 'CREATE_NEW');
+    setImportSyncToMaster(true);
+    setImportOpen(true);
+  };
+
+  const handleSelectExcelFile = async (file: File | null) => {
+    if (!file) return;
+    setImportParsing(true);
+    setImportError(null);
+    setImportNeedSigResetConfirm(false);
+    try {
+      const parsed = await parseReportExcelFile(
+        file,
+        report?.jenis || 'OFFICE_SUPPLIES',
+        store.items,
+        store.inventories
+      );
+      setImportParsed(parsed);
+      setImportJenis(parsed.detectedJenis);
+      const nextPeriod = parsed.detectedPeriod || report?.period || newPeriod;
+      setImportPeriod(nextPeriod);
+      setImportPlaceDate(
+        report && !report.locked && parsed.detectedPeriod === report.period
+          ? report.placeDateText
+          : buildDefaultPlaceDate(nextPeriod)
+      );
+
+      // Automatically choose REPLACE_ACTIVE only if active report is unlocked and compatible kind
+      const activeIsInv = report?.jenis === 'INVENTARIS_OVERHEAD';
+      const parsedIsInv = parsed.detectedJenis === 'INVENTARIS_OVERHEAD';
+      if (report && !report.locked && activeIsInv === parsedIsInv) {
+        setImportMode('REPLACE_ACTIVE');
+      } else {
+        setImportMode('CREATE_NEW');
+      }
+    } catch (err) {
+      setImportParsed(null);
+      setImportError(
+        err instanceof Error
+          ? err.message
+          : tr('Gagal membaca file Excel.', 'Failed to read Excel file.')
+      );
+    } finally {
+      setImportParsing(false);
+      if (excelInputRef.current) excelInputRef.current.value = '';
+    }
+  };
+
+  const handleApplyExcelImport = (confirmResetSignatures = false) => {
+    if (!user || !importParsed) return;
+    const isInv = importJenis === 'INVENTARIS_OVERHEAD';
+
+    const cleanCheckRows: ReportCheckRow[] | undefined = isInv
+      ? undefined
+      : importParsed.checkRows.map(({ matchedMaster: _m, excelRowNumber: _r, ...row }) => row);
+
+    const cleanInvRows: ReportInventoryRow[] | undefined = isInv
+      ? importParsed.inventoryRows.map(({ matchedMaster: _m, excelRowNumber: _r, ...row }) => row)
+      : undefined;
+
+    const res = importReportDataFromExcel(
+      {
+        mode: importMode,
+        targetReportId: importMode === 'REPLACE_ACTIVE' ? report?.id : undefined,
+        jenis: importJenis,
+        period: importPeriod,
+        placeDateText: importPlaceDate,
+        checkRows: cleanCheckRows,
+        inventoryRows: cleanInvRows,
+        syncToMaster: importSyncToMaster,
+        confirmResetSignatures,
+      },
+      user
+    );
+
+    if (res.requiresSignatureResetConfirm) {
+      setImportNeedSigResetConfirm(true);
+      return;
+    }
+
+    if (!res.ok || !res.report) {
+      toast(tr('Gagal menerapkan impor Excel', 'Failed to apply Excel import'), 'error', res.error);
+      return;
+    }
+
+    resetAllFilters();
+    setSelectedReportId(res.report.id);
+    setEditMode(false);
+    setImportOpen(false);
+    setImportParsed(null);
+    setImportNeedSigResetConfirm(false);
+
+    const rowCount = isInv
+      ? importParsed.inventoryRows.length
+      : importParsed.checkRows.length;
+
+    toast(
+      importMode === 'REPLACE_ACTIVE'
+        ? tr('Data laporan berhasil disesuaikan dari Excel', 'Report data successfully updated from Excel')
+        : tr('Laporan Draft baru berhasil dibuat dari Excel', 'New Draft report created from Excel'),
+      'success',
+      tr(
+        `${rowCount} baris diterapkan (${importParsed.matchedCount} cocok Master)${
+          importSyncToMaster ? ' & disinkronkan ke Master Item' : ''
+        }.`,
+        `${rowCount} rows applied (${importParsed.matchedCount} matched Master)${
+          importSyncToMaster ? ' & synced to Master Items' : ''
+        }.`
+      )
+    );
   };
 
   const handleEditRow = (
@@ -243,6 +572,13 @@ export const ReportsPage: React.FC = () => {
     }
   };
 
+  const canReplaceActiveWithParsed = useMemo(() => {
+    if (!report || report.locked || !importParsed) return false;
+    const activeIsInv = report.jenis === 'INVENTARIS_OVERHEAD';
+    const parsedIsInv = importJenis === 'INVENTARIS_OVERHEAD';
+    return activeIsInv === parsedIsInv;
+  }, [report, importParsed, importJenis]);
+
   return (
     <div className="space-y-5">
       {/* Controls Bar (hidden on print) */}
@@ -254,27 +590,38 @@ export const ReportsPage: React.FC = () => {
             </h2>
             <p className="text-xs text-neutral-500">
               {tr(
-                'Format resmi PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory lengkap dengan merge kategori, tanda tangan digital, dan QR verifikasi.',
-                'Official PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory format with merged categories, digital signatures, and verification QR.'
+                'Format resmi PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory lengkap dengan merge kategori, tanda tangan digital, impor Excel otomatis, dan QR verifikasi.',
+                'Official PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory format with merged categories, digital signatures, automatic Excel import, and verification QR.'
               )}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {canEditOperational && (
-              <button
-                type="button"
-                onClick={() => setCreateOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold"
-              >
-                <Plus className="w-4 h-4" />
-                {tr('Buat Laporan Baru', 'Create New Report')}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  {tr('Buat Laporan Baru', 'Create New Report')}
+                </button>
+                <button
+                  type="button"
+                  onClick={openExcelImportModal}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-theme-primary bg-theme-primary-soft text-theme-primary text-xs font-semibold hover:opacity-90 cursor-pointer"
+                >
+                  <FileUp className="w-3.5 h-3.5" />
+                  {tr('Impor Excel', 'Import Excel')}
+                </button>
+              </>
             )}
             <button
               type="button"
               onClick={handlePrintA3}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-xs font-semibold hover:bg-neutral-50"
+              disabled={!report}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-xs font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 disabled:opacity-50 cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               {tr('Cetak A3', 'Print A3')}
@@ -300,8 +647,264 @@ export const ReportsPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Report Selector & Tools */}
+        {/* Report Filter, Management & Tools Card */}
         <div className="p-4 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-4">
+          {/* Filter Bar */}
+          <div className="flex flex-wrap items-center gap-2 pb-3 border-b border-neutral-100 dark:border-neutral-800">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={tr('Cari judul, ID dokumen, atau periode...', 'Search title, doc ID, or period...')}
+                className="w-full pl-8 pr-7 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 text-neutral-500">
+              <Filter className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
+            </div>
+
+            <select
+              value={filterJenis}
+              onChange={(e) => setFilterJenis(e.target.value as 'ALL' | ReportType)}
+              aria-label={tr('Filter Jenis Laporan', 'Filter Report Type')}
+              className="px-2.5 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs font-medium"
+            >
+              <option value="ALL">{tr('Semua Jenis', 'All Types')}</option>
+              <option value="OFFICE_SUPPLIES">Office Supplies</option>
+              <option value="OVERHEAD_GOODS">Overhead Goods</option>
+              <option value="INVENTARIS_OVERHEAD">{tr('Inventaris Overhead', 'Overhead Inventory')}</option>
+            </select>
+
+            <select
+              value={filterStatus}
+              onChange={(e) => setFilterStatus(e.target.value as 'ALL' | 'DRAFT' | 'IN_PROGRESS' | 'FINAL')}
+              aria-label={tr('Filter Status Laporan', 'Filter Report Status')}
+              className="px-2.5 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs font-medium"
+            >
+              <option value="ALL">{tr('Semua Status', 'All Statuses')}</option>
+              <option value="DRAFT">Draft</option>
+              <option value="IN_PROGRESS">{tr('Proses TTD', 'In Progress')}</option>
+              <option value="FINAL">Final</option>
+            </select>
+
+            <select
+              value={filterPeriod}
+              onChange={(e) => setFilterPeriod(e.target.value)}
+              aria-label={tr('Filter Periode', 'Filter Period')}
+              className="px-2.5 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs font-medium font-mono-num"
+            >
+              <option value="ALL">{tr('Semua Periode', 'All Periods')}</option>
+              {availablePeriods.map(([period, label]) => (
+                <option key={period} value={period}>
+                  {label} ({period})
+                </option>
+              ))}
+            </select>
+
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+              >
+                {tr('Reset Filter', 'Reset')}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setManageListOpen((v) => !v)}
+              className={`ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition ${
+                manageListOpen
+                  ? 'border-theme-primary bg-theme-primary-soft text-theme-primary'
+                  : 'border-neutral-300 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800'
+              }`}
+            >
+              <ListFilter className="w-3.5 h-3.5" />
+              {tr('Kelola Laporan', 'Manage Reports')} ({filteredReports.length}
+              {hasActiveFilter ? `/${store.reports.length}` : ''})
+              {manageListOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+
+          {/* Expandable Report Management Table */}
+          {manageListOpen && (
+            <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden bg-neutral-50/40 dark:bg-[#0F1114]/60">
+              <div className="px-3.5 py-2.5 bg-neutral-50 dark:bg-[#0F1114] border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="font-bold text-neutral-700 dark:text-neutral-200">
+                  {tr('Daftar Manajemen Laporan Bulanan', 'Monthly Reports Management List')}
+                  <span className="font-normal text-neutral-500 ml-2">
+                    {filteredReports.length} {tr('laporan ditampilkan', 'reports shown')}
+                  </span>
+                </div>
+                {canEditOperational && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCreateOpen(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-theme-primary text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      {tr('Tambah Baru', 'Add New')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openExcelImportModal}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-theme-primary text-theme-primary text-[11px] font-semibold cursor-pointer"
+                    >
+                      <FileUp className="w-3 h-3" />
+                      {tr('Impor Excel', 'Import Excel')}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {filteredReports.length === 0 ? (
+                <div className="p-6 text-center text-xs text-neutral-500">
+                  {tr(
+                    'Tidak ada laporan yang cocok dengan filter aktif.',
+                    'No reports match the active filters.'
+                  )}
+                </div>
+              ) : (
+                <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                  <table className="w-full text-xs text-left border-collapse">
+                    <thead className="sticky top-0 bg-neutral-100/95 dark:bg-[#171A1F]/95 text-[11px] text-neutral-600 dark:text-neutral-400 border-b border-neutral-200 dark:border-neutral-800">
+                      <tr>
+                        <th className="py-2 px-3 font-semibold">{tr('Periode', 'Period')}</th>
+                        <th className="py-2 px-3 font-semibold">{tr('Dokumen & Judul', 'Document & Title')}</th>
+                        <th className="py-2 px-3 font-semibold">{tr('Jenis', 'Type')}</th>
+                        <th className="py-2 px-3 font-semibold">{tr('Status & TTD', 'Status & Sign')}</th>
+                        <th className="py-2 px-3 font-semibold text-right">{tr('Baris', 'Rows')}</th>
+                        <th className="py-2 px-3 font-semibold text-right">{tr('Aksi', 'Actions')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-neutral-200/70 dark:divide-neutral-800/80">
+                      {filteredReports.map((r) => {
+                        const isActive = report?.id === r.id;
+                        const sig = getSignatureProgress(r);
+                        const rowCount =
+                          r.jenis === 'INVENTARIS_OVERHEAD'
+                            ? r.inventoryRows?.length || 0
+                            : r.checkRows?.length || 0;
+                        const canDeleteRow = (!r.locked && canEditOperational) || isSuperAdmin;
+                        return (
+                          <tr
+                            key={r.id}
+                            className={`transition ${
+                              isActive
+                                ? 'bg-theme-primary-soft/60 dark:bg-theme-primary-soft/20'
+                                : 'hover:bg-white dark:hover:bg-[#171A1F]'
+                            }`}
+                          >
+                            <td className="py-2 px-3 whitespace-nowrap">
+                              <div className="font-bold font-mono-num">{r.periodLabel}</div>
+                              <div className="text-[10px] text-neutral-500 font-mono-num">{r.period}</div>
+                            </td>
+                            <td className="py-2 px-3 min-w-[220px]">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedReportId(r.id);
+                                  setEditMode(false);
+                                }}
+                                className="text-left group cursor-pointer"
+                              >
+                                <div className="font-semibold text-neutral-900 dark:text-neutral-100 group-hover:text-theme-primary transition">
+                                  {r.title}
+                                </div>
+                                <div className="text-[10px] text-neutral-500 font-mono-num">
+                                  {r.documentId} · Rev {r.version}
+                                </div>
+                              </button>
+                            </td>
+                            <td className="py-2 px-3 whitespace-nowrap text-neutral-700 dark:text-neutral-300">
+                              {getJenisLabel(r.jenis)}
+                            </td>
+                            <td className="py-2 px-3 whitespace-nowrap">
+                              <div className="flex items-center gap-1.5 font-semibold">
+                                {r.locked && <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />}
+                                <span
+                                  className={
+                                    r.status === 'FINAL'
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : r.status !== 'DRAFT'
+                                      ? 'text-amber-700 dark:text-amber-400'
+                                      : 'text-neutral-600 dark:text-neutral-400'
+                                  }
+                                >
+                                  {getStatusLabel(r.status)}
+                                </span>
+                                <span className="text-neutral-400">·</span>
+                                <span className="font-mono-num text-[11px] text-neutral-500">
+                                  {sig.signed}/{sig.total} TTD
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono-num whitespace-nowrap">
+                              {rowCount}
+                            </td>
+                            <td className="py-2 px-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedReportId(r.id);
+                                    setEditMode(false);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                                    isActive
+                                      ? 'bg-theme-primary text-white'
+                                      : 'border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                                  }`}
+                                >
+                                  {isActive ? tr('Aktif', 'Active') : tr('Buka', 'Open')}
+                                </button>
+                                {canEditOperational && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openDuplicateModal(r)}
+                                    title={tr('Duplikat Laporan', 'Duplicate Report')}
+                                    className="p-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+                                  >
+                                    <Copy className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {canDeleteRow && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteTarget(r)}
+                                    title={tr('Hapus Laporan', 'Delete Report')}
+                                    className="p-1.5 rounded-lg border border-red-200 dark:border-red-900/60 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Active Report Quick Selector & Action Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
               <select
@@ -310,13 +913,18 @@ export const ReportsPage: React.FC = () => {
                   setSelectedReportId(e.target.value);
                   setEditMode(false);
                 }}
-                className="w-full sm:w-auto sm:min-w-[260px] max-w-full min-w-0 px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs font-semibold"
+                disabled={filteredReports.length === 0}
+                className="w-full sm:w-auto sm:min-w-[280px] max-w-full min-w-0 px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs font-semibold disabled:opacity-60"
               >
-                {store.reports.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.periodLabel} · {r.title} ({r.status})
-                  </option>
-                ))}
+                {filteredReports.length === 0 ? (
+                  <option value="">{tr('Tidak ada laporan sesuai filter', 'No matching reports')}</option>
+                ) : (
+                  filteredReports.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.periodLabel} · {r.title} ({r.status})
+                    </option>
+                  ))
+                )}
               </select>
 
               {report?.locked && (
@@ -329,14 +937,28 @@ export const ReportsPage: React.FC = () => {
 
             {report && (
               <div className="flex flex-wrap items-center gap-2">
+                {canEditOperational && !report.locked && (
+                  <button
+                    type="button"
+                    onClick={handleSyncMaster}
+                    title={tr(
+                      'Tarik Minimum Stok, Lokasi, Nama & item aktif terbaru dari Master Item ke laporan draft ini',
+                      'Pull latest Minimum Stock, Location, Name & active items from Master Items into this draft report'
+                    )}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 text-theme-primary" />
+                    {tr('Sinkron Master', 'Sync Master')}
+                  </button>
+                )}
                 {canEditOperational && !report.locked && report.jenis !== 'INVENTARIS_OVERHEAD' && (
                   <button
                     type="button"
                     onClick={() => setEditMode((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${
                       editMode
                         ? 'border-theme-primary bg-theme-primary-soft text-theme-primary'
-                        : 'border-neutral-300 dark:border-neutral-700'
+                        : 'border-neutral-300 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800'
                     }`}
                   >
                     <Edit3 className="w-3.5 h-3.5" />
@@ -346,17 +968,27 @@ export const ReportsPage: React.FC = () => {
                 {canEditOperational && (
                   <button
                     type="button"
-                    onClick={handleDuplicateNext}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                    onClick={() => openDuplicateModal(report)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
                   >
                     <Copy className="w-3.5 h-3.5" />
-                    {tr('Duplikat ke Bulan Berikutnya', 'Duplicate to Next Month')}
+                    {tr('Duplikat', 'Duplicate')}
+                  </button>
+                )}
+                {((!report.locked && canEditOperational) || isSuperAdmin) && (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(report)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-900/70 text-red-600 text-xs font-semibold hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {tr('Hapus', 'Delete')}
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setHistoryOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
                 >
                   <History className="w-3.5 h-3.5" />
                   {tr('Riwayat Versi', 'Version History')} ({report.versions.length})
@@ -382,7 +1014,7 @@ export const ReportsPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setUploadDocOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-theme-primary bg-theme-primary-soft text-theme-primary font-semibold transition"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-theme-primary bg-theme-primary-soft text-theme-primary font-semibold transition cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     {tr('Unggah Dokumen Laporan', 'Upload Report Document')}
@@ -456,13 +1088,36 @@ export const ReportsPage: React.FC = () => {
       {/* Report Document A3 Canvas */}
       {!report ? (
         <EmptyState
-          title={tr('Belum ada laporan bulanan', 'No monthly reports yet')}
-          description={tr(
-            'Buat laporan baru untuk Office Supplies, Overhead Goods, atau Inventaris Overhead.',
-            'Create a new report for Office Supplies, Overhead Goods, or Overhead Inventory.'
-          )}
-          actionLabel={canEditOperational ? tr('Buat Laporan Baru', 'Create New Report') : undefined}
-          onAction={canEditOperational ? () => setCreateOpen(true) : undefined}
+          title={
+            hasActiveFilter
+              ? tr('Tidak ada laporan yang cocok dengan filter', 'No reports match the current filter')
+              : tr('Belum ada laporan bulanan', 'No monthly reports yet')
+          }
+          description={
+            hasActiveFilter
+              ? tr(
+                  'Ubah kata kunci pencarian atau reset filter untuk melihat laporan lainnya.',
+                  'Adjust your search keywords or reset filters to view other reports.'
+                )
+              : tr(
+                  'Buat laporan baru atau impor langsung dari file Excel laporan yang sudah ada.',
+                  'Create a new report or import directly from an existing Excel report file.'
+                )
+          }
+          actionLabel={
+            hasActiveFilter
+              ? tr('Reset Filter', 'Reset Filters')
+              : canEditOperational
+              ? tr('Buat Laporan Baru', 'Create New Report')
+              : undefined
+          }
+          onAction={
+            hasActiveFilter
+              ? resetAllFilters
+              : canEditOperational
+              ? () => setCreateOpen(true)
+              : undefined
+          }
         />
       ) : (
         <div className="print-only-container overflow-x-auto pb-4">
@@ -524,7 +1179,10 @@ export const ReportsPage: React.FC = () => {
                 type="month"
                 required
                 value={newPeriod}
-                onChange={(e) => setNewPeriod(e.target.value)}
+                onChange={(e) => {
+                  setNewPeriod(e.target.value);
+                  if (e.target.value) setNewPlaceDate(buildDefaultPlaceDate(e.target.value));
+                }}
                 className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] font-mono-num"
               />
             </div>
@@ -573,6 +1231,588 @@ export const ReportsPage: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Modal: Excel Import & Auto-Adjust */}
+      {importOpen && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm">
+          <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-2xl text-xs overflow-hidden">
+            {/* Modal Header */}
+            <div className="px-6 py-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-theme-primary" />
+                  {tr('Impor & Sesuaikan Data Laporan dari Excel', 'Import & Auto-Adjust Report Data from Excel')}
+                </h3>
+                <p className="text-[11px] text-neutral-500 mt-0.5">
+                  {tr(
+                    'Unggah file Excel (.xlsx / .csv) format laporan bulanan yang sudah dibuat sebelumnya — sistem otomatis membaca kolom, merge kategori, jenis, periode, serta mencocokkan Master Item.',
+                    'Upload an existing monthly report Excel (.xlsx / .csv) file — the system automatically reads columns, merged categories, type, period, and matches Master Items.'
+                  )}
+                </p>
+              </div>
+              <button type="button" onClick={() => setImportOpen(false)} className="p-1 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 overflow-y-auto space-y-4 flex-1">
+              {/* Upload dropzone + template download */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <label className="flex-1 flex items-center gap-3 p-4 rounded-xl border-2 border-dashed border-neutral-300 dark:border-neutral-700 hover:border-theme-primary bg-neutral-50/70 dark:bg-[#0F1114] cursor-pointer transition">
+                  <FileUp className="w-6 h-6 text-theme-primary shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-bold text-neutral-800 dark:text-neutral-100">
+                      {importParsing
+                        ? tr('Membaca struktur file Excel...', 'Parsing Excel structure...')
+                        : importParsed
+                        ? `${importParsed.fileName} (${importParsed.sheetName})`
+                        : tr('Pilih File Excel Laporan (.xlsx / .csv)', 'Choose Report Excel File (.xlsx / .csv)')}
+                    </div>
+                    <div className="text-[11px] text-neutral-500">
+                      {tr(
+                        'Mendukung format ekspor HR SupplyHub maupun tabel Excel manual dengan header Item_Name, Stok Awal, Terima, Pakai, Stock Akhir, Minimum Stok.',
+                        'Supports HR SupplyHub export format and manual Excel tables with Item_Name, Opening, Receive, Usage, Closing, and Min. Stock headers.'
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    ref={excelInputRef}
+                    type="file"
+                    accept=".xlsx,.xls,.csv"
+                    className="hidden"
+                    onChange={(e) => handleSelectExcelFile(e.target.files?.[0] || null)}
+                  />
+                </label>
+
+                {report && (
+                  <button
+                    type="button"
+                    onClick={handleExportExcel}
+                    disabled={exportingExcel}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 shrink-0 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4 text-theme-primary" />
+                    {tr('Unduh Format Aktif', 'Download Active Format')}
+                  </button>
+                )}
+              </div>
+
+              {importError && (
+                <div className="p-3.5 rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{importError}</span>
+                </div>
+              )}
+
+              {importParsed && (
+                <>
+                  {/* Detection Summary */}
+                  <div className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#0F1114] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-bold text-emerald-700 dark:text-emerald-400">
+                        <CheckCircle2 className="w-4 h-4" />
+                        {tr('Struktur Excel Berhasil Terbaca Otomatis', 'Excel Structure Auto-Detected Successfully')}
+                      </div>
+                      <div className="text-[11px] text-neutral-600 dark:text-neutral-400 font-mono-num">
+                        {importJenis === 'INVENTARIS_OVERHEAD'
+                          ? importParsed.inventoryRows.length
+                          : importParsed.checkRows.length}{' '}
+                        {tr('baris', 'rows')} · {importParsed.matchedCount} {tr('cocok Master', 'matched Master')} ·{' '}
+                        {importParsed.unmatchedCount} {tr('item baru', 'new items')}
+                      </div>
+                    </div>
+
+                    {importParsed.warnings.length > 0 && (
+                      <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300 text-[11px] space-y-1">
+                        {importParsed.warnings.map((w, idx) => (
+                          <div key={idx} className="flex items-start gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                            <span>{w}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Target Configuration */}
+                    <div className="grid sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-semibold mb-1">{tr('Jenis Laporan', 'Report Type')}</label>
+                        <select
+                          value={importJenis}
+                          disabled={importParsed.detectedJenis === 'INVENTARIS_OVERHEAD'}
+                          onChange={(e) => setImportJenis(e.target.value as ReportType)}
+                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F] disabled:opacity-60"
+                        >
+                          {importParsed.detectedJenis === 'INVENTARIS_OVERHEAD' ? (
+                            <option value="INVENTARIS_OVERHEAD">
+                              {tr('Inventaris Overhead', 'Overhead Inventory')}
+                            </option>
+                          ) : (
+                            <>
+                              <option value="OFFICE_SUPPLIES">Office Supplies</option>
+                              <option value="OVERHEAD_GOODS">Overhead Goods</option>
+                            </>
+                          )}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">{tr('Periode Laporan', 'Report Period')}</label>
+                        <input
+                          type="month"
+                          value={importPeriod}
+                          onChange={(e) => {
+                            setImportPeriod(e.target.value);
+                            if (e.target.value) setImportPlaceDate(buildDefaultPlaceDate(e.target.value));
+                          }}
+                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F] font-mono-num"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">
+                          {tr('Tempat & Tanggal TTD', 'Signature Place & Date')}
+                        </label>
+                        <input
+                          type="text"
+                          value={importPlaceDate}
+                          onChange={(e) => setImportPlaceDate(e.target.value)}
+                          className="w-full px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F]"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Apply Mode */}
+                    <div className="grid sm:grid-cols-2 gap-2.5 pt-1">
+                      <label
+                        className={`flex items-start gap-2.5 p-3 rounded-xl border transition ${
+                          !canReplaceActiveWithParsed
+                            ? 'opacity-50 cursor-not-allowed border-neutral-200 dark:border-neutral-800'
+                            : importMode === 'REPLACE_ACTIVE'
+                            ? 'border-theme-primary bg-theme-primary-soft/50 cursor-pointer'
+                            : 'border-neutral-300 dark:border-neutral-700 cursor-pointer'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="importMode"
+                          checked={importMode === 'REPLACE_ACTIVE'}
+                          disabled={!canReplaceActiveWithParsed}
+                          onChange={() => {
+                            setImportMode('REPLACE_ACTIVE');
+                            setImportNeedSigResetConfirm(false);
+                          }}
+                          className="mt-0.5"
+                        />
+                        <div>
+                          <div className="font-bold">
+                            {tr('Sesuaikan / Timpa Laporan Aktif', 'Adjust / Replace Active Report')}
+                          </div>
+                          <div className="text-[11px] text-neutral-500 mt-0.5">
+                            {report
+                              ? report.locked
+                                ? tr(
+                                    'Laporan aktif sudah Final & terkunci.',
+                                    'Active report is Final & locked.'
+                                  )
+                                : !canReplaceActiveWithParsed
+                                ? tr(
+                                    'Jenis Excel tidak cocok dengan laporan aktif (Stok vs Inventaris).',
+                                    'Excel type does not match active report (Stock vs Inventory).'
+                                  )
+                                : `${report.periodLabel} · ${report.documentId}`
+                              : tr('Belum ada laporan aktif.', 'No active report.')}
+                          </div>
+                        </div>
+                      </label>
+
+                      <label
+                        className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
+                          importMode === 'CREATE_NEW'
+                            ? 'border-theme-primary bg-theme-primary-soft/50'
+                            : 'border-neutral-300 dark:border-neutral-700'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="importMode"
+                          checked={importMode === 'CREATE_NEW'}
+                          onChange={() => {
+                            setImportMode('CREATE_NEW');
+                            setImportNeedSigResetConfirm(false);
+                          }}
+                          className="mt-0.5"
+                        />
+                        <div>
+                          <div className="font-bold">
+                            {tr('Buat sebagai Laporan Draft Baru', 'Create as New Draft Report')}
+                          </div>
+                          <div className="text-[11px] text-neutral-500 mt-0.5">
+                            {tr(
+                              'Membuat dokumen laporan Draft baru tanpa mengubah laporan yang sudah ada.',
+                              'Creates a new Draft report without modifying existing reports.'
+                            )}
+                          </div>
+                        </div>
+                      </label>
+                    </div>
+
+                    <label className="flex items-center gap-2 pt-1 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={importSyncToMaster}
+                        onChange={(e) => setImportSyncToMaster(e.target.checked)}
+                        className="rounded"
+                      />
+                      <span className="font-semibold text-neutral-700 dark:text-neutral-200">
+                        {importJenis === 'INVENTARIS_OVERHEAD'
+                          ? tr(
+                              'Sekaligus sinkronkan QTY, Lokasi & Kondisi ke Master Inventaris Overhead',
+                              'Also sync QTY, Location & Condition to Master Overhead Inventory'
+                            )
+                          : tr(
+                              'Sekaligus sinkronkan Minimum Stok, Lokasi & Stock Akhir ke Master Item',
+                              'Also sync Minimum Stock, Location & Closing Stock to Master Items'
+                            )}
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* Preview Table */}
+                  <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden">
+                    <div className="px-3.5 py-2 bg-neutral-50 dark:bg-[#0F1114] border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between text-[11px]">
+                      <span className="font-bold">
+                        {tr('Pratinjau Data Excel', 'Excel Data Preview')}
+                      </span>
+                      <span className="text-neutral-500">
+                        {tr('Menampilkan maks. 12 baris pertama', 'Showing up to first 12 rows')}
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto max-h-56 overflow-y-auto">
+                      {importJenis === 'INVENTARIS_OVERHEAD' ? (
+                        <table className="w-full text-[11px] text-left border-collapse">
+                          <thead className="sticky top-0 bg-neutral-100 dark:bg-[#171A1F] border-b border-neutral-200 dark:border-neutral-800">
+                            <tr>
+                              <th className="py-1.5 px-2.5">#</th>
+                              <th className="py-1.5 px-2.5">{tr('Kategori', 'Category')}</th>
+                              <th className="py-1.5 px-2.5">Part_Id</th>
+                              <th className="py-1.5 px-2.5">{tr('Nama Aset', 'Asset Name')}</th>
+                              <th className="py-1.5 px-2.5 text-right">QTY</th>
+                              <th className="py-1.5 px-2.5">{tr('Lokasi', 'Location')}</th>
+                              <th className="py-1.5 px-2.5">{tr('Kondisi', 'Condition')}</th>
+                              <th className="py-1.5 px-2.5">Master</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-neutral-200/70 dark:divide-neutral-800">
+                            {importParsed.inventoryRows.slice(0, 12).map((row, idx) => (
+                              <tr key={idx}>
+                                <td className="py-1.5 px-2.5 font-mono-num text-neutral-500">{row.excelRowNumber}</td>
+                                <td className="py-1.5 px-2.5">{row.kategori}</td>
+                                <td className="py-1.5 px-2.5 font-mono-num">{row.partId}</td>
+                                <td className="py-1.5 px-2.5 font-medium">{row.itemName}</td>
+                                <td className="py-1.5 px-2.5 text-right font-mono-num">{row.qty}</td>
+                                <td className="py-1.5 px-2.5">{row.location}</td>
+                                <td className="py-1.5 px-2.5">{row.condition}</td>
+                                <td className="py-1.5 px-2.5">
+                                  <span
+                                    className={
+                                      row.matchedMaster
+                                        ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                        : 'text-amber-700 dark:text-amber-400 font-semibold'
+                                    }
+                                  >
+                                    {row.matchedMaster ? tr('Cocok', 'Matched') : tr('Baru', 'New')}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      ) : (
+                        <table className="w-full text-[11px] text-left border-collapse">
+                          <thead className="sticky top-0 bg-neutral-100 dark:bg-[#171A1F] border-b border-neutral-200 dark:border-neutral-800">
+                            <tr>
+                              <th className="py-1.5 px-2.5">#</th>
+                              <th className="py-1.5 px-2.5">{tr('Kategori', 'Category')}</th>
+                              <th className="py-1.5 px-2.5">Code</th>
+                              <th className="py-1.5 px-2.5">{tr('Nama Barang', 'Item Name')}</th>
+                              <th className="py-1.5 px-2.5 text-right">{tr('Awal', 'Open')}</th>
+                              <th className="py-1.5 px-2.5 text-right">{tr('Terima', 'In')}</th>
+                              <th className="py-1.5 px-2.5 text-right">{tr('Pakai', 'Out')}</th>
+                              <th className="py-1.5 px-2.5 text-right">{tr('Akhir', 'Close')}</th>
+                              <th className="py-1.5 px-2.5 text-right">{tr('Min.', 'Min.')}</th>
+                              <th className="py-1.5 px-2.5">Master</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-neutral-200/70 dark:divide-neutral-800">
+                            {importParsed.checkRows.slice(0, 12).map((row, idx) => (
+                              <tr key={idx}>
+                                <td className="py-1.5 px-2.5 font-mono-num text-neutral-500">{row.excelRowNumber}</td>
+                                <td className="py-1.5 px-2.5">{row.kategori}</td>
+                                <td className="py-1.5 px-2.5 font-mono-num">{row.codeItem || '-'}</td>
+                                <td className="py-1.5 px-2.5 font-medium">{row.itemName}</td>
+                                <td className="py-1.5 px-2.5 text-right font-mono-num">{row.stokAwal}</td>
+                                <td className="py-1.5 px-2.5 text-right font-mono-num">{row.terima}</td>
+                                <td className="py-1.5 px-2.5 text-right font-mono-num">{row.pakai}</td>
+                                <td className="py-1.5 px-2.5 text-right font-mono-num font-bold">{row.stockAkhir}</td>
+                                <td className="py-1.5 px-2.5 text-right font-mono-num text-theme-primary font-semibold">
+                                  {row.minStock}
+                                </td>
+                                <td className="py-1.5 px-2.5">
+                                  <span
+                                    className={
+                                      row.matchedMaster
+                                        ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                        : 'text-amber-700 dark:text-amber-400 font-semibold'
+                                    }
+                                  >
+                                    {row.matchedMaster ? tr('Cocok', 'Matched') : tr('Baru', 'New')}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Signature Reset Warning if Replacing Signed Report */}
+                  {importNeedSigResetConfirm && (
+                    <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 flex items-start gap-2.5">
+                      <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <div className="font-bold text-amber-900 dark:text-amber-200">
+                          {tr('Konfirmasi Reset Tanda Tangan', 'Confirm Signature Reset')}
+                        </div>
+                        <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                          {tr(
+                            'Laporan aktif ini sudah memiliki tanda tangan digital. Menimpa datanya dari Excel akan mengembalikan status ke Draft dan mereset tanda tangan yang sudah masuk.',
+                            'This active report already has digital signatures. Replacing its data from Excel will revert status to Draft and reset collected signatures.'
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-4 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-end gap-2 bg-neutral-50/70 dark:bg-[#0F1114]">
+              <button
+                type="button"
+                onClick={() => setImportOpen(false)}
+                className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold cursor-pointer"
+              >
+                {tr('Batal', 'Cancel')}
+              </button>
+              {importNeedSigResetConfirm ? (
+                <button
+                  type="button"
+                  onClick={() => handleApplyExcelImport(true)}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer"
+                >
+                  {tr('Ya, Timpa & Reset TTD', 'Yes, Replace & Reset Signatures')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!importParsed || importParsing}
+                  onClick={() => handleApplyExcelImport(false)}
+                  className="px-4 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white font-semibold disabled:opacity-50 cursor-pointer"
+                >
+                  {importMode === 'REPLACE_ACTIVE'
+                    ? tr('Terapkan ke Laporan Aktif', 'Apply to Active Report')
+                    : tr('Buat Laporan Draft dari Excel', 'Create Draft Report from Excel')}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Duplicate Report */}
+      {duplicateTarget && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm">
+          <form
+            onSubmit={handleConfirmDuplicate}
+            className="w-full max-w-md rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-6 space-y-4 shadow-2xl text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold flex items-center gap-2">
+                <Copy className="w-4 h-4 text-theme-primary" />
+                {tr('Duplikat Laporan Bulanan', 'Duplicate Monthly Report')}
+              </h3>
+              <button type="button" onClick={() => setDuplicateTarget(null)}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200 dark:border-neutral-800">
+              <div className="text-[11px] text-neutral-500">{tr('Laporan Sumber', 'Source Report')}</div>
+              <div className="font-bold mt-0.5">{duplicateTarget.title}</div>
+              <div className="text-[11px] font-mono-num text-neutral-500 mt-0.5">
+                {duplicateTarget.periodLabel} · {duplicateTarget.documentId} ({duplicateTarget.status})
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">{tr('Periode Tujuan', 'Target Period')}</label>
+              <input
+                type="month"
+                required
+                value={dupPeriod}
+                onChange={(e) => {
+                  setDupPeriod(e.target.value);
+                  if (e.target.value) setDupPlaceDate(buildDefaultPlaceDate(e.target.value));
+                }}
+                className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] font-mono-num"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1">
+                {tr('Tempat & Tanggal Tanda Tangan', 'Signature Place & Date')}
+              </label>
+              <input
+                type="text"
+                required
+                value={dupPlaceDate}
+                onChange={(e) => setDupPlaceDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="font-semibold">{tr('Mode Duplikasi', 'Duplication Mode')}</div>
+              <label
+                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${
+                  dupMode === 'ROLLOVER_NEXT'
+                    ? 'border-theme-primary bg-theme-primary-soft/50'
+                    : 'border-neutral-300 dark:border-neutral-700'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="dupMode"
+                  checked={dupMode === 'ROLLOVER_NEXT'}
+                  onChange={() => setDupMode('ROLLOVER_NEXT')}
+                  className="mt-0.5"
+                />
+                <div>
+                  <div className="font-bold">
+                    {tr('Rollover Periode Berikutnya (Direkomendasikan)', 'Next Period Rollover (Recommended)')}
+                  </div>
+                  <div className="text-[11px] text-neutral-500 mt-0.5">
+                    {tr(
+                      'Stock Akhir sumber otomatis menjadi Stok Awal periode tujuan, menarik transaksi bulan tujuan, serta memakai Minimum Stok terbaru dari Master Item.',
+                      'Source closing stock becomes target opening stock, pulls target period transactions, and uses latest Master Item Min. Stock.'
+                    )}
+                  </div>
+                </div>
+              </label>
+              <label
+                className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer ${
+                  dupMode === 'EXACT_COPY'
+                    ? 'border-theme-primary bg-theme-primary-soft/50'
+                    : 'border-neutral-300 dark:border-neutral-700'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="dupMode"
+                  checked={dupMode === 'EXACT_COPY'}
+                  onChange={() => setDupMode('EXACT_COPY')}
+                  className="mt-0.5"
+                />
+                <div>
+                  <div className="font-bold">{tr('Salin Persis (Exact Copy)', 'Exact Copy (Clone Rows)')}</div>
+                  <div className="text-[11px] text-neutral-500 mt-0.5">
+                    {tr(
+                      'Menyalin persis seluruh angka & baris laporan sumber sebagai dokumen Draft baru.',
+                      'Clones all rows and numbers from the source report as a new Draft document.'
+                    )}
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDuplicateTarget(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold cursor-pointer"
+              >
+                {tr('Batal', 'Cancel')}
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white font-semibold cursor-pointer"
+              >
+                {tr('Duplikat Laporan', 'Duplicate Report')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Delete Confirmation */}
+      {deleteTarget && (
+        <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-6 space-y-4 shadow-2xl text-xs">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-6 h-6 text-red-600 shrink-0 mt-0.5" />
+              <div className="space-y-1.5">
+                <h3 className="text-base font-bold text-neutral-900 dark:text-neutral-100">
+                  {tr('Hapus Laporan Bulanan?', 'Delete Monthly Report?')}
+                </h3>
+                <p className="text-neutral-600 dark:text-neutral-400 leading-relaxed">
+                  {tr(
+                    'Laporan berikut akan dihapus secara permanen dari sistem dan database Supabase:',
+                    'The following report will be permanently removed from the system and Supabase database:'
+                  )}
+                </p>
+                <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200 dark:border-neutral-800">
+                  <div className="font-bold">{deleteTarget.title}</div>
+                  <div className="font-mono-num text-[11px] text-neutral-500 mt-0.5">
+                    {deleteTarget.periodLabel} · {deleteTarget.documentId} ({deleteTarget.status})
+                  </div>
+                </div>
+                {deleteTarget.locked && (
+                  <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                    {tr(
+                      'Perhatian: Laporan ini berstatus FINAL & terkunci. Penghapusan hanya diizinkan karena Anda login sebagai Super Admin.',
+                      'Warning: This report is FINAL & locked. Deletion is allowed only because you are signed in as Super Admin.'
+                    )}
+                  </p>
+                )}
+                <p className="text-[11px] text-neutral-500">
+                  {tr(
+                    'File lampiran yang sudah diunggah tetap aman tersimpan di menu Arsip Dokumen.',
+                    'Any uploaded document attachments remain safely preserved in Document Archive.'
+                  )}
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold cursor-pointer"
+              >
+                {tr('Batal', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold cursor-pointer"
+              >
+                {tr('Ya, Hapus Laporan', 'Yes, Delete Report')}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
