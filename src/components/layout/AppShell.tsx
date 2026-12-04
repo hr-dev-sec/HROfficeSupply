@@ -3,33 +3,25 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
   AlertCircle,
-  ArrowLeftRight,
   Bell,
   Bot,
   Box,
-  CalendarRange,
   CheckCheck,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  ClipboardCheck,
   ClipboardList,
   Clock,
   CloudDownload,
   CloudUpload,
   Database,
   FileSpreadsheet,
-  FolderUp,
-  History,
   LayoutDashboard,
   LogOut,
   Maximize2,
   Menu,
   Minimize2,
   Package,
-  PenTool,
-  Pill,
-  Presentation,
   RotateCcw,
   Search,
   Settings,
@@ -43,107 +35,89 @@ import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import type { UserRole } from '../../types';
 import { formatDateTimeIndo, getRoleLabel, getStageLabel } from '../../utils/format';
+import { evaluatePkkExpiry } from '../../utils/pkkExpiry';
 import { AppearanceControls } from '../common/AppearanceControls';
 import { AjiuLogoBadge, HseLogoBadge } from '../common/BrandEmblems';
 
 interface NavEntry {
   to: string;
+  matchPaths: string[];
   label: string;
   labelEn: string;
+  subtitle?: string;
+  subtitleEn?: string;
   icon: React.FC<{ className?: string }>;
   roles?: UserRole[];
+  badgeKey?: 'requests' | 'signatures' | 'pkk';
 }
 
 const NAV_ITEMS: NavEntry[] = [
-  { to: '/app/dashboard', label: 'Dashboard', labelEn: 'Dashboard', icon: LayoutDashboard },
   {
-    to: '/app/executive-briefing',
-    label: 'Report to Management',
-    labelEn: 'Report to Management',
-    icon: Presentation,
+    to: '/app/dashboard',
+    matchPaths: ['/app/dashboard', '/app/executive-briefing'],
+    label: 'Dashboard & Eksekutif',
+    labelEn: 'Dashboard & Executive',
+    subtitle: 'Ringkasan · Management',
+    subtitleEn: 'Overview · Management',
+    icon: LayoutDashboard,
   },
   {
     to: '/app/items',
-    label: 'Master Item',
-    labelEn: 'Item Master',
+    matchPaths: ['/app/items', '/app/transactions', '/app/opname'],
+    label: 'Stok & Inventori',
+    labelEn: 'Stock & Inventory',
+    subtitle: 'Master · Transaksi · Opname',
+    subtitleEn: 'Master · Transactions · Opname',
     icon: Package,
     roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
   },
   {
-    to: '/app/transactions',
-    label: 'Transaksi',
-    labelEn: 'Transactions',
-    icon: ArrowLeftRight,
-    roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
-  },
-  {
-    to: '/app/opname',
-    label: 'Stock Opname',
-    labelEn: 'Stock Opname',
-    icon: ClipboardCheck,
-    roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
-  },
-  { to: '/app/reports', label: 'Laporan Bulanan', labelEn: 'Monthly Reports', icon: FileSpreadsheet },
-  {
-    to: '/app/documents',
-    label: 'Arsip Dokumen',
-    labelEn: 'Document Archive',
-    icon: FolderUp,
-    roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
-  },
-  {
-    to: '/app/signatures',
-    label: 'Tanda Tangan Digital',
-    labelEn: 'Digital Signatures',
-    icon: PenTool,
-    roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
-  },
-  {
     to: '/app/inventory',
-    label: 'Inventaris Overhead',
-    labelEn: 'Overhead Inventory',
+    matchPaths: ['/app/inventory', '/app/pkk-medicines'],
+    label: 'Aset & Obat PKK',
+    labelEn: 'Assets & PKK Meds',
+    subtitle: 'Inventaris · Klinik PKK',
+    subtitleEn: 'Overhead · PKK Clinic',
     icon: Box,
     roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
-  },
-  {
-    to: '/app/pkk-medicines',
-    label: 'Monitoring Obat PKK',
-    labelEn: 'PKK Medicines',
-    icon: Pill,
-    roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
+    badgeKey: 'pkk',
   },
   {
     to: '/app/requests',
-    label: 'Pengambilan & Approval',
-    labelEn: 'Requests & Approval',
+    matchPaths: ['/app/requests', '/app/forecast'],
+    label: 'Pengambilan & Forecast',
+    labelEn: 'Requests & Forecast',
+    subtitle: 'Approval · Rolling GA',
+    subtitleEn: 'Approval · GA Forecast',
     icon: ClipboardList,
     roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
+    badgeKey: 'requests',
   },
   {
-    to: '/app/forecast',
-    label: 'Rolling Forecast GA',
-    labelEn: 'GA Rolling Forecast',
-    icon: CalendarRange,
-    roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
+    to: '/app/reports',
+    matchPaths: ['/app/reports', '/app/signatures', '/app/documents'],
+    label: 'Laporan & Pengesahan',
+    labelEn: 'Reports & Approvals',
+    subtitle: 'Laporan A3 · TTD · Arsip',
+    subtitleEn: 'A3 Reports · Sign · Archive',
+    icon: FileSpreadsheet,
+    badgeKey: 'signatures',
   },
   {
     to: '/app/assistant',
+    matchPaths: ['/app/assistant'],
     label: 'HR Assistant',
     labelEn: 'HR Assistant',
     icon: Bot,
     roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
   },
   {
-    to: '/app/audit',
-    label: 'Audit Log',
-    labelEn: 'Audit Log',
-    icon: History,
-    roles: ['SUPER_ADMIN', 'SECTION_MANAGER', 'DEPT_MANAGER'],
-  },
-  {
     to: '/app/settings',
-    label: 'Pengaturan',
-    labelEn: 'Settings',
+    matchPaths: ['/app/settings', '/app/audit'],
+    label: 'Pengaturan & Audit',
+    labelEn: 'Settings & Audit',
+    subtitle: 'Sistem · Akun · Audit Log',
+    subtitleEn: 'System · Users · Audit Log',
     icon: Settings,
     roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
   },
@@ -365,9 +339,47 @@ export const AppShell: React.FC = () => {
     };
   }, [searchQuery, store.inventories, store.items, store.pkkMedicines, store.reports]);
 
+  const navBadges = useMemo(() => {
+    const requests = (store.itemRequests || []).filter((r) => r.status === 'MENUNGGU').length;
+    const pkk = (store.pkkMedicines || []).filter((m) => {
+      if (m.archived || !m.expiredDate) return false;
+      const ev = evaluatePkkExpiry(m.expiredDate);
+      return ev.level === 'EXPIRED' || ev.level === 'CRITICAL_3M' || ev.level === 'WARNING_6M';
+    }).length;
+    let signatures = 0;
+    if (user) {
+      store.reports
+        .filter((r) => !r.locked)
+        .forEach((rep) => {
+          const dilGroup = rep.signatureGroups.find((g) => g.stage === 'DILAPORKAN');
+          const dicGroup = rep.signatureGroups.find((g) => g.stage === 'DICHECK');
+          const dilDone = !dilGroup || dilGroup.slots.every((s) => s.status === 'SIGNED');
+          const dicDone = !dicGroup || dicGroup.slots.every((s) => s.status === 'SIGNED');
+          rep.signatureGroups.forEach((g) => {
+            const ready =
+              g.stage === 'DILAPORKAN' ||
+              (g.stage === 'DICHECK' && dilDone) ||
+              (g.stage === 'MENGETAHUI' && dilDone && dicDone);
+            if (!ready) return;
+            g.slots.forEach((s) => {
+              if (s.status === 'PENDING' && (isSuperAdmin || s.allowedUserId === user.id)) {
+                signatures += 1;
+              }
+            });
+          });
+        });
+    }
+    return { requests, signatures, pkk };
+  }, [isSuperAdmin, store.itemRequests, store.pkkMedicines, store.reports, user]);
+
   if (!user) return null;
 
-  const activeNav = NAV_ITEMS.find((n) => location.pathname.startsWith(n.to));
+  const isNavItemActive = (item: NavEntry) =>
+    item.matchPaths.some(
+      (p) => location.pathname === p || location.pathname.startsWith(`${p}/`)
+    );
+
+  const activeNav = NAV_ITEMS.find(isNavItemActive);
 
   const handleResetDemo = () => {
     resetDemoData(user);
@@ -518,27 +530,61 @@ export const AppShell: React.FC = () => {
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
           {visibleNav.map((item) => {
             const Icon = item.icon;
             const navLabel = tr(item.label, item.labelEn);
+            const navSub = item.subtitle ? tr(item.subtitle, item.subtitleEn || item.subtitle) : '';
             const showCollapsed = collapsed && !isFullscreenMode;
+            const active = isNavItemActive(item);
+            const badgeCount = item.badgeKey ? navBadges[item.badgeKey] : 0;
             return (
               <NavLink
                 key={item.to}
                 to={item.to}
                 onClick={() => setMobileOpen(false)}
                 title={showCollapsed ? navLabel : undefined}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
-                    isActive
-                      ? 'bg-theme-primary text-white shadow-sm'
-                      : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800/80'
-                  } ${showCollapsed ? 'justify-center px-2' : ''}`
-                }
+                className={`relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+                  active
+                    ? 'bg-theme-primary text-white shadow-sm'
+                    : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800/80'
+                } ${showCollapsed ? 'justify-center px-2' : ''}`}
               >
                 <Icon className="w-[18px] h-[18px] shrink-0" />
-                {!showCollapsed && <span className="truncate">{navLabel}</span>}
+                {!showCollapsed && (
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-semibold leading-tight">{navLabel}</div>
+                    {navSub && (
+                      <div
+                        className={`text-[10px] truncate mt-0.5 ${
+                          active ? 'text-white/80' : 'text-neutral-400 dark:text-neutral-500'
+                        }`}
+                      >
+                        {navSub}
+                      </div>
+                    )}
+                  </div>
+                )}
+                {badgeCount > 0 &&
+                  (showCollapsed ? (
+                    <span
+                      className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${
+                        item.badgeKey === 'pkk' ? 'bg-red-500' : 'bg-amber-500'
+                      }`}
+                    />
+                  ) : (
+                    <span
+                      className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-md text-[10px] font-bold font-mono-num shrink-0 ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : item.badgeKey === 'pkk'
+                          ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                      }`}
+                    >
+                      {badgeCount > 99 ? '99+' : badgeCount}
+                    </span>
+                  ))}
               </NavLink>
             );
           })}

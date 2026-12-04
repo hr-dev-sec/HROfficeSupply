@@ -1143,7 +1143,7 @@ export const SettingsPage: React.FC = () => {
                   : tr('Uji Koneksi Database', 'Test Connection')}
               </div>
               <div className="text-[11px] text-neutral-500 mt-0.5 truncate">
-                {tr('Cek 19 tabel, 2 bucket & izin tulis', 'Check 19 tables, 2 buckets & write RLS')}
+                {tr('Cek 21 tabel, 2 bucket & izin tulis', 'Check 21 tables, 2 buckets & write RLS')}
               </div>
             </div>
           </button>

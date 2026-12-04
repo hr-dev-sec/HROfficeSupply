@@ -11,23 +11,17 @@ import { SupplyHubProvider } from './context/SupplyHubContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { AssistantPage } from './pages/AssistantPage';
-import { AuditLogPage } from './pages/AuditLogPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { DocumentsPage } from './pages/DocumentsPage';
-import { ExecutiveBriefingPage } from './pages/ExecutiveBriefingPage';
-import { ForecastPage } from './pages/ForecastPage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
-import { MasterItemsPage } from './pages/MasterItemsPage';
-import { OpnamePage } from './pages/OpnamePage';
-import { OverheadInventoryPage } from './pages/OverheadInventoryPage';
-import { PkkMedicinePage } from './pages/PkkMedicinePage';
+import {
+  AssetsPkkHubPage,
+  DashboardHubPage,
+  DemandHubPage,
+  InventoryOpsHubPage,
+  ReportsGovernanceHubPage,
+  SystemAdminHubPage,
+} from './pages/ModuleHubs';
 import { PublicRequestPage } from './pages/PublicRequestPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { RequestsPage } from './pages/RequestsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { SignaturesPage } from './pages/SignaturesPage';
-import { TransactionsPage } from './pages/TransactionsPage';
 import { VerifyReportPage } from './pages/VerifyReportPage';
 import type { UserRole } from './types';
 
@@ -59,13 +53,17 @@ export default function App() {
 
                 <Route path="/app" element={<AppShell />}>
                   <Route index element={<Navigate to="/app/dashboard" replace />} />
-                  <Route path="dashboard" element={<DashboardPage />} />
-                  <Route path="executive-briefing" element={<ExecutiveBriefingPage />} />
+
+                  {/* 1. Dashboard & Eksekutif */}
+                  <Route path="dashboard" element={<DashboardHubPage active="dashboard" />} />
+                  <Route path="executive-briefing" element={<DashboardHubPage active="executive" />} />
+
+                  {/* 2. Stok & Inventori */}
                   <Route
                     path="items"
                     element={
                       <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
-                        <MasterItemsPage />
+                        <InventoryOpsHubPage active="items" />
                       </RoleGuard>
                     }
                   />
@@ -73,7 +71,7 @@ export default function App() {
                     path="transactions"
                     element={
                       <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
-                        <TransactionsPage />
+                        <InventoryOpsHubPage active="transactions" />
                       </RoleGuard>
                     }
                   />
@@ -81,32 +79,17 @@ export default function App() {
                     path="opname"
                     element={
                       <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
-                        <OpnamePage />
+                        <InventoryOpsHubPage active="opname" />
                       </RoleGuard>
                     }
                   />
-                  <Route path="reports" element={<ReportsPage />} />
-                  <Route
-                    path="documents"
-                    element={
-                      <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
-                        <DocumentsPage />
-                      </RoleGuard>
-                    }
-                  />
-                  <Route
-                    path="signatures"
-                    element={
-                      <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
-                        <SignaturesPage />
-                      </RoleGuard>
-                    }
-                  />
+
+                  {/* 3. Aset & Obat PKK */}
                   <Route
                     path="inventory"
                     element={
                       <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
-                        <OverheadInventoryPage />
+                        <AssetsPkkHubPage active="inventory" />
                       </RoleGuard>
                     }
                   />
@@ -114,15 +97,17 @@ export default function App() {
                     path="pkk-medicines"
                     element={
                       <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
-                        <PkkMedicinePage />
+                        <AssetsPkkHubPage active="pkk" />
                       </RoleGuard>
                     }
                   />
+
+                  {/* 4. Pengambilan & Forecast */}
                   <Route
                     path="requests"
                     element={
                       <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
-                        <RequestsPage />
+                        <DemandHubPage active="requests" />
                       </RoleGuard>
                     }
                   />
@@ -130,10 +115,31 @@ export default function App() {
                     path="forecast"
                     element={
                       <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
-                        <ForecastPage />
+                        <DemandHubPage active="forecast" />
                       </RoleGuard>
                     }
                   />
+
+                  {/* 5. Laporan & Pengesahan */}
+                  <Route path="reports" element={<ReportsGovernanceHubPage active="reports" />} />
+                  <Route
+                    path="signatures"
+                    element={
+                      <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
+                        <ReportsGovernanceHubPage active="signatures" />
+                      </RoleGuard>
+                    }
+                  />
+                  <Route
+                    path="documents"
+                    element={
+                      <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
+                        <ReportsGovernanceHubPage active="documents" />
+                      </RoleGuard>
+                    }
+                  />
+
+                  {/* 6. HR Assistant */}
                   <Route
                     path="assistant"
                     element={
@@ -142,19 +148,21 @@ export default function App() {
                       </RoleGuard>
                     }
                   />
-                  <Route
-                    path="audit"
-                    element={
-                      <RoleGuard roles={['SUPER_ADMIN', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
-                        <AuditLogPage />
-                      </RoleGuard>
-                    }
-                  />
+
+                  {/* 7. Pengaturan & Audit */}
                   <Route
                     path="settings"
                     element={
                       <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
-                        <SettingsPage />
+                        <SystemAdminHubPage active="settings" />
+                      </RoleGuard>
+                    }
+                  />
+                  <Route
+                    path="audit"
+                    element={
+                      <RoleGuard roles={['SUPER_ADMIN', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
+                        <SystemAdminHubPage active="audit" />
                       </RoleGuard>
                     }
                   />
