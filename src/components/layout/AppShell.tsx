@@ -41,36 +41,52 @@ import { evaluatePkkExpiry } from '../../utils/pkkExpiry';
 import { AppearanceControls } from '../common/AppearanceControls';
 import { AjiuLogoBadge, HseLogoBadge } from '../common/BrandEmblems';
 
+type NavGroupKey = 'executive' | 'operations' | 'governance';
+
 interface NavEntry {
   to: string;
   matchPaths: string[];
+  group: NavGroupKey;
   label: string;
   labelEn: string;
-  subtitle?: string;
-  subtitleEn?: string;
+  subtitle: string;
+  subtitleEn: string;
   icon: React.FC<{ className?: string }>;
   roles?: UserRole[];
   badgeKey?: 'requests' | 'signatures' | 'pkk';
 }
 
+const NAV_GROUPS: { key: NavGroupKey; label: string; labelEn: string }[] = [
+  { key: 'executive', label: 'Ikhtisar & Eksekutif', labelEn: 'Overview & Executive' },
+  { key: 'operations', label: 'Operasional & Logistik', labelEn: 'Operations & Logistics' },
+  { key: 'governance', label: 'Tata Kelola & Sistem', labelEn: 'Governance & System' },
+];
+
 const NAV_ITEMS: NavEntry[] = [
   {
     to: '/app/dashboard',
     matchPaths: ['/app/dashboard'],
+    group: 'executive',
     label: 'Dashboard',
     labelEn: 'Dashboard',
+    subtitle: 'Ringkasan · KPI · Grafik',
+    subtitleEn: 'Overview · KPI · Charts',
     icon: LayoutDashboard,
   },
   {
     to: '/app/executive-briefing',
     matchPaths: ['/app/executive-briefing'],
+    group: 'executive',
     label: 'Report to Management',
     labelEn: 'Report to Management',
+    subtitle: 'Briefing · Analitik Eksekutif',
+    subtitleEn: 'Briefing · Executive Analytics',
     icon: Presentation,
   },
   {
     to: '/app/items',
     matchPaths: ['/app/items', '/app/transactions', '/app/opname'],
+    group: 'operations',
     label: 'Stok & Inventori',
     labelEn: 'Stock & Inventory',
     subtitle: 'Master · Transaksi · Opname',
@@ -81,6 +97,7 @@ const NAV_ITEMS: NavEntry[] = [
   {
     to: '/app/inventory',
     matchPaths: ['/app/inventory', '/app/pkk-medicines'],
+    group: 'operations',
     label: 'Aset & Obat PKK',
     labelEn: 'Assets & PKK Meds',
     subtitle: 'Inventaris · Klinik PKK',
@@ -92,6 +109,7 @@ const NAV_ITEMS: NavEntry[] = [
   {
     to: '/app/requests',
     matchPaths: ['/app/requests', '/app/forecast'],
+    group: 'operations',
     label: 'Pengambilan & Forecast',
     labelEn: 'Requests & Forecast',
     subtitle: 'Approval · Rolling GA',
@@ -103,6 +121,7 @@ const NAV_ITEMS: NavEntry[] = [
   {
     to: '/app/reports',
     matchPaths: ['/app/reports', '/app/signatures'],
+    group: 'governance',
     label: 'Laporan & Pengesahan',
     labelEn: 'Reports & Approvals',
     subtitle: 'Laporan A3 · TTD Digital',
@@ -113,22 +132,29 @@ const NAV_ITEMS: NavEntry[] = [
   {
     to: '/app/documents',
     matchPaths: ['/app/documents'],
+    group: 'governance',
     label: 'Arsip Dokumen',
     labelEn: 'Document Archive',
+    subtitle: 'Repositori · Berkas PDF',
+    subtitleEn: 'Repository · PDF Vault',
     icon: FolderUp,
     roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
   },
   {
     to: '/app/assistant',
     matchPaths: ['/app/assistant'],
+    group: 'governance',
     label: 'HR Assistant',
     labelEn: 'HR Assistant',
+    subtitle: 'Panduan · Bantuan Pintar',
+    subtitleEn: 'Guide · Smart Support',
     icon: Bot,
     roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
   },
   {
     to: '/app/settings',
     matchPaths: ['/app/settings', '/app/audit'],
+    group: 'governance',
     label: 'Pengaturan & Audit',
     labelEn: 'Settings & Audit',
     subtitle: 'Sistem · Akun · Audit Log',
@@ -387,6 +413,24 @@ export const AppShell: React.FC = () => {
     return { requests, signatures, pkk };
   }, [isSuperAdmin, store.itemRequests, store.pkkMedicines, store.reports, user]);
 
+  const sidebarSummary = useMemo(
+    () => ({
+      activeItems: store.items.filter((i) => !i.archived).length,
+      activePkk: (store.pkkMedicines || []).filter((m) => !m.archived).length,
+      assets: store.inventories.length,
+    }),
+    [store.inventories.length, store.items, store.pkkMedicines]
+  );
+
+  const groupedVisibleNav = useMemo(
+    () =>
+      NAV_GROUPS.map((grp) => ({
+        ...grp,
+        items: visibleNav.filter((item) => item.group === grp.key),
+      })).filter((grp) => grp.items.length > 0),
+    [visibleNav]
+  );
+
   if (!user) return null;
 
   const isNavItemActive = (item: NavEntry) =>
@@ -498,8 +542,8 @@ export const AppShell: React.FC = () => {
 
       {/* Sidebar */}
       <aside
-        className={`no-print fixed top-0 left-0 z-50 h-screen flex flex-col border-r border-neutral-200/80 dark:border-neutral-800 bg-white/95 dark:bg-[#171A1F]/95 backdrop-blur-md transition-all duration-200 shrink-0 ${
-          collapsed && !isFullscreenMode ? 'w-[76px]' : 'w-[252px]'
+        className={`no-print fixed top-0 left-0 z-50 h-screen flex flex-col border-r border-neutral-200/85 dark:border-neutral-800/90 bg-white/95 dark:bg-[#14171D]/95 backdrop-blur-md transition-all duration-200 shrink-0 overflow-hidden ${
+          collapsed && !isFullscreenMode ? 'w-[78px]' : 'w-[272px]'
         } ${
           isFullscreenMode
             ? mobileOpen
@@ -508,31 +552,60 @@ export const AppShell: React.FC = () => {
             : `xl:sticky ${mobileOpen ? 'translate-x-0' : '-translate-x-full xl:translate-x-0'}`
         }`}
       >
-        <div className="h-16 px-4 flex items-center justify-between border-b border-neutral-200/70 dark:border-neutral-800 shrink-0">
+        {/* Subtle Brand Top Accent Trim & Ambient Glow */}
+        <div
+          aria-hidden="true"
+          className="h-[3px] w-full shrink-0"
+          style={{
+            background:
+              'linear-gradient(90deg, var(--brand-primary) 0%, var(--brand-accent) 65%, rgba(var(--brand-primary-rgb), 0.25) 100%)',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 inset-x-0 h-44 opacity-90 dark:opacity-70"
+          style={{
+            background:
+              'radial-gradient(120% 75% at 0% 0%, rgba(var(--brand-primary-rgb), 0.085) 0%, rgba(var(--brand-accent-rgb), 0.03) 45%, transparent 78%)',
+          }}
+        />
+
+        {/* Sidebar Brand Header */}
+        <div className="relative h-16 px-3.5 flex items-center justify-between border-b border-neutral-200/75 dark:border-neutral-800/80 shrink-0">
           <button
             type="button"
             onClick={() => navigate('/app/dashboard')}
-            className="flex items-center gap-2.5 min-w-0 text-left"
+            className={`flex items-center gap-2.5 min-w-0 text-left group cursor-pointer ${
+              collapsed && !isFullscreenMode ? 'mx-auto' : ''
+            }`}
           >
-            <img
-              src={store.settings.logoUrl}
-              alt="Logo Ajinomoto"
-              className="h-8 w-8 object-contain shrink-0 rounded-lg bg-white p-0.5"
-            />
+            <div className="relative w-9 h-9 rounded-xl bg-white dark:bg-[#1D222B] border border-neutral-200/90 dark:border-neutral-700/80 shadow-xs flex items-center justify-center p-1 shrink-0 transition-transform duration-200 group-hover:scale-[1.03]">
+              <img
+                src={store.settings.logoUrl}
+                alt="Logo Ajinomoto"
+                className="h-full w-full object-contain"
+              />
+            </div>
             {(!collapsed || isFullscreenMode) && (
-              <span className="font-display font-bold text-base tracking-tight truncate">
-                HR SupplyHub
-              </span>
+              <div className="min-w-0">
+                <div className="font-display font-bold text-[15px] tracking-tight truncate leading-tight">
+                  HR SupplyHub
+                </div>
+                <div className="text-[10.5px] text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+                  HR Dept · Mojokerto Factory
+                </div>
+              </div>
             )}
           </button>
           {!isFullscreenMode && (
             <button
               type="button"
               onClick={() => setCollapsed((c) => !c)}
-              className="hidden xl:inline-flex p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              className="hidden xl:inline-flex items-center justify-center w-7 h-7 rounded-lg border border-neutral-200/80 dark:border-neutral-700/80 bg-white/80 dark:bg-neutral-800/70 text-neutral-500 hover:text-theme-primary hover:border-theme-primary/50 transition-colors cursor-pointer shrink-0"
               aria-label={collapsed ? tr('Perluas sidebar', 'Expand sidebar') : tr('Ciutkan sidebar', 'Collapse sidebar')}
+              title={collapsed ? tr('Perluas sidebar', 'Expand sidebar') : tr('Ciutkan sidebar', 'Collapse sidebar')}
             >
-              {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+              {collapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
             </button>
           )}
           <button
@@ -545,85 +618,246 @@ export const AppShell: React.FC = () => {
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
-          {visibleNav.map((item) => {
-            const Icon = item.icon;
-            const navLabel = tr(item.label, item.labelEn);
-            const navSub = item.subtitle ? tr(item.subtitle, item.subtitleEn || item.subtitle) : '';
-            const showCollapsed = collapsed && !isFullscreenMode;
-            const active = isNavItemActive(item);
-            const badgeCount = item.badgeKey ? navBadges[item.badgeKey] : 0;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                onClick={() => setMobileOpen(false)}
-                title={showCollapsed ? navLabel : undefined}
-                className={`relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-                  active
-                    ? 'bg-theme-primary text-white shadow-sm'
-                    : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800/80'
-                } ${showCollapsed ? 'justify-center px-2' : ''}`}
+        {/* Live Workspace Quick-Jump Summary Strip */}
+        {(!collapsed || isFullscreenMode) && visibleNav.some((n) => n.to === '/app/items') && (
+          <div className="relative px-3 pt-3 pb-1 shrink-0">
+            <div
+              className="grid grid-cols-3 divide-x divide-neutral-200/75 dark:divide-neutral-800/80 rounded-xl border border-neutral-200/80 dark:border-neutral-800/90 overflow-hidden"
+              style={{
+                background:
+                  'linear-gradient(180deg, rgba(var(--brand-primary-rgb), 0.045) 0%, rgba(var(--brand-primary-rgb), 0.015) 100%)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/app/items');
+                  setMobileOpen(false);
+                }}
+                className="px-2 py-2 text-center hover:bg-white/70 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                title={tr('Buka Master Item Stok', 'Open Stock Master Items')}
               >
-                <Icon className="w-[18px] h-[18px] shrink-0" />
-                {!showCollapsed && (
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-semibold leading-tight">{navLabel}</div>
-                    {navSub && (
-                      <div
-                        className={`text-[10px] truncate mt-0.5 ${
-                          active ? 'text-white/80' : 'text-neutral-400 dark:text-neutral-500'
-                        }`}
-                      >
-                        {navSub}
-                      </div>
-                    )}
-                  </div>
-                )}
-                {badgeCount > 0 &&
-                  (showCollapsed ? (
-                    <span
-                      className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${
-                        item.badgeKey === 'pkk' ? 'bg-red-500' : 'bg-amber-500'
-                      }`}
-                    />
-                  ) : (
-                    <span
-                      className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-md text-[10px] font-bold font-mono-num shrink-0 ${
-                        active
-                          ? 'bg-white/20 text-white'
-                          : item.badgeKey === 'pkk'
-                          ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
-                          : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                      }`}
-                    >
-                      {badgeCount > 99 ? '99+' : badgeCount}
+                <div className="font-mono-num text-[13px] font-bold text-[#1F2328] dark:text-neutral-100 leading-none">
+                  {sidebarSummary.activeItems}
+                </div>
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1 truncate">
+                  {tr('Item', 'Items')}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/app/pkk-medicines');
+                  setMobileOpen(false);
+                }}
+                className="px-2 py-2 text-center hover:bg-white/70 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                title={tr('Buka Monitoring Obat PKK', 'Open PKK Medicine Monitoring')}
+              >
+                <div className="font-mono-num text-[13px] font-bold text-[#1F2328] dark:text-neutral-100 leading-none">
+                  {sidebarSummary.activePkk}
+                </div>
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1 truncate">
+                  {tr('Obat PKK', 'PKK Meds')}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/app/inventory');
+                  setMobileOpen(false);
+                }}
+                className="px-2 py-2 text-center hover:bg-white/70 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                title={tr('Buka Inventaris Overhead', 'Open Overhead Assets')}
+              >
+                <div className="font-mono-num text-[13px] font-bold text-[#1F2328] dark:text-neutral-100 leading-none">
+                  {sidebarSummary.assets}
+                </div>
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1 truncate">
+                  {tr('Aset', 'Assets')}
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Grouped Navigation Menu */}
+        <nav className="relative flex-1 overflow-y-auto px-3 py-3 space-y-4">
+          {groupedVisibleNav.map((group, groupIdx) => {
+            const showCollapsed = collapsed && !isFullscreenMode;
+            return (
+              <div key={group.key} className="space-y-1">
+                {!showCollapsed ? (
+                  <div className="flex items-center gap-2 px-2 pb-1">
+                    <span className="text-[10.5px] font-semibold text-neutral-400 dark:text-neutral-500 tracking-wide whitespace-nowrap">
+                      {tr(group.label, group.labelEn)}
                     </span>
-                  ))}
-              </NavLink>
+                    <span className="h-px flex-1 bg-gradient-to-r from-neutral-200/90 via-neutral-200/40 to-transparent dark:from-neutral-800 dark:via-neutral-800/40" />
+                  </div>
+                ) : (
+                  groupIdx > 0 && (
+                    <div className="mx-2 my-1.5 h-px bg-neutral-200/80 dark:bg-neutral-800" />
+                  )
+                )}
+
+                <div className="space-y-1">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const navLabel = tr(item.label, item.labelEn);
+                    const navSub = tr(item.subtitle, item.subtitleEn);
+                    const active = isNavItemActive(item);
+                    const badgeCount = item.badgeKey ? navBadges[item.badgeKey] : 0;
+                    return (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        onClick={() => setMobileOpen(false)}
+                        title={showCollapsed ? `${navLabel} — ${navSub}` : undefined}
+                        style={
+                          active
+                            ? {
+                                background:
+                                  'linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-primary-hover) 100%)',
+                                boxShadow:
+                                  '0 8px 18px -10px rgba(var(--brand-primary-rgb), 0.72), inset 0 1px 0 rgba(255,255,255,0.18)',
+                              }
+                            : undefined
+                        }
+                        className={`group relative flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm transition-all duration-150 overflow-hidden ${
+                          active
+                            ? 'text-white'
+                            : 'text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100/90 dark:hover:bg-neutral-800/75 border border-transparent hover:border-neutral-200/70 dark:hover:border-neutral-700/60'
+                        } ${showCollapsed ? 'justify-center px-1.5 py-2' : ''}`}
+                      >
+                        {/* Subtle light sheen ornament on active tab */}
+                        {active && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -right-4 -top-6 w-20 h-20 rounded-full bg-white/10 blur-md"
+                          />
+                        )}
+
+                        {/* Framed Icon Medallion */}
+                        <span
+                          className={`relative w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-all duration-150 ${
+                            active
+                              ? 'bg-white/18 text-white border border-white/20 shadow-xs'
+                              : 'bg-neutral-100/90 dark:bg-neutral-800/80 text-neutral-600 dark:text-neutral-300 border border-neutral-200/70 dark:border-neutral-700/60 group-hover:bg-white dark:group-hover:bg-neutral-800 group-hover:text-theme-primary group-hover:border-neutral-300/80 dark:group-hover:border-neutral-600'
+                          }`}
+                        >
+                          <Icon className="w-[16px] h-[16px]" />
+                        </span>
+
+                        {!showCollapsed && (
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13px] font-semibold leading-tight">
+                              {navLabel}
+                            </div>
+                            <div
+                              className={`text-[10.5px] truncate mt-0.5 leading-tight ${
+                                active
+                                  ? 'text-white/80'
+                                  : 'text-neutral-400 dark:text-neutral-500 group-hover:text-neutral-500 dark:group-hover:text-neutral-400'
+                              }`}
+                            >
+                              {navSub}
+                            </div>
+                          </div>
+                        )}
+
+                        {badgeCount > 0 ? (
+                          showCollapsed ? (
+                            <span
+                              className={`absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold font-mono-num flex items-center justify-center text-white ring-2 ring-white dark:ring-[#14171D] ${
+                                item.badgeKey === 'pkk' ? 'bg-red-600' : 'bg-amber-600'
+                              }`}
+                            >
+                              {badgeCount > 9 ? '9+' : badgeCount}
+                            </span>
+                          ) : (
+                            <span
+                              className={`relative inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-md text-[10.5px] font-bold font-mono-num shrink-0 ${
+                                active
+                                  ? 'bg-white/22 text-white border border-white/20'
+                                  : item.badgeKey === 'pkk'
+                                  ? 'bg-red-50 text-red-700 border border-red-200/80 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900/60'
+                                  : 'bg-amber-50 text-amber-800 border border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900/60'
+                              }`}
+                            >
+                              {badgeCount > 99 ? '99+' : badgeCount}
+                            </span>
+                          )
+                        ) : (
+                          !showCollapsed && (
+                            <ChevronRight
+                              className={`w-3.5 h-3.5 shrink-0 transition-all duration-150 ${
+                                active
+                                  ? 'text-white/80 translate-x-0 opacity-100'
+                                  : 'text-neutral-400 opacity-0 -translate-x-1 group-hover:opacity-70 group-hover:translate-x-0'
+                              }`}
+                            />
+                          )
+                        )}
+                      </NavLink>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </nav>
 
-        <div className="p-3 border-t border-neutral-200/70 dark:border-neutral-800">
+        {/* Refined User Profile Footer Card */}
+        <div className="relative p-3 border-t border-neutral-200/75 dark:border-neutral-800/85 shrink-0">
           <div
-            className={`flex items-center gap-2.5 p-2 rounded-xl bg-neutral-100/80 dark:bg-neutral-800/60 ${
+            className={`flex items-center gap-2.5 p-2 rounded-xl border border-neutral-200/80 dark:border-neutral-800/90 transition-colors ${
               collapsed && !isFullscreenMode ? 'justify-center' : ''
             }`}
+            style={{
+              background:
+                'linear-gradient(135deg, rgba(var(--brand-primary-rgb), 0.055) 0%, rgba(var(--brand-accent-rgb), 0.03) 100%)',
+            }}
           >
-            <div
-              className="w-8 h-8 rounded-lg text-white flex items-center justify-center text-xs font-bold shrink-0"
-              style={{ backgroundColor: activePreset.primary }}
+            <button
+              type="button"
+              onClick={() => {
+                navigate('/app/settings');
+                setMobileOpen(false);
+              }}
+              title={tr('Buka Pengaturan Profil', 'Open Profile Settings')}
+              className={`flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer group ${
+                collapsed && !isFullscreenMode ? 'justify-center' : ''
+              }`}
             >
-              {user.avatarInitials}
-            </div>
-            {(!collapsed || isFullscreenMode) && (
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold truncate">{user.name}</p>
-                <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                  {user.jabatan}
-                </p>
+              <div
+                className="w-8 h-8 rounded-lg text-white flex items-center justify-center text-xs font-bold shrink-0 shadow-xs ring-2 ring-white/80 dark:ring-neutral-900/80 transition-transform duration-150 group-hover:scale-[1.04]"
+                style={{ backgroundColor: activePreset.primary }}
+              >
+                {user.avatarInitials}
               </div>
+              {(!collapsed || isFullscreenMode) && (
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold truncate leading-tight group-hover:text-theme-primary transition-colors">
+                    {user.name}
+                  </p>
+                  <p className="text-[10.5px] text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+                    {user.jabatan} · {getRoleLabel(user.role)}
+                  </p>
+                </div>
+              )}
+            </button>
+            {(!collapsed || isFullscreenMode) && (
+              <button
+                type="button"
+                onClick={() => {
+                  logout();
+                  navigate('/login');
+                }}
+                title={tr('Keluar dari Sistem', 'Sign Out')}
+                aria-label={tr('Keluar dari Sistem', 'Sign Out')}
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-neutral-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
             )}
           </div>
         </div>
