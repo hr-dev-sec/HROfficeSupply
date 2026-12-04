@@ -18,6 +18,7 @@ import {
   Globe,
   HardDrive,
   Palette,
+  Pill,
   RefreshCw,
   RotateCcw,
   Save,
@@ -45,6 +46,7 @@ import {
   downloadTextFile,
   generateCurrentStoreSeedSql,
   getSupabaseEmployeeMigrationSql,
+  getSupabasePkkMigrationSql,
   getSupabaseSchemaSql,
   getSupabaseStorageRlsSql,
 } from '../utils/supabaseSqlGenerator';
@@ -1495,6 +1497,23 @@ export const SettingsPage: React.FC = () => {
             >
               <Users className="w-3.5 h-3.5 text-[#9A7422]" />
               {tr('Unduh Migrasi Karyawan HR (.sql)', 'Download HR Employees Migration (.sql)')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                downloadTextFile('04_migration_obat_pkk.sql', getSupabasePkkMigrationSql());
+                toast(
+                  tr(
+                    '04_migration_obat_pkk.sql berhasil diunduh',
+                    '04_migration_obat_pkk.sql downloaded'
+                  ),
+                  'success'
+                );
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-500/50 bg-emerald-500/10 hover:border-theme-primary text-xs font-semibold transition cursor-pointer"
+            >
+              <Pill className="w-3.5 h-3.5 text-emerald-600" />
+              {tr('Unduh Migrasi Obat PKK (.sql)', 'Download PKK Medicine Migration (.sql)')}
             </button>
             <button
               type="button"

@@ -137,6 +137,7 @@ export const SignaturesPage: React.FC = () => {
   const getJenisLabel = (jenis: ReportType) => {
     if (jenis === 'OFFICE_SUPPLIES') return 'Office Supplies';
     if (jenis === 'OVERHEAD_GOODS') return 'Overhead Goods';
+    if (jenis === 'OBAT_PKK') return 'Obat PKK';
     return tr('Inventaris Overhead', 'Overhead Inventory');
   };
 
@@ -426,6 +427,7 @@ export const SignaturesPage: React.FC = () => {
                 <option value="INVENTARIS_OVERHEAD">
                   {tr('Inventaris Overhead', 'Overhead Inventory')}
                 </option>
+                <option value="OBAT_PKK">{tr('Obat PKK (Klinik)', 'PKK Medicines')}</option>
               </select>
 
               <select
@@ -816,6 +818,7 @@ export const SignaturesPage: React.FC = () => {
                   <option value="OFFICE_SUPPLIES">Office Supplies</option>
                   <option value="OVERHEAD_GOODS">Overhead Goods</option>
                   <option value="INVENTARIS_OVERHEAD">{tr('Inventaris Overhead', 'Overhead Inventory')}</option>
+                  <option value="OBAT_PKK">{tr('Obat PKK (Pelayanan Kesehatan Kerja)', 'PKK Medicines')}</option>
                 </select>
               </div>
               <div className="flex items-end pb-2">

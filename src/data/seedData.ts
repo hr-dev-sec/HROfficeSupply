@@ -19,6 +19,11 @@ import type {
 } from '../types';
 import { computeDocHash, createDemoSignatureSvg } from '../utils/format';
 import { buildRollingForecastSeed } from './forecastSeed';
+import {
+  buildPkkSeedData,
+  SEED_PKK_SIGNATURE_TEMPLATE,
+  SEED_PKK_USERS,
+} from './pkkSeed';
 
 export const SEED_USERS: User[] = [
   {
@@ -86,6 +91,7 @@ export const SEED_USERS: User[] = [
     savedSignatureDataUrl: createDemoSignatureSvg('Mujibur Rokhman', '#111827'),
     active: true,
   },
+  ...SEED_PKK_USERS,
 ];
 
 export const SEED_SETTINGS: CompanySettings = {
@@ -499,6 +505,7 @@ export function buildSeedStore(): SupplyHubStore {
         },
       ],
     },
+    SEED_PKK_SIGNATURE_TEMPLATE,
   ];
 
   // 4. Transactions (12 months history + exact Sep 2026 & Aug 2026 events)
@@ -879,6 +886,10 @@ export function buildSeedStore(): SupplyHubStore {
     }),
   ];
 
+  // 6B. Obat PKK (Pelayanan Kesehatan Kerja) Seed Data + Laporan November 2026
+  const { pkkMedicines, pkkTransactions, pkkReportNov2026 } = buildPkkSeedData();
+  reports.unshift(pkkReportNov2026);
+
   // 7. Stock Opname Session (September 2026 approved)
   const opnames: OpnameSession[] = [
     {
@@ -1053,6 +1064,16 @@ export function buildSeedStore(): SupplyHubStore {
       read: false,
       createdAt: '2026-10-12T10:30:00.000Z',
     },
+    {
+      id: 'notif-5',
+      title: 'Monitoring Expired Date Obat PKK (< 6 Bulan)',
+      message: `Terdapat obat Klinik PKK yang mendekati atau melewati masa kadaluarsa. Segera lakukan pengecekan & tindak lanjut penarikan.`,
+      type: 'PENGINGAT',
+      targetRoles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER'],
+      linkTo: '/app/pkk-medicines',
+      read: false,
+      createdAt: '2026-11-30T08:00:00.000Z',
+    },
   ];
 
   // 10. Audit Logs
@@ -1099,6 +1120,8 @@ export function buildSeedStore(): SupplyHubStore {
     employees,
     items,
     transactions,
+    pkkMedicines,
+    pkkTransactions,
     opnames,
     templates,
     reports,

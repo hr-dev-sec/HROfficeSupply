@@ -575,14 +575,18 @@ export function runLocalHrAssistant(
   // 1c. Create Draft Report action
   if (/\b(buat|buatkan|create|generate)\b/i.test(q) && /\b(draft laporan|draf laporan|laporan baru|new report)\b/i.test(q)) {
     const jenis =
-      q.includes('inventaris') || q.includes('inventory')
+      q.includes('pkk') || q.includes('obat') || q.includes('klinik') || q.includes('medicine')
+        ? 'OBAT_PKK'
+        : q.includes('inventaris') || q.includes('inventory')
         ? 'INVENTARIS_OVERHEAD'
         : q.includes('overhead')
         ? 'OVERHEAD_GOODS'
         : 'OFFICE_SUPPLIES';
     const period = detectedMonth?.ym || new Date().toISOString().slice(0, 7);
     const labelJenis =
-      jenis === 'INVENTARIS_OVERHEAD'
+      jenis === 'OBAT_PKK'
+        ? 'Obat PKK'
+        : jenis === 'INVENTARIS_OVERHEAD'
         ? 'Inventaris Overhead'
         : jenis === 'OVERHEAD_GOODS'
         ? 'Overhead Goods'

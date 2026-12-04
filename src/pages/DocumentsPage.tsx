@@ -144,7 +144,8 @@ export const DocumentsPage: React.FC = () => {
         d.linkedReportId ||
         d.category === 'LAPORAN_OFFICE_SUPPLIES' ||
         d.category === 'LAPORAN_OVERHEAD_GOODS' ||
-        d.category === 'LAPORAN_INVENTARIS'
+        d.category === 'LAPORAN_INVENTARIS' ||
+        d.category === 'LAPORAN_OBAT_PKK'
     ).length;
     const forecastDocs = documents.filter((d) => d.category === 'ROLLING_FORECAST_GA').length;
     const opnameHandoverDocs = documents.filter(

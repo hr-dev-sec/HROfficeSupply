@@ -7,6 +7,12 @@ import {
   type RollingForecastData,
   type SupplyItem,
 } from '../types';
+import {
+  evaluatePkkExpiry,
+  formatPkkExpiredLabel,
+  getDaysInPeriod,
+  isPkkNearOrExpired,
+} from './pkkExpiry';
 import { resolveCheckRowRemark } from './reportRemarks';
 
 // ============================================================================
@@ -627,6 +633,415 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
     },
     views: [{ showGridLines: true }],
   });
+
+  if (report.jenis === 'OBAT_PKK') {
+    const daysCount = getDaysInPeriod(report.period);
+    const dayNumbers = Array.from({ length: daysCount }, (_, i) => i + 1);
+    const pkkRows = report.pkkRows || [];
+    const nearExpiredRows = pkkRows.filter(
+      (r) => isPkkNearOrExpired(r.expiredDate, report.period) || r.isNearExpiredSection
+    );
+
+    const totalCols = 7 + daysCount + 4; // NO..RECEIVED (7) + days + 4 totals
+    ws.name = 'Laporan Obat PKK';
+    ws.views = [{ showGridLines: true, state: 'frozen', xSplit: 3, ySplit: 9 }];
+
+    const colWidths = [
+      4.5, // NO
+      11, // NO ID OBAT
+      32, // JENIS OBAT
+      16, // EXPIRED DATE
+      9, // SATUAN
+      8, // STOCK AWAL
+      8, // RECEIVED
+      ...dayNumbers.map(() => 3.5), // 1..30/31
+      10, // TOTAL Pemakaian PKK
+      9, // STOCK AKHIR
+      10, // Total Pemakaian Dept
+      10, // Total / P3K Dept
+    ];
+    ws.columns = colWidths.map((w) => ({ width: w }));
+
+    // Kop
+    ws.mergeCells(1, 1, 1, totalCols);
+    const cTitle = ws.getCell(1, 1);
+    cTitle.value = report.title.toUpperCase();
+    cTitle.font = { name: 'Calibri', size: 14, bold: true, color: BLACK };
+    cTitle.alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getRow(1).height = 24;
+
+    ws.mergeCells(2, 1, 2, totalCols);
+    const cSub = ws.getCell(2, 1);
+    cSub.value = `PT AJINOMOTO INDONESIA / PT AJINEX INTERNATIONAL — MOJOKERTO FACTORY · BULAN ${report.periodLabel.toUpperCase()}`;
+    cSub.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF374151' } };
+    cSub.alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getRow(2).height = 18;
+
+    const pkkMeta: Array<[string, string]> = [
+      ['Departemen', report.department],
+      ['Seksi', report.section],
+      ['Periode Bulan', `${report.periodLabel} (${report.period})`],
+      ['ID Dokumen', `${report.documentId} · Status: ${report.status}`],
+    ];
+    pkkMeta.forEach(([lbl, val], idx) => {
+      const r = 3 + idx;
+      ws.mergeCells(r, 1, r, 2);
+      ws.getCell(r, 1).value = lbl;
+      ws.getCell(r, 1).font = { name: 'Calibri', size: 9.5, bold: true, color: BLACK };
+      ws.mergeCells(r, 3, r, 10);
+      ws.getCell(r, 3).value = `: ${val}`;
+      ws.getCell(r, 3).font = { name: 'Calibri', size: 9.5, bold: idx >= 2, color: BLACK };
+      ws.getRow(r).height = 15.5;
+    });
+
+    const h1 = 8;
+    const h2 = 9;
+    ws.getRow(h1).height = 19;
+    ws.getRow(h2).height = 22;
+
+    const fixedLeftHeaders = [
+      'NO',
+      'NO ID\nOBAT',
+      'JENIS OBAT',
+      'EXPIRED\nDATE',
+      'SATUAN\n(Order)',
+      'STOCK\nAWAL',
+      'RECEIVED',
+    ];
+    fixedLeftHeaders.forEach((lbl, i) => {
+      const col = i + 1;
+      ws.mergeCells(h1, col, h2, col);
+      const cell = ws.getCell(h1, col);
+      cell.value = lbl;
+      cell.font = { name: 'Calibri', size: 8.5, bold: true, color: BLACK };
+      cell.fill = HEADER_FILL;
+      cell.alignment = { horizontal: i === 2 ? 'left' : 'center', vertical: 'middle', wrapText: true };
+      ws.getCell(h2, col).fill = HEADER_FILL;
+    });
+
+    ws.mergeCells(h1, 8, h1, 7 + daysCount);
+    const tglGroup = ws.getCell(h1, 8);
+    tglGroup.value = `PEMAKAIAN HARIAN PKK — TANGGAL (1 s/d ${daysCount})`;
+    tglGroup.font = { name: 'Calibri', size: 8.5, bold: true, color: BLACK };
+    tglGroup.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE5E7EB' } };
+    tglGroup.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    dayNumbers.forEach((d, idx) => {
+      const col = 8 + idx;
+      const cell = ws.getCell(h2, col);
+      cell.value = d;
+      cell.font = { name: 'Calibri', size: 8, bold: true, color: BLACK };
+      cell.fill = HEADER_FILL;
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    });
+
+    const rightHeaders = [
+      'TOTAL\nPemakaian\nPKK',
+      'STOCK\nAKHIR',
+      'Total\nPemakaian\nDept',
+      'Total',
+    ];
+    rightHeaders.forEach((lbl, i) => {
+      const col = 8 + daysCount + i;
+      ws.mergeCells(h1, col, h2, col);
+      const cell = ws.getCell(h1, col);
+      cell.value = lbl;
+      cell.font = { name: 'Calibri', size: 8.5, bold: true, color: BLACK };
+      cell.fill = HEADER_FILL;
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      ws.getCell(h2, col).fill = HEADER_FILL;
+    });
+
+    const dataStartRow = 10;
+    let sumAwal = 0;
+    let sumRec = 0;
+    let sumPkk = 0;
+    let sumAkhir = 0;
+    let sumDept = 0;
+    let sumTotal = 0;
+
+    pkkRows.forEach((row, idx) => {
+      const rIdx = dataStartRow + idx;
+      const excelRow = ws.getRow(rIdx);
+      const ev = evaluatePkkExpiry(row.expiredDate, report.period);
+
+      sumAwal += row.stockAwal;
+      sumRec += row.received;
+      sumPkk += row.totalPemakaianPkk;
+      sumAkhir += row.stockAkhir;
+      sumDept += row.totalPemakaianDept;
+      sumTotal += row.total;
+
+      const vals: Array<string | number> = [
+        idx + 1,
+        row.codeObat,
+        row.namaObat,
+        row.expiredLabel || formatPkkExpiredLabel(row.expiredDate, 'id'),
+        row.uom,
+        row.stockAwal,
+        row.received || '',
+        ...dayNumbers.map((d) => (row.dailyUsage?.[d] ? row.dailyUsage[d] : '')),
+        row.totalPemakaianPkk,
+        row.stockAkhir,
+        row.totalPemakaianDept,
+        row.total,
+      ];
+
+      vals.forEach((v, cZero) => {
+        const col = cZero + 1;
+        const cell = excelRow.getCell(col);
+        cell.value = v;
+        const isExpCol = col === 4;
+        const isTotalPkkCol = col === 8 + daysCount;
+        const isStockAkhirCol = col === 9 + daysCount;
+        const isTotalCol = col === 11 + daysCount;
+
+        cell.font = {
+          name: 'Calibri',
+          size: 8.5,
+          bold: isTotalPkkCol || isStockAkhirCol || isTotalCol || (isExpCol && ev.level !== 'SAFE' && ev.level !== 'NO_EXPIRY'),
+          color:
+            isExpCol && ev.level === 'EXPIRED'
+              ? { argb: 'FFB91C1C' }
+              : isExpCol && (ev.level === 'CRITICAL_3M' || ev.level === 'WARNING_6M')
+              ? { argb: 'FF92400E' }
+              : isTotalPkkCol && row.totalPemakaianPkk > 0
+              ? { argb: 'FFB91C1C' }
+              : BLACK,
+        };
+        if (isExpCol && ev.level === 'EXPIRED') {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+        } else if (isExpCol && (ev.level === 'CRITICAL_3M' || ev.level === 'WARNING_6M')) {
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+        } else if (ev.level === 'EXPIRED') {
+          cell.fill = CRITICAL_ROW_FILL;
+        }
+        cell.alignment = {
+          horizontal: col === 3 ? 'left' : 'center',
+          vertical: 'middle',
+          wrapText: col === 3 || col === 4,
+        };
+      });
+      excelRow.height = estimateWrappedRowHeight([{ value: row.namaObat, colWidth: colWidths[2] }], 15.5);
+    });
+
+    const totalRowIdx = dataStartRow + pkkRows.length;
+    ws.mergeCells(totalRowIdx, 1, totalRowIdx, 5);
+    ws.getCell(totalRowIdx, 1).value = `TOTAL KESELURUHAN (${pkkRows.length} ITEM OBAT)`;
+    ws.getCell(totalRowIdx, 1).alignment = { horizontal: 'right', vertical: 'middle' };
+    ws.getCell(totalRowIdx, 6).value = sumAwal;
+    ws.getCell(totalRowIdx, 7).value = sumRec;
+    ws.mergeCells(totalRowIdx, 8, totalRowIdx, 7 + daysCount);
+    ws.getCell(totalRowIdx, 8).value = `Rekap Periode ${report.periodLabel}`;
+    ws.getCell(totalRowIdx, 8 + daysCount).value = sumPkk;
+    ws.getCell(totalRowIdx, 9 + daysCount).value = sumAkhir;
+    ws.getCell(totalRowIdx, 10 + daysCount).value = sumDept;
+    ws.getCell(totalRowIdx, 11 + daysCount).value = sumTotal;
+    for (let c = 1; c <= totalCols; c++) {
+      const cell = ws.getCell(totalRowIdx, c);
+      cell.font = { name: 'Calibri', size: 8.5, bold: true, color: BLACK };
+      cell.fill = HEADER_FILL;
+      if (c >= 6) cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    }
+    ws.getRow(totalRowIdx).height = 19;
+    applyTableOutlines(ws, h1, totalRowIdx, 1, totalCols, h2);
+
+    // Section 2: Obat Yang Akan Expired Date < 6 Bulan
+    const sec2TitleRow = totalRowIdx + 2;
+    ws.mergeCells(sec2TitleRow, 1, sec2TitleRow, totalCols);
+    const sec2Title = ws.getCell(sec2TitleRow, 1);
+    sec2Title.value = `OBAT YANG AKAN EXPIRED DATE < 6 BULAN (${nearExpiredRows.length} ITEM)`;
+    sec2Title.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FFB91C1C' } };
+    sec2Title.alignment = { horizontal: 'left', vertical: 'middle' };
+    ws.getRow(sec2TitleRow).height = 20;
+
+    const s2h1 = sec2TitleRow + 1;
+    const s2h2 = sec2TitleRow + 2;
+    ws.getRow(s2h1).height = 18;
+    ws.getRow(s2h2).height = 22;
+
+    const s2Left = ['NO', 'NO ID\nOBAT', 'JENIS OBAT', 'EXPIRED\nDATE', 'SATUAN', 'STOCK\nAWAL', 'RECEIVED'];
+    const s2Fill: ExcelJS.FillPattern = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF2F2' } };
+    s2Left.forEach((lbl, i) => {
+      const col = i + 1;
+      ws.mergeCells(s2h1, col, s2h2, col);
+      const cell = ws.getCell(s2h1, col);
+      cell.value = lbl;
+      cell.font = { name: 'Calibri', size: 8.5, bold: true, color: BLACK };
+      cell.fill = s2Fill;
+      cell.alignment = { horizontal: i === 2 ? 'left' : 'center', vertical: 'middle', wrapText: true };
+      ws.getCell(s2h2, col).fill = s2Fill;
+    });
+
+    ws.mergeCells(s2h1, 8, s2h1, 7 + daysCount);
+    const s2Tgl = ws.getCell(s2h1, 8);
+    s2Tgl.value = `TANGGAL (1 s/d ${daysCount})`;
+    s2Tgl.font = { name: 'Calibri', size: 8.5, bold: true, color: BLACK };
+    s2Tgl.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+    s2Tgl.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    dayNumbers.forEach((d, idx) => {
+      const col = 8 + idx;
+      const cell = ws.getCell(s2h2, col);
+      cell.value = d;
+      cell.font = { name: 'Calibri', size: 8, bold: true, color: BLACK };
+      cell.fill = s2Fill;
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    });
+
+    const s2Right = [
+      'TOTAL\nPemakaian',
+      'STOCK\nAKHIR',
+      'Total\nPemakaian\nDepartemen',
+      'Total\nPemakaian\nP3K DEPT.',
+    ];
+    s2Right.forEach((lbl, i) => {
+      const col = 8 + daysCount + i;
+      ws.mergeCells(s2h1, col, s2h2, col);
+      const cell = ws.getCell(s2h1, col);
+      cell.value = lbl;
+      cell.font = { name: 'Calibri', size: 8.5, bold: true, color: BLACK };
+      cell.fill = s2Fill;
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      ws.getCell(s2h2, col).fill = s2Fill;
+    });
+
+    const s2DataStart = s2h2 + 1;
+    nearExpiredRows.forEach((row, idx) => {
+      const rIdx = s2DataStart + idx;
+      const excelRow = ws.getRow(rIdx);
+      const ev = evaluatePkkExpiry(row.expiredDate, report.period);
+      const vals: Array<string | number> = [
+        idx + 1,
+        row.codeObat,
+        row.namaObat,
+        `${row.expiredLabel || formatPkkExpiredLabel(row.expiredDate, 'id')} (${ev.labelId})`,
+        row.uom,
+        row.stockAwal,
+        row.received || '',
+        ...dayNumbers.map((d) => (row.dailyUsage?.[d] ? row.dailyUsage[d] : '')),
+        row.totalPemakaianPkk,
+        row.stockAkhir,
+        row.totalPemakaianDept,
+        row.totalPemakaianP3k || 0,
+      ];
+      vals.forEach((v, cZero) => {
+        const col = cZero + 1;
+        const cell = excelRow.getCell(col);
+        cell.value = v;
+        cell.font = {
+          name: 'Calibri',
+          size: 8.5,
+          bold: col === 4 || col === 9 + daysCount,
+          color: col === 4 ? (ev.level === 'EXPIRED' ? { argb: 'FFB91C1C' } : { argb: 'FF92400E' }) : BLACK,
+        };
+        cell.fill =
+          ev.level === 'EXPIRED'
+            ? CRITICAL_ROW_FILL
+            : { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFBEB' } };
+        cell.alignment = {
+          horizontal: col === 3 ? 'left' : 'center',
+          vertical: 'middle',
+          wrapText: col === 3 || col === 4,
+        };
+      });
+      excelRow.height = 17;
+    });
+
+    const s2EndRow = nearExpiredRows.length > 0 ? s2DataStart + nearExpiredRows.length - 1 : s2h2;
+    applyTableOutlines(ws, s2h1, s2EndRow, 1, totalCols, s2h2);
+
+    const sigStartRow = s2EndRow + 2;
+    appendSignatureBlockToWorksheet(ws, report, sigStartRow, totalCols);
+
+    // Sheet 2: Ringkasan Monitoring Expired < 6 Bulan
+    const wsExp = wb.addWorksheet('Monitoring Expired', {
+      pageSetup: {
+        paperSize: 9 as ExcelJS.PaperSize,
+        orientation: 'landscape',
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 0,
+      },
+      views: [{ showGridLines: true, state: 'frozen', ySplit: 3 }],
+    });
+    wsExp.columns = [
+      { width: 6 },
+      { width: 14 },
+      { width: 34 },
+      { width: 18 },
+      { width: 22 },
+      { width: 10 },
+      { width: 12 },
+      { width: 36 },
+    ];
+    wsExp.mergeCells(1, 1, 1, 8);
+    wsExp.getCell(1, 1).value = `MONITORING EXPIRED DATE OBAT PKK (< 6 BULAN) — PERIODE ${report.periodLabel.toUpperCase()}`;
+    wsExp.getCell(1, 1).font = { name: 'Calibri', size: 12, bold: true, color: BLACK };
+    wsExp.getCell(1, 1).alignment = { horizontal: 'center', vertical: 'middle' };
+    wsExp.getRow(1).height = 22;
+
+    const expHeaders = [
+      'No.',
+      'No ID Obat',
+      'Jenis Obat',
+      'Expired Date',
+      'Status Expired',
+      'Satuan',
+      'Stock Akhir',
+      'Rekomendasi Tindak Lanjut',
+    ];
+    wsExp.getRow(3).height = 22;
+    expHeaders.forEach((h, i) => {
+      const c = wsExp.getCell(3, i + 1);
+      c.value = h;
+      c.font = { name: 'Calibri', size: 9.5, bold: true, color: BLACK };
+      c.fill = HEADER_FILL;
+      c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    });
+
+    nearExpiredRows.forEach((row, idx) => {
+      const rIdx = 4 + idx;
+      const ev = evaluatePkkExpiry(row.expiredDate, report.period);
+      const action =
+        ev.level === 'EXPIRED'
+          ? 'SEGERA KARANTINA / MUSNAHKAN (Disposal) — Jangan didistribusikan'
+          : ev.level === 'CRITICAL_3M'
+          ? 'PRIORITAS FEFO — Segera habiskan / siapkan order pengganti'
+          : 'PANTAU FEFO (< 6 bulan) — Dahulukan pengeluaran stok ini';
+      const vals = [
+        idx + 1,
+        row.codeObat,
+        row.namaObat,
+        row.expiredLabel || formatPkkExpiredLabel(row.expiredDate, 'id'),
+        ev.labelId,
+        row.uom,
+        row.stockAkhir,
+        action,
+      ];
+      vals.forEach((v, cIdx) => {
+        const c = wsExp.getCell(rIdx, cIdx + 1);
+        c.value = v;
+        c.font = {
+          name: 'Calibri',
+          size: 9.5,
+          bold: cIdx === 4,
+          color: cIdx === 4 ? (ev.level === 'EXPIRED' ? { argb: 'FFB91C1C' } : { argb: 'FF92400E' }) : BLACK,
+        };
+        if (ev.level === 'EXPIRED') c.fill = CRITICAL_ROW_FILL;
+        c.alignment = {
+          horizontal: cIdx === 2 || cIdx === 7 ? 'left' : 'center',
+          vertical: 'middle',
+          wrapText: true,
+        };
+      });
+      wsExp.getRow(rIdx).height = 20;
+    });
+
+    applyTableOutlines(wsExp, 3, Math.max(3, 3 + nearExpiredRows.length), 1, 8, 3);
+    await saveWorkbookAsXlsx(wb, `${report.documentId}_${report.period}.xlsx`);
+    return;
+  }
 
   const isCheckTable = report.jenis !== 'INVENTARIS_OVERHEAD';
   const totalCols = isCheckTable ? 13 : 9;

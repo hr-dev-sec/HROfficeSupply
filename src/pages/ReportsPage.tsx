@@ -46,6 +46,7 @@ import type {
   MonthlyReport,
   ReportCheckRow,
   ReportInventoryRow,
+  ReportPkkRow,
   ReportType,
   SignatureSlot,
   SystemDocument,
@@ -88,6 +89,7 @@ export const ReportsPage: React.FC = () => {
     updateReportPlaceDate,
     updateReportCheckRow,
     updateReportInventoryRow,
+    updateReportPkkRow,
     recalculateReportRemarks,
     duplicateReportCustom,
     deleteMonthlyReport,
@@ -204,6 +206,22 @@ export const ReportsPage: React.FC = () => {
         inventoryId: string;
         patch: Partial<Pick<ReportInventoryRow, 'qty' | 'location' | 'condition' | 'notes'>>;
       }
+    | {
+        kind: 'PKK';
+        medicineId: string;
+        patch: Partial<
+          Pick<
+            ReportPkkRow,
+            | 'stockAwal'
+            | 'received'
+            | 'dailyUsage'
+            | 'totalPemakaianDept'
+            | 'totalPemakaianP3k'
+            | 'expiredDate'
+            | 'notes'
+          >
+        >;
+      }
     | null
   >(null);
 
@@ -280,9 +298,15 @@ export const ReportsPage: React.FC = () => {
 
   const instructions = useMemo(() => {
     if (!report) return store.settings.instructionsCheck;
-    return report.jenis === 'INVENTARIS_OVERHEAD'
-      ? store.settings.instructionsInventory
-      : store.settings.instructionsCheck;
+    if (report.jenis === 'INVENTARIS_OVERHEAD') return store.settings.instructionsInventory;
+    if (report.jenis === 'OBAT_PKK') {
+      return [
+        'Pengisian pemakaian harian (tanggal 1 s/d akhir bulan) wajib dilakukan sesuai kartu kontrol / transaksi klinik PKK & permintaan departemen.',
+        'Obat yang telah Expired atau akan Expired < 6 bulan secara otomatis tampil pada tabel monitoring bawah dan wajib ditindaklanjuti (FEFO / karantina disposal).',
+        'Laporan Obat PKK disahkan secara berjenjang oleh Stock Keeper (Nakes PKK), Dilaporkan Oleh (GL Adm. & Opr.), dan Mengetahui (SM Adm. & Opr.).',
+      ];
+    }
+    return store.settings.instructionsCheck;
   }, [report, store.settings]);
 
   const attachedDocuments = useMemo(() => {
@@ -294,12 +318,14 @@ export const ReportsPage: React.FC = () => {
     if (!report) return 'LAPORAN_OFFICE_SUPPLIES';
     if (report.jenis === 'OVERHEAD_GOODS') return 'LAPORAN_OVERHEAD_GOODS';
     if (report.jenis === 'INVENTARIS_OVERHEAD') return 'LAPORAN_INVENTARIS';
+    if (report.jenis === 'OBAT_PKK') return 'LAPORAN_OBAT_PKK';
     return 'LAPORAN_OFFICE_SUPPLIES';
   }, [report]);
 
   const getJenisLabel = (jenis: ReportType) => {
     if (jenis === 'OFFICE_SUPPLIES') return 'Office Supplies';
     if (jenis === 'OVERHEAD_GOODS') return 'Overhead Goods';
+    if (jenis === 'OBAT_PKK') return 'Obat PKK';
     return tr('Inventaris Overhead', 'Overhead Inventory');
   };
 
@@ -423,6 +449,11 @@ export const ReportsPage: React.FC = () => {
             'Data aset & ringkasan mutasi bulan berjalan otomatis ditarik dari Master Inventaris Overhead.',
             'Asset records & monthly mutation summary are automatically pulled from Master Overhead Inventory.'
           )
+        : newJenis === 'OBAT_PKK'
+        ? tr(
+            'Data obat PKK, pemakaian harian, permintaan departemen, dan daftar Expired < 6 bulan otomatis ditarik dari Master Obat PKK.',
+            'PKK medicine data, daily usage, department requests, and < 6 month expiry alerts were pulled from Master PKK Medicines.'
+          )
         : tr(
             'Stok Awal & Minimum Stok otomatis disinkronkan dari laporan Final sebelumnya dan Master Item.',
             'Opening Stock & Minimum Stock are automatically synced from the previous Final report and Master Items.'
@@ -468,6 +499,11 @@ export const ReportsPage: React.FC = () => {
             ? tr(
                 'Data aset terbaru & mutasi periode tujuan otomatis ditarik dari Master Inventaris Overhead.',
                 'Latest asset data & target period mutations were pulled from Master Overhead Inventory.'
+              )
+            : duplicateTarget.jenis === 'OBAT_PKK'
+            ? tr(
+                'Stock Akhir obat menjadi Stock Awal periode tujuan + menarik transaksi PKK & monitoring Expired terbaru.',
+                'Source closing stock became opening stock + pulled latest PKK transactions & expiry status.'
               )
             : tr(
                 'Stock Akhir sumber menjadi Stok Awal periode tujuan + Minimum Stok terbaru dari Master Item.',
@@ -515,12 +551,18 @@ export const ReportsPage: React.FC = () => {
       return;
     }
     const isInv = report.jenis === 'INVENTARIS_OVERHEAD';
+    const isPkk = report.jenis === 'OBAT_PKK';
     if (res.updatedCount === 0 && res.addedCount === 0) {
       toast(
         isInv
           ? tr(
               'Laporan sudah sesuai dengan Master Inventaris Overhead terbaru',
               'Report is already up to date with Master Overhead Inventory'
+            )
+          : isPkk
+          ? tr(
+              'Laporan sudah sesuai dengan Master & Transaksi Obat PKK terbaru',
+              'Report is already up to date with Master & PKK Medicine Transactions'
             )
           : tr(
               'Laporan sudah sesuai dengan Master Item terbaru',
@@ -535,12 +577,22 @@ export const ReportsPage: React.FC = () => {
               'Laporan disinkronkan dengan Master Inventaris Overhead',
               'Report synced with Master Overhead Inventory'
             )
+          : isPkk
+          ? tr(
+              'Laporan disinkronkan dengan Master Obat PKK',
+              'Report synced with Master PKK Medicines'
+            )
           : tr('Laporan disinkronkan dengan Master Item', 'Report synced with Master Items'),
         'success',
         isInv
           ? tr(
               `${res.updatedCount} aset diperbarui (QTY, lokasi, kondisi & mutasi bulan ini), ${res.addedCount} aset baru ditambahkan.`,
               `${res.updatedCount} assets updated (QTY, location, condition & monthly mutations), ${res.addedCount} new assets added.`
+            )
+          : isPkk
+          ? tr(
+              `${res.updatedCount} obat PKK diperbarui (Expired Date, pemakaian harian & Dept), ${res.addedCount} obat baru ditambahkan.`,
+              `${res.updatedCount} PKK medicines updated (Expiry Date, daily & Dept usage), ${res.addedCount} new medicines added.`
             )
           : tr(
               `${res.updatedCount} item diperbarui (termasuk Minimum Stok & lokasi), ${res.addedCount} item baru ditambahkan.`,
@@ -589,7 +641,7 @@ export const ReportsPage: React.FC = () => {
       // Automatically choose REPLACE_ACTIVE only if active report is unlocked and compatible kind
       const activeIsInv = report?.jenis === 'INVENTARIS_OVERHEAD';
       const parsedIsInv = parsed.detectedJenis === 'INVENTARIS_OVERHEAD';
-      if (report && !report.locked && activeIsInv === parsedIsInv) {
+      if (report && !report.locked && report.jenis !== 'OBAT_PKK' && activeIsInv === parsedIsInv) {
         setImportMode('REPLACE_ACTIVE');
       } else {
         setImportMode('CREATE_NEW');
@@ -700,6 +752,28 @@ export const ReportsPage: React.FC = () => {
     }
   };
 
+  const handleEditPkkRow = (
+    medicineId: string,
+    patch: Partial<
+      Pick<
+        ReportPkkRow,
+        | 'stockAwal'
+        | 'received'
+        | 'dailyUsage'
+        | 'totalPemakaianDept'
+        | 'totalPemakaianP3k'
+        | 'expiredDate'
+        | 'notes'
+      >
+    >
+  ) => {
+    if (!user || !report) return;
+    const res = updateReportPkkRow(report.id, medicineId, patch, user, false);
+    if (res.requiresSignatureResetConfirm) {
+      setPendingRowEdit({ kind: 'PKK', medicineId, patch });
+    }
+  };
+
   const remarkSummary = useMemo(() => {
     const rows = report?.checkRows || [];
     let critical = 0;
@@ -718,6 +792,7 @@ export const ReportsPage: React.FC = () => {
 
   const canReplaceActiveWithParsed = useMemo(() => {
     if (!report || report.locked || !importParsed) return false;
+    if (report.jenis === 'OBAT_PKK') return false;
     const activeIsInv = report.jenis === 'INVENTARIS_OVERHEAD';
     const parsedIsInv = importJenis === 'INVENTARIS_OVERHEAD';
     return activeIsInv === parsedIsInv;
@@ -829,6 +904,7 @@ export const ReportsPage: React.FC = () => {
               <option value="OFFICE_SUPPLIES">Office Supplies</option>
               <option value="OVERHEAD_GOODS">Overhead Goods</option>
               <option value="INVENTARIS_OVERHEAD">{tr('Inventaris Overhead', 'Overhead Inventory')}</option>
+              <option value="OBAT_PKK">{tr('Obat PKK (Klinik)', 'PKK Medicines')}</option>
             </select>
 
             <select
@@ -945,6 +1021,8 @@ export const ReportsPage: React.FC = () => {
                         const rowCount =
                           r.jenis === 'INVENTARIS_OVERHEAD'
                             ? r.inventoryRows?.length || 0
+                            : r.jenis === 'OBAT_PKK'
+                            ? r.pkkRows?.length || 0
                             : r.checkRows?.length || 0;
                         const canDeleteRow = (!r.locked && canEditOperational) || isSuperAdmin;
                         return (
@@ -1094,6 +1172,11 @@ export const ReportsPage: React.FC = () => {
                             'Tarik QTY, Lokasi, Kondisi, aset baru & ringkasan mutasi bulan ini dari Master Inventaris Overhead ke laporan draft ini',
                             'Pull latest QTY, Location, Condition, new assets & monthly mutation summary from Master Overhead Inventory into this draft report'
                           )
+                        : report.jenis === 'OBAT_PKK'
+                        ? tr(
+                            'Tarik Expired Date terbaru, pemakaian harian PKK, permintaan departemen & item obat baru dari Master Obat PKK ke laporan draft ini',
+                            'Pull latest Expiry Dates, daily PKK usage, department requests & new medicines from Master PKK Medicines into this draft report'
+                          )
                         : tr(
                             'Tarik Minimum Stok, Lokasi, Nama & item aktif terbaru dari Master Item ke laporan draft ini',
                             'Pull latest Minimum Stock, Location, Name & active items from Master Items into this draft report'
@@ -1105,7 +1188,7 @@ export const ReportsPage: React.FC = () => {
                     {tr('Sinkron Master', 'Sync Master')}
                   </button>
                 )}
-                {report.jenis !== 'INVENTARIS_OVERHEAD' && (
+                {report.jenis !== 'INVENTARIS_OVERHEAD' && report.jenis !== 'OBAT_PKK' && (
                   <button
                     type="button"
                     onClick={() => setRemarkSchemeOpen(true)}
@@ -1134,6 +1217,8 @@ export const ReportsPage: React.FC = () => {
                       ? tr('Selesai Ubah Data', 'Done Editing')
                       : report.jenis === 'INVENTARIS_OVERHEAD'
                       ? tr('Ubah Data Inventaris', 'Edit Inventory Data')
+                      : report.jenis === 'OBAT_PKK'
+                      ? tr('Ubah Data Obat PKK', 'Edit PKK Medicine Data')
                       : tr('Ubah Angka Laporan', 'Edit Report Numbers')}
                   </button>
                 )}
@@ -1324,6 +1409,7 @@ export const ReportsPage: React.FC = () => {
                 locations={store.masterData.locations}
                 onEditCheckRow={handleEditRow}
                 onEditInventoryRow={handleEditInventoryRow}
+                onEditPkkRow={handleEditPkkRow}
                 onEditPlaceDate={(val) => user && updateReportPlaceDate(report.id, val, user)}
                 onClickSignSlot={(groupId, slot) => {
                   const grp = report.signatureGroups.find((g) => g.id === groupId);
@@ -1365,6 +1451,9 @@ export const ReportsPage: React.FC = () => {
                 </option>
                 <option value="INVENTARIS_OVERHEAD">
                   {tr('List Inventaris Overhead', 'Overhead Inventory List')}
+                </option>
+                <option value="OBAT_PKK">
+                  {tr('Laporan Obat Pelayanan Kesehatan Kerja (PKK)', 'PKK Clinic Medicine Report')}
                 </option>
               </select>
             </div>
@@ -1906,6 +1995,11 @@ export const ReportsPage: React.FC = () => {
                           'Menarik data aset terbaru (QTY, Lokasi, Kondisi) dari Master Inventaris Overhead beserta ringkasan mutasi yang tercatat di periode tujuan.',
                           'Pulls latest asset data (QTY, Location, Condition) from Master Overhead Inventory along with mutations recorded in the target period.'
                         )
+                      : duplicateTarget.jenis === 'OBAT_PKK'
+                      ? tr(
+                          'Stock Akhir obat periode sumber menjadi Stock Awal periode tujuan, sekaligus menarik transaksi harian PKK, permintaan Dept, serta status Expired < 6 bulan terbaru.',
+                          'Source closing stock becomes target opening stock, pulling daily PKK transactions, Dept requests, and updated < 6 month expiry alerts.'
+                        )
                       : tr(
                           'Stock Akhir sumber otomatis menjadi Stok Awal periode tujuan, menarik transaksi bulan tujuan, serta memakai Minimum Stok terbaru dari Master Item.',
                           'Source closing stock becomes target opening stock, pulls target period transactions, and uses latest Master Item Min. Stock.'
@@ -2066,7 +2160,10 @@ export const ReportsPage: React.FC = () => {
       )}
 
       {/* Modal: Skema Perhitungan Otomatis Kolom Keterangan */}
-      {remarkSchemeOpen && report && report.jenis !== 'INVENTARIS_OVERHEAD' && (
+      {remarkSchemeOpen &&
+        report &&
+        report.jenis !== 'INVENTARIS_OVERHEAD' &&
+        report.jenis !== 'OBAT_PKK' && (
         <div className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm">
           <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-2xl text-xs overflow-hidden">
             <div className="px-6 py-4 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3">
@@ -2278,13 +2375,21 @@ export const ReportsPage: React.FC = () => {
                       user,
                       true
                     );
-                  } else {
+                  } else if (pendingRowEdit.kind === 'INVENTORY') {
                     updateReportInventoryRow(
                       report.id,
                       pendingRowEdit.inventoryId,
                       pendingRowEdit.patch,
                       user,
                       { syncToMaster: true, confirmResetSignatures: true }
+                    );
+                  } else {
+                    updateReportPkkRow(
+                      report.id,
+                      pendingRowEdit.medicineId,
+                      pendingRowEdit.patch,
+                      user,
+                      true
                     );
                   }
                   setPendingRowEdit(null);

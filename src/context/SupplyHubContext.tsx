@@ -13,8 +13,12 @@ import type {
   OpnameSession,
   OverheadInventoryItem,
   PartPrefix,
+  PkkMedicineItem,
+  PkkMedicineTransaction,
+  PkkTransactionType,
   ReportCheckRow,
   ReportInventoryRow,
+  ReportPkkRow,
   ReportType,
   RollingForecastRow,
   RollingForecastSubmission,
@@ -46,6 +50,13 @@ import {
   computeAutoCheckRowRemark,
   isLegacyOrEmptyRemark,
 } from '../utils/reportRemarks';
+import {
+  buildPkkReportRow,
+  formatPkkExpiredLabel,
+  isPkkNearOrExpired,
+  normalizePkkExpiredDate,
+  recalculatePkkReportRow,
+} from '../utils/pkkExpiry';
 import { useLanguage } from './LanguageContext';
 import { useToast } from './ToastContext';
 
@@ -284,6 +295,24 @@ interface SupplyHubContextValue {
     entries: Array<{ itemId: string; type: 'TERIMA' | 'PAKAI'; qty: number; date: string; note: string }>,
     actor: User
   ) => { ok: boolean; error?: string };
+  // Obat PKK (Pelayanan Kesehatan Kerja)
+  upsertPkkMedicine: (
+    med: Omit<PkkMedicineItem, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
+    actor: User
+  ) => PkkMedicineItem;
+  toggleArchivePkkMedicine: (id: string, archived: boolean, actor: User) => void;
+  deletePkkMedicine: (id: string, actor: User) => { ok: boolean; error?: string };
+  recordPkkTransactions: (
+    entries: Array<{
+      medicineId: string;
+      type: PkkTransactionType;
+      qty: number;
+      date: string;
+      note: string;
+      referenceNo?: string;
+    }>,
+    actor: User
+  ) => { ok: boolean; error?: string };
   // Stock Opname
   createOpnameSession: (
     period: string,
@@ -315,6 +344,24 @@ interface SupplyHubContextValue {
     patch: Partial<Pick<ReportInventoryRow, 'qty' | 'location' | 'condition' | 'notes'>>,
     actor: User,
     options?: { syncToMaster?: boolean; confirmResetSignatures?: boolean }
+  ) => { requiresSignatureResetConfirm?: boolean };
+  updateReportPkkRow: (
+    reportId: string,
+    medicineId: string,
+    patch: Partial<
+      Pick<
+        ReportPkkRow,
+        | 'stockAwal'
+        | 'received'
+        | 'dailyUsage'
+        | 'totalPemakaianDept'
+        | 'totalPemakaianP3k'
+        | 'expiredDate'
+        | 'notes'
+      >
+    >,
+    actor: User,
+    confirmResetSignatures?: boolean
   ) => { requiresSignatureResetConfirm?: boolean };
   recalculateReportRemarks: (
     reportId: string,
@@ -840,7 +887,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         writeError: 'VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY belum dikonfigurasi.',
         tables: [],
         buckets: [],
-        summary: { tablesOk: 0, tablesTotal: 19, bucketsOk: 0, bucketsTotal: 2 },
+        summary: { tablesOk: 0, tablesTotal: 21, bucketsOk: 0, bucketsTotal: 2 },
       };
       setLastHealthReport(offlineReport);
       return offlineReport;
@@ -1665,6 +1712,349 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [commit, store.items]
   );
 
+  // ============================================================================
+  // OBAT PKK (Pelayanan Kesehatan Kerja) — Master Obat & Transaksi Harian
+  // ============================================================================
+  const upsertPkkMedicine = useCallback(
+    (
+      medInput: Omit<PkkMedicineItem, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
+      actor: User
+    ): PkkMedicineItem => {
+      const now = new Date().toISOString();
+      const existing = medInput.id
+        ? (storeRef.current.pkkMedicines || []).find((m) => m.id === medInput.id)
+        : undefined;
+      const normEd = normalizePkkExpiredDate(medInput.expiredDate);
+      const saved: PkkMedicineItem = existing
+        ? {
+            ...existing,
+            ...medInput,
+            id: existing.id,
+            codeObat: medInput.codeObat.trim().toUpperCase(),
+            namaObat: medInput.namaObat.trim(),
+            expiredDate: normEd,
+            expiredLabel: formatPkkExpiredLabel(normEd, 'id'),
+            uom: medInput.uom.trim().toUpperCase() || 'PCS',
+            minStock: Math.max(0, Math.round(Number(medInput.minStock) || 0)),
+            currentStock: Math.max(0, Math.round(Number(medInput.currentStock) || 0)),
+            location: medInput.location.trim() || 'Klinik PKK',
+            updatedAt: now,
+          }
+        : {
+            ...medInput,
+            id: `pkk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            codeObat: medInput.codeObat.trim().toUpperCase(),
+            namaObat: medInput.namaObat.trim(),
+            expiredDate: normEd,
+            expiredLabel: formatPkkExpiredLabel(normEd, 'id'),
+            uom: medInput.uom.trim().toUpperCase() || 'PCS',
+            minStock: Math.max(0, Math.round(Number(medInput.minStock) || 0)),
+            currentStock: Math.max(0, Math.round(Number(medInput.currentStock) || 0)),
+            location: medInput.location.trim() || 'Klinik PKK',
+            sortOrder: (storeRef.current.pkkMedicines || []).length + 1,
+            createdAt: now,
+            updatedAt: now,
+          };
+
+      commit((prev) => {
+        const list = prev.pkkMedicines || [];
+        const nextMedicines = existing
+          ? list.map((m) => (m.id === saved.id ? saved : m))
+          : [saved, ...list];
+
+        // Propagate metadata changes to unlocked DRAFT OBAT_PKK reports
+        const nextReports = prev.reports.map((r) => {
+          if (r.locked || r.status !== 'DRAFT' || r.jenis !== 'OBAT_PKK' || !r.pkkRows) {
+            return r;
+          }
+          let touched = false;
+          const nextRows = r.pkkRows.map((row) => {
+            if (row.medicineId !== saved.id) return row;
+            touched = true;
+            return recalculatePkkReportRow({
+              ...row,
+              codeObat: saved.codeObat,
+              namaObat: saved.namaObat,
+              expiredDate: saved.expiredDate,
+              expiredLabel: saved.expiredLabel || formatPkkExpiredLabel(saved.expiredDate, 'id'),
+              uom: saved.uom,
+              isNearExpiredSection: isPkkNearOrExpired(saved.expiredDate, r.period),
+            });
+          });
+          return touched
+            ? {
+                ...r,
+                pkkRows: nextRows,
+                docHash: computeDocHash(JSON.stringify({ id: r.documentId, nextRows })),
+                updatedAt: now,
+              }
+            : r;
+        });
+
+        return {
+          ...prev,
+          pkkMedicines: nextMedicines,
+          reports: nextReports,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: existing ? 'UPDATE' : 'CREATE',
+              objectType: 'Master Obat PKK',
+              objectLabel: `${saved.codeObat} — ${saved.namaObat}`,
+              newValue: `Stok: ${saved.currentStock} ${saved.uom} · ED: ${saved.expiredLabel || '-'}`,
+            }),
+            ...prev.auditLogs,
+          ].slice(0, 500),
+        };
+      });
+
+      return saved;
+    },
+    [commit]
+  );
+
+  const toggleArchivePkkMedicine = useCallback(
+    (id: string, archived: boolean, actor: User) => {
+      const target = (storeRef.current.pkkMedicines || []).find((m) => m.id === id);
+      if (!target) return;
+      const now = new Date().toISOString();
+      commit((prev) => ({
+        ...prev,
+        pkkMedicines: (prev.pkkMedicines || []).map((m) =>
+          m.id === id ? { ...m, archived, updatedAt: now } : m
+        ),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: archived ? 'ARCHIVE' : 'RESTORE',
+            objectType: 'Master Obat PKK',
+            objectLabel: `${target.codeObat} — ${target.namaObat}`,
+          }),
+          ...prev.auditLogs,
+        ].slice(0, 500),
+      }));
+    },
+    [commit]
+  );
+
+  const deletePkkMedicine = useCallback(
+    (id: string, actor: User): { ok: boolean; error?: string } => {
+      const target = (storeRef.current.pkkMedicines || []).find((m) => m.id === id);
+      if (!target) return { ok: false, error: 'Data obat PKK tidak ditemukan.' };
+      commit((prev) => ({
+        ...prev,
+        pkkMedicines: (prev.pkkMedicines || []).filter((m) => m.id !== id),
+        pkkTransactions: (prev.pkkTransactions || []).filter((t) => t.medicineId !== id),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'DELETE',
+            objectType: 'Master Obat PKK',
+            objectLabel: `${target.codeObat} — ${target.namaObat}`,
+          }),
+          ...prev.auditLogs,
+        ].slice(0, 500),
+      }));
+      return { ok: true };
+    },
+    [commit]
+  );
+
+  const recordPkkTransactions = useCallback(
+    (
+      entries: Array<{
+        medicineId: string;
+        type: PkkTransactionType;
+        qty: number;
+        date: string;
+        note: string;
+        referenceNo?: string;
+      }>,
+      actor: User
+    ): { ok: boolean; error?: string } => {
+      if (entries.length === 0) return { ok: true };
+      const meds = storeRef.current.pkkMedicines || [];
+      const stockMap = new Map<string, number>();
+      meds.forEach((m) => stockMap.set(m.id, m.currentStock));
+
+      for (const e of entries) {
+        if (e.qty <= 0) return { ok: false, error: 'Jumlah transaksi obat harus lebih dari 0.' };
+        const med = meds.find((m) => m.id === e.medicineId);
+        if (!med) return { ok: false, error: 'Data obat PKK tidak ditemukan.' };
+        const curr = stockMap.get(e.medicineId) ?? 0;
+        const isOutgoing =
+          e.type === 'PAKAI_PKK' ||
+          e.type === 'PAKAI_DEPT' ||
+          e.type === 'PAKAI_P3K' ||
+          e.type === 'EXPIRED_DISPOSAL';
+        if (isOutgoing) {
+          if (curr < e.qty) {
+            return {
+              ok: false,
+              error: `Stok obat "${med.namaObat}" tidak mencukupi (tersedia ${curr} ${med.uom}, diminta ${e.qty} ${med.uom}).`,
+            };
+          }
+          stockMap.set(e.medicineId, curr - e.qty);
+        } else if (e.type === 'TERIMA') {
+          stockMap.set(e.medicineId, curr + e.qty);
+        } else {
+          // OPNAME_ADJ treats qty as direct stock set or positive addition
+          stockMap.set(e.medicineId, Math.max(0, curr + e.qty));
+        }
+      }
+
+      const now = new Date().toISOString();
+      const newTxs: PkkMedicineTransaction[] = entries.map((e, idx) => {
+        const med = meds.find((m) => m.id === e.medicineId)!;
+        const txDate = e.date || now.slice(0, 10);
+        return {
+          id: `pkktx-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+          medicineId: med.id,
+          codeObat: med.codeObat,
+          namaObat: med.namaObat,
+          uom: med.uom,
+          type: e.type,
+          qty: Math.round(e.qty),
+          date: txDate,
+          period: txDate.slice(0, 7),
+          recordedByUserId: actor.id,
+          recordedByName: actor.name,
+          note:
+            e.note ||
+            (e.type === 'TERIMA'
+              ? 'Penerimaan obat PKK'
+              : e.type === 'PAKAI_PKK'
+              ? 'Pemakaian harian Klinik PKK'
+              : e.type === 'PAKAI_DEPT'
+              ? 'Pengambilan obat departemen'
+              : e.type === 'PAKAI_P3K'
+              ? 'Pengisian kotak P3K departemen'
+              : 'Penarikan / pemusnahan obat kadaluarsa'),
+          referenceNo: e.referenceNo,
+          createdAt: now,
+        };
+      });
+
+      commit((prev) => {
+        const updatedMeds = (prev.pkkMedicines || []).map((m) => {
+          const nextQty = stockMap.get(m.id);
+          return nextQty !== undefined && nextQty !== m.currentStock
+            ? { ...m, currentStock: nextQty, updatedAt: now }
+            : m;
+        });
+
+        const nextAllTxs = [...newTxs, ...(prev.pkkTransactions || [])];
+
+        // Auto-update matching unlocked DRAFT OBAT_PKK reports for affected periods
+        const affectedPeriods = new Set(newTxs.map((t) => t.period));
+        const nextReports = prev.reports.map((rep) => {
+          if (
+            rep.locked ||
+            rep.status !== 'DRAFT' ||
+            rep.jenis !== 'OBAT_PKK' ||
+            !rep.pkkRows ||
+            !affectedPeriods.has(rep.period)
+          ) {
+            return rep;
+          }
+          const periodNewTxs = newTxs.filter((t) => t.period === rep.period);
+          if (periodNewTxs.length === 0) return rep;
+
+          const rowMap = new Map(rep.pkkRows.map((r) => [r.medicineId, { ...r, dailyUsage: { ...(r.dailyUsage || {}) } }]));
+          for (const tx of periodNewTxs) {
+            let row = rowMap.get(tx.medicineId);
+            if (!row) {
+              const med = updatedMeds.find((m) => m.id === tx.medicineId);
+              if (!med) continue;
+              row = buildPkkReportRow(med, rep.period, nextAllTxs);
+              rowMap.set(tx.medicineId, row);
+              continue;
+            }
+            if (tx.type === 'TERIMA') {
+              row.received += tx.qty;
+            } else if (tx.type === 'PAKAI_PKK') {
+              const dayNum = Number(tx.date.slice(8, 10));
+              if (dayNum >= 1 && dayNum <= 31) {
+                row.dailyUsage[dayNum] = (row.dailyUsage[dayNum] || 0) + tx.qty;
+              }
+            } else if (tx.type === 'PAKAI_DEPT') {
+              row.totalPemakaianDept += tx.qty;
+            } else if (tx.type === 'PAKAI_P3K') {
+              row.totalPemakaianP3k = (row.totalPemakaianP3k || 0) + tx.qty;
+            } else if (tx.type === 'EXPIRED_DISPOSAL') {
+              row.notes = [row.notes, `Penarikan ED -${tx.qty} (${tx.date})`].filter(Boolean).join(' · ');
+              row.totalPemakaianDept += tx.qty;
+            }
+            rowMap.set(tx.medicineId, recalculatePkkReportRow(row));
+          }
+
+          const nextRows = rep.pkkRows.map((orig) => rowMap.get(orig.medicineId) || orig);
+          // Append any newly referenced medicine rows not originally in rep.pkkRows
+          for (const [medId, row] of rowMap.entries()) {
+            if (!rep.pkkRows.some((o) => o.medicineId === medId)) {
+              nextRows.push(row);
+            }
+          }
+
+          return {
+            ...rep,
+            pkkRows: nextRows,
+            docHash: computeDocHash(JSON.stringify({ id: rep.documentId, nextRows })),
+            updatedAt: now,
+          };
+        });
+
+        const criticalNotifs: AppNotification[] = [];
+        for (const med of updatedMeds) {
+          const oldMed = (prev.pkkMedicines || []).find((x) => x.id === med.id);
+          if (oldMed && oldMed.currentStock > med.minStock && med.currentStock <= med.minStock) {
+            criticalNotifs.push({
+              id: `notif-pkk-crit-${Date.now()}-${med.id}`,
+              title: 'Stok Obat PKK Mencapai Minimum',
+              message: `${med.codeObat} ${med.namaObat} tersisa ${med.currentStock} ${med.uom} (Min: ${med.minStock}).`,
+              type: 'STOK_KRITIS',
+              targetRoles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER'],
+              linkTo: '/app/pkk-medicines',
+              read: false,
+              createdAt: now,
+            });
+          }
+        }
+
+        return {
+          ...prev,
+          pkkMedicines: updatedMeds,
+          pkkTransactions: nextAllTxs,
+          reports: nextReports,
+          notifications: [...criticalNotifs, ...prev.notifications],
+          auditLogs: [
+            ...newTxs.map((t) =>
+              makeAudit({
+                userId: actor.id,
+                userName: actor.name,
+                userRole: actor.role,
+                action: 'CREATE',
+                objectType: `Transaksi Obat PKK (${t.type})`,
+                objectLabel: `${t.codeObat} ${t.namaObat} (${t.qty} ${t.uom})`,
+                newValue: t.note,
+              })
+            ),
+            ...prev.auditLogs,
+          ].slice(0, 500),
+        };
+      });
+
+      return { ok: true };
+    },
+    [commit]
+  );
+
   const createOpnameSession = useCallback(
     (
       period: string,
@@ -1830,9 +2220,19 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       let checkRows: ReportCheckRow[] | undefined;
       let inventoryRows: ReportInventoryRow[] | undefined;
+      let pkkRows: ReportPkkRow[] | undefined;
 
       if (jenis === 'INVENTARIS_OVERHEAD') {
         inventoryRows = store.inventories.map((inv) => buildInventoryReportRow(inv, period));
+      } else if (jenis === 'OBAT_PKK') {
+        const activeMeds = (store.pkkMedicines || []).filter((m) => !m.archived);
+        const prevPkkReport =
+          prevFinalReport ||
+          store.reports.find((r) => r.jenis === 'OBAT_PKK' && r.period === prevPeriod);
+        pkkRows = activeMeds.map((med) => {
+          const prevRow = prevPkkReport?.pkkRows?.find((pr) => pr.medicineId === med.id);
+          return buildPkkReportRow(med, period, store.pkkTransactions || [], prevRow);
+        });
       } else {
         const itemsOfType = store.items.filter((i) => !i.archived && i.jenis === jenis);
         checkRows = itemsOfType.map((item) => {
@@ -1869,7 +2269,13 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
 
       const prefixCode =
-        jenis === 'OFFICE_SUPPLIES' ? 'OS' : jenis === 'OVERHEAD_GOODS' ? 'OG' : 'INV';
+        jenis === 'OFFICE_SUPPLIES'
+          ? 'OS'
+          : jenis === 'OVERHEAD_GOODS'
+          ? 'OG'
+          : jenis === 'OBAT_PKK'
+          ? 'PKK'
+          : 'INV';
       const existingDocIds = new Set(store.reports.map((r) => r.documentId));
       let seq = store.reports.length + 1;
       let documentId = `DOC-HR-${prefixCode}-${period.replace('-', '')}-${String(seq).padStart(2, '0')}`;
@@ -1882,24 +2288,32 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           ? 'LIST PENGECHEKAN BARANG OFFICE SUPPLIES'
           : jenis === 'OVERHEAD_GOODS'
           ? 'LIST PENGECHEKAN BARANG OVERHEAD GOODS'
+          : jenis === 'OBAT_PKK'
+          ? 'LAPORAN OBAT PELAYANAN KESEHATAN KERJA (PKK)'
           : 'LIST INVENTARIS OVERHEAD';
 
       const newReport: MonthlyReport = {
         id: `rep-${jenis.toLowerCase()}-${period}-${Date.now()}`,
         documentId,
-        docHash: computeDocHash(JSON.stringify({ documentId, period, checkRows, inventoryRows })),
+        docHash: computeDocHash(JSON.stringify({ documentId, period, checkRows, inventoryRows, pkkRows })),
         jenis,
         title,
         period,
         periodLabel:
-          jenis === 'INVENTARIS_OVERHEAD' ? formatPeriodLong(period) : formatPeriodShort(period),
+          jenis === 'INVENTARIS_OVERHEAD' || jenis === 'OBAT_PKK'
+            ? formatPeriodLong(period)
+            : formatPeriodShort(period),
         department:
           jenis === 'INVENTARIS_OVERHEAD' ? 'Human Resource' : store.settings.department,
-        section: store.settings.section,
+        section:
+          jenis === 'OBAT_PKK'
+            ? 'Administration & Operation · Klinik PKK'
+            : store.settings.section,
         placeDateText,
         status: 'DRAFT',
         checkRows,
         inventoryRows,
+        pkkRows,
         signatureGroups,
         templateId: tpl.id,
         locked: false,
@@ -1935,7 +2349,17 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       return newReport;
     },
-    [commit, store.inventories, store.items, store.reports, store.settings, store.templates, store.transactions]
+    [
+      commit,
+      store.inventories,
+      store.items,
+      store.pkkMedicines,
+      store.pkkTransactions,
+      store.reports,
+      store.settings,
+      store.templates,
+      store.transactions,
+    ]
   );
 
   const updateReportPlaceDate = useCallback(
@@ -2203,6 +2627,108 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [commit, store.reports]
   );
 
+  const updateReportPkkRow = useCallback(
+    (
+      reportId: string,
+      medicineId: string,
+      patch: Partial<
+        Pick<
+          ReportPkkRow,
+          | 'stockAwal'
+          | 'received'
+          | 'dailyUsage'
+          | 'totalPemakaianDept'
+          | 'totalPemakaianP3k'
+          | 'expiredDate'
+          | 'notes'
+        >
+      >,
+      actor: User,
+      confirmResetSignatures = false
+    ): { requiresSignatureResetConfirm?: boolean } => {
+      const rep = store.reports.find((r) => r.id === reportId);
+      if (!rep || rep.locked || rep.jenis !== 'OBAT_PKK' || !rep.pkkRows) return {};
+
+      const hasAnySignature = rep.signatureGroups.some((g) =>
+        g.slots.some((s) => s.status === 'SIGNED')
+      );
+      if (hasAnySignature && !confirmResetSignatures) {
+        return { requiresSignatureResetConfirm: true };
+      }
+
+      const now = new Date().toISOString();
+      commit((prev) => ({
+        ...prev,
+        reports: prev.reports.map((r) => {
+          if (r.id !== reportId || !r.pkkRows) return r;
+          const nextRows = r.pkkRows.map((row) => {
+            if (row.medicineId !== medicineId) return row;
+            const normEd =
+              patch.expiredDate !== undefined
+                ? normalizePkkExpiredDate(patch.expiredDate)
+                : row.expiredDate;
+            const merged: ReportPkkRow = {
+              ...row,
+              ...patch,
+              expiredDate: normEd,
+              expiredLabel: formatPkkExpiredLabel(normEd, 'id'),
+              isNearExpiredSection: isPkkNearOrExpired(normEd, r.period),
+            };
+            return recalculatePkkReportRow(merged);
+          });
+          const nextGroups: SignatureGroup[] = hasAnySignature
+            ? r.signatureGroups.map((g) => ({
+                ...g,
+                slots: g.slots.map((s) => ({
+                  ...s,
+                  status: 'PENDING',
+                  signedByUserId: undefined,
+                  signedByName: undefined,
+                  signedAt: undefined,
+                  signatureImageUrl: undefined,
+                })),
+              }))
+            : r.signatureGroups;
+          return {
+            ...r,
+            pkkRows: nextRows,
+            signatureGroups: nextGroups,
+            status: hasAnySignature ? 'DRAFT' : r.status,
+            version: r.version + 1,
+            versions: [
+              {
+                version: r.version + 1,
+                savedAt: now,
+                savedBy: actor.name,
+                note: hasAnySignature
+                  ? 'Perubahan baris Obat PKK pasca TTD (tanda tangan direset)'
+                  : 'Pembaruan baris laporan Obat PKK',
+              },
+              ...r.versions,
+            ],
+            docHash: computeDocHash(JSON.stringify({ id: r.documentId, nextRows })),
+            updatedAt: now,
+          };
+        }),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'UPDATE',
+            objectType: 'Baris Laporan Obat PKK',
+            objectLabel: rep.documentId,
+            newValue: hasAnySignature ? 'Data diubah & tanda tangan direset' : 'Baris Obat PKK diperbarui',
+          }),
+          ...prev.auditLogs,
+        ].slice(0, 500),
+      }));
+
+      return {};
+    },
+    [commit, store.reports]
+  );
+
   const duplicateReportToNextMonth = useCallback(
     (reportId: string, actor: User): MonthlyReport | null => {
       const src = store.reports.find((r) => r.id === reportId);
@@ -2252,8 +2778,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }));
 
       const itemById = new Map(store.items.map((i) => [i.id, i]));
+      const pkkById = new Map((store.pkkMedicines || []).map((m) => [m.id, m]));
       let checkRows: ReportCheckRow[] | undefined;
       let inventoryRows: ReportInventoryRow[] | undefined;
+      let pkkRows: ReportPkkRow[] | undefined;
 
       if (src.jenis === 'INVENTARIS_OVERHEAD') {
         if (copyMode === 'EXACT_COPY') {
@@ -2263,6 +2791,41 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           inventoryRows = store.inventories.map((inv) =>
             buildInventoryReportRow(inv, targetPeriod)
           );
+        }
+      } else if (src.jenis === 'OBAT_PKK') {
+        if (copyMode === 'EXACT_COPY') {
+          pkkRows = (src.pkkRows || []).map((row) => {
+            const master = pkkById.get(row.medicineId);
+            const ed = master ? master.expiredDate : row.expiredDate;
+            return recalculatePkkReportRow({
+              ...row,
+              codeObat: master ? master.codeObat : row.codeObat,
+              namaObat: master ? master.namaObat : row.namaObat,
+              uom: master ? master.uom : row.uom,
+              expiredDate: ed,
+              expiredLabel: formatPkkExpiredLabel(ed, 'id'),
+              dailyUsage: { ...(row.dailyUsage || {}) },
+              isNearExpiredSection: isPkkNearOrExpired(ed, targetPeriod),
+            });
+          });
+        } else {
+          // ROLLOVER_NEXT: source stockAkhir becomes target stockAwal + pull targetPeriod PKK transactions
+          pkkRows = (src.pkkRows || []).map((row) => {
+            const master = pkkById.get(row.medicineId);
+            if (master) {
+              return buildPkkReportRow(master, targetPeriod, store.pkkTransactions || [], row);
+            }
+            return recalculatePkkReportRow({
+              ...row,
+              stockAwal: row.stockAkhir,
+              received: 0,
+              dailyUsage: {},
+              totalPemakaianPkk: 0,
+              totalPemakaianDept: 0,
+              totalPemakaianP3k: undefined,
+              isNearExpiredSection: isPkkNearOrExpired(row.expiredDate, targetPeriod),
+            });
+          });
         }
       } else if (copyMode === 'EXACT_COPY') {
         checkRows = (src.checkRows || []).map((row) => {
@@ -2312,7 +2875,13 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
 
       const prefixCode =
-        src.jenis === 'OFFICE_SUPPLIES' ? 'OS' : src.jenis === 'OVERHEAD_GOODS' ? 'OG' : 'INV';
+        src.jenis === 'OFFICE_SUPPLIES'
+          ? 'OS'
+          : src.jenis === 'OVERHEAD_GOODS'
+          ? 'OG'
+          : src.jenis === 'OBAT_PKK'
+          ? 'PKK'
+          : 'INV';
       const existingDocIds = new Set(store.reports.map((r) => r.documentId));
       let seq = store.reports.length + 1;
       let documentId = `DOC-HR-${prefixCode}-${targetPeriod.replace('-', '')}-${String(seq).padStart(2, '0')}`;
@@ -2324,12 +2893,12 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const duplicated: MonthlyReport = {
         id: `rep-${src.jenis.toLowerCase()}-${targetPeriod}-${Date.now()}`,
         documentId,
-        docHash: computeDocHash(JSON.stringify({ documentId, targetPeriod, checkRows, inventoryRows })),
+        docHash: computeDocHash(JSON.stringify({ documentId, targetPeriod, checkRows, inventoryRows, pkkRows })),
         jenis: src.jenis,
         title: src.title,
         period: targetPeriod,
         periodLabel:
-          src.jenis === 'INVENTARIS_OVERHEAD'
+          src.jenis === 'INVENTARIS_OVERHEAD' || src.jenis === 'OBAT_PKK'
             ? formatPeriodLong(targetPeriod)
             : formatPeriodShort(targetPeriod),
         department: src.department,
@@ -2338,6 +2907,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         status: 'DRAFT',
         checkRows,
         inventoryRows,
+        pkkRows,
         signatureGroups,
         templateId: tpl.id,
         locked: false,
@@ -2378,7 +2948,16 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       return duplicated;
     },
-    [commit, store.inventories, store.items, store.reports, store.templates, store.transactions]
+    [
+      commit,
+      store.inventories,
+      store.items,
+      store.pkkMedicines,
+      store.pkkTransactions,
+      store.reports,
+      store.templates,
+      store.transactions,
+    ]
   );
 
   const deleteMonthlyReport = useCallback(
@@ -2506,6 +3085,82 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
 
         return { ok: true, updatedCount: updatedCount + removedCount, addedCount };
+      }
+
+      if (rep.jenis === 'OBAT_PKK') {
+        const activeMeds = (store.pkkMedicines || []).filter((m) => !m.archived);
+        const byId = new Map(activeMeds.map((m) => [m.id, m]));
+        const matchedIds = new Set<string>();
+
+        const nextPkkRows: ReportPkkRow[] = (rep.pkkRows || []).map((row) => {
+          const master = byId.get(row.medicineId);
+          if (!master) return row;
+          matchedIds.add(master.id);
+          const nearExp = isPkkNearOrExpired(master.expiredDate, rep.period);
+          const changed =
+            row.codeObat !== master.codeObat ||
+            row.namaObat !== master.namaObat ||
+            row.expiredDate !== master.expiredDate ||
+            row.uom !== master.uom ||
+            Boolean(row.isNearExpiredSection) !== nearExp;
+          if (changed) updatedCount += 1;
+          return recalculatePkkReportRow({
+            ...row,
+            codeObat: master.codeObat,
+            namaObat: master.namaObat,
+            expiredDate: master.expiredDate,
+            expiredLabel: master.expiredLabel || formatPkkExpiredLabel(master.expiredDate, 'id'),
+            uom: master.uom,
+            isNearExpiredSection: nearExp,
+          });
+        });
+
+        for (const med of activeMeds) {
+          if (!matchedIds.has(med.id)) {
+            addedCount += 1;
+            nextPkkRows.push(buildPkkReportRow(med, rep.period, store.pkkTransactions || []));
+          }
+        }
+
+        if (updatedCount > 0 || addedCount > 0) {
+          commit((prev) => ({
+            ...prev,
+            reports: prev.reports.map((r) =>
+              r.id === reportId
+                ? {
+                    ...r,
+                    pkkRows: nextPkkRows,
+                    version: r.version + 1,
+                    versions: [
+                      {
+                        version: r.version + 1,
+                        savedAt: now,
+                        savedBy: actor.name,
+                        note: `Sinkron Master Obat PKK (${updatedCount} diperbarui, ${addedCount} baru)`,
+                      },
+                      ...r.versions,
+                    ],
+                    docHash: computeDocHash(JSON.stringify({ id: r.documentId, nextPkkRows })),
+                    updatedAt: now,
+                  }
+                : r
+            ),
+            auditLogs: [
+              makeAudit({
+                userId: actor.id,
+                userName: actor.name,
+                userRole: actor.role,
+                action: 'UPDATE',
+                objectType: 'Sinkron Master Laporan Obat PKK',
+                objectLabel: rep.documentId,
+                newValue: `${updatedCount} obat diperbarui, ${addedCount} obat baru`,
+              }),
+              ...prev.auditLogs,
+            ].slice(0, 500),
+          }));
+        }
+
+        return { ok: true, updatedCount, addedCount };
       }
 
       const activeMasterOfType = store.items.filter(
@@ -3861,17 +4516,77 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (req.status !== 'MENUNGGU') return { ok: false, error: 'Permintaan sudah diproses.' };
 
       if (approve) {
-        const res = recordTransactions(
-          req.items.map((it) => ({
-            itemId: it.itemId,
-            type: 'PAKAI',
-            qty: it.qty,
-            date: new Date().toISOString().slice(0, 10),
-            note: `Pengambilan Karyawan ${req.requesterName}${req.requesterNik ? ` (${req.requesterNik})` : ''} · ${req.requesterSection}${req.note ? ` — ${req.note}` : ''}`,
-          })),
-          actor
+        const pkkMedIds = new Set((store.pkkMedicines || []).map((m) => m.id));
+        const supplyLines = req.items.filter(
+          (it) => it.jenis !== 'OBAT_PKK' && !pkkMedIds.has(it.itemId)
         );
-        if (!res.ok) return res;
+        const pkkLines = req.items.filter(
+          (it) => it.jenis === 'OBAT_PKK' || pkkMedIds.has(it.itemId)
+        );
+
+        // Pre-validate both stocks before committing either so no partial stock deduction occurs
+        if (supplyLines.length > 0) {
+          const checkMap = new Map(store.items.map((i) => [i.id, i.currentStock]));
+          for (const it of supplyLines) {
+            const item = store.items.find((i) => i.id === it.itemId);
+            if (!item) return { ok: false, error: `Barang "${it.itemName}" tidak ditemukan di Master Item.` };
+            const avail = checkMap.get(it.itemId) ?? 0;
+            if (avail < it.qty) {
+              return {
+                ok: false,
+                error: `Stok "${item.itemName}" tidak mencukupi (tersedia ${avail} ${item.uom}, diminta ${it.qty} ${item.uom}).`,
+              };
+            }
+            checkMap.set(it.itemId, avail - it.qty);
+          }
+        }
+
+        if (pkkLines.length > 0) {
+          const checkPkkMap = new Map((store.pkkMedicines || []).map((m) => [m.id, m.currentStock]));
+          for (const it of pkkLines) {
+            const med = (store.pkkMedicines || []).find((m) => m.id === it.itemId);
+            if (!med) return { ok: false, error: `Obat PKK "${it.itemName}" tidak ditemukan di Master Obat PKK.` };
+            const avail = checkPkkMap.get(it.itemId) ?? 0;
+            if (avail < it.qty) {
+              return {
+                ok: false,
+                error: `Stok obat "${med.namaObat}" tidak mencukupi (tersedia ${avail} ${med.uom}, diminta ${it.qty} ${med.uom}).`,
+              };
+            }
+            checkPkkMap.set(it.itemId, avail - it.qty);
+          }
+        }
+
+        const txDate = new Date().toISOString().slice(0, 10);
+        const noteText = `Pengambilan Karyawan ${req.requesterName}${req.requesterNik ? ` (${req.requesterNik})` : ''} · ${req.requesterSection}${req.note ? ` — ${req.note}` : ''}`;
+
+        if (supplyLines.length > 0) {
+          const res = recordTransactions(
+            supplyLines.map((it) => ({
+              itemId: it.itemId,
+              type: 'PAKAI',
+              qty: it.qty,
+              date: txDate,
+              note: noteText,
+            })),
+            actor
+          );
+          if (!res.ok) return res;
+        }
+
+        if (pkkLines.length > 0) {
+          const pkkRes = recordPkkTransactions(
+            pkkLines.map((it) => ({
+              medicineId: it.itemId,
+              type: 'PAKAI_DEPT',
+              qty: it.qty,
+              date: txDate,
+              note: noteText,
+            })),
+            actor
+          );
+          if (!pkkRes.ok) return pkkRes;
+        }
       }
 
       const now = new Date().toISOString();
@@ -3905,7 +4620,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       return { ok: true };
     },
-    [commit, recordTransactions, store.itemRequests]
+    [commit, recordPkkTransactions, recordTransactions, store.itemRequests, store.items, store.pkkMedicines]
   );
 
   const updateItemRequest = useCallback(
@@ -4634,12 +5349,17 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         importItemsBatch,
         getRecommendedMinStock,
         recordTransactions,
+        upsertPkkMedicine,
+        toggleArchivePkkMedicine,
+        deletePkkMedicine,
+        recordPkkTransactions,
         createOpnameSession,
         reviewOpnameSession,
         createMonthlyReport,
         updateReportPlaceDate,
         updateReportCheckRow,
         updateReportInventoryRow,
+        updateReportPkkRow,
         recalculateReportRemarks,
         duplicateReportToNextMonth,
         duplicateReportCustom,

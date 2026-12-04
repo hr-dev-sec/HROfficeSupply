@@ -43,9 +43,10 @@ import {
   type HrEmployee,
   type HrSection,
   type ItemRequest,
-  type SupplyType,
+  type RequestItemType,
 } from '../types';
 import { formatDateIndo, formatDateTimeIndo } from '../utils/format';
+import { evaluatePkkExpiry } from '../utils/pkkExpiry';
 
 type ActiveTab = 'APPROVAL' | 'EMPLOYEES';
 
@@ -68,7 +69,7 @@ function loadSavedEmpPageSize(): number {
 interface WalkinLine {
   itemId: string;
   itemName: string;
-  jenis: SupplyType;
+  jenis: RequestItemType;
   uom: string;
   qty: number;
 }
@@ -179,10 +180,32 @@ export const RequestsPage: React.FC = () => {
   );
 
   const itemMap = useMemo(() => {
-    const map = new Map<string, (typeof store.items)[number]>();
-    for (const it of store.items) map.set(it.id, it);
+    const map = new Map<
+      string,
+      { id: string; itemName: string; jenis: RequestItemType; uom: string; currentStock: number; archived: boolean }
+    >();
+    for (const it of store.items) {
+      map.set(it.id, {
+        id: it.id,
+        itemName: it.itemName,
+        jenis: it.jenis,
+        uom: it.uom,
+        currentStock: it.currentStock,
+        archived: it.archived,
+      });
+    }
+    for (const med of store.pkkMedicines || []) {
+      map.set(med.id, {
+        id: med.id,
+        itemName: med.namaObat,
+        jenis: 'OBAT_PKK',
+        uom: med.uom,
+        currentStock: med.currentStock,
+        archived: med.archived,
+      });
+    }
     return map;
-  }, [store.items]);
+  }, [store.items, store.pkkMedicines]);
 
   const stats = useMemo(() => {
     const menunggu = store.itemRequests.filter((r) => r.status === 'MENUNGGU').length;
@@ -346,7 +369,7 @@ export const RequestsPage: React.FC = () => {
 
   const handleEditReqAddLine = () => {
     if (!editReqModal || !editReqAddItemId) return;
-    const item = store.items.find((i) => i.id === editReqAddItemId);
+    const item = itemMap.get(editReqAddItemId);
     if (!item) return;
     const addQty = Math.max(1, Math.round(editReqAddQty) || 1);
     setEditReqModal((prev) => {
@@ -598,7 +621,7 @@ export const RequestsPage: React.FC = () => {
   };
 
   const handleAddWalkinLine = () => {
-    const item = store.items.find((i) => i.id === walkinItemId);
+    const item = itemMap.get(walkinItemId);
     if (!item) return;
     if (item.currentStock <= 0) {
       toast(tr('Stok barang habis', 'Item is out of stock'), 'warning');
@@ -637,7 +660,7 @@ export const RequestsPage: React.FC = () => {
     }
     let finalLines = [...walkinLines];
     if (finalLines.length === 0 && walkinItemId) {
-      const item = store.items.find((i) => i.id === walkinItemId);
+      const item = itemMap.get(walkinItemId);
       if (item && item.currentStock > 0) {
         finalLines = [
           {
@@ -837,8 +860,8 @@ export const RequestsPage: React.FC = () => {
           </h2>
           <p className="text-xs text-neutral-500 mt-0.5">
             {tr(
-              `Kelola persetujuan pengambilan Office Supplies & Overhead Goods untuk Seksi ${hrSections.join(', ')}. Stok otomatis terpotong setelah disetujui.`,
-              `Manage Office Supplies & Overhead Goods pickup approvals for ${hrSections.join(', ')} sections. Stock is deducted automatically upon approval.`
+              `Kelola persetujuan pengambilan Office Supplies, Overhead Goods & Obat PKK untuk Seksi ${hrSections.join(', ')}. Stok otomatis terpotong setelah disetujui.`,
+              `Manage Office Supplies, Overhead Goods & PKK Medicine pickup approvals for ${hrSections.join(', ')} sections. Stock is deducted automatically upon approval.`
             )}
           </p>
         </div>
@@ -1121,7 +1144,9 @@ export const RequestsPage: React.FC = () => {
                               <div className="font-medium text-neutral-800 dark:text-neutral-200">
                                 {it.itemName}
                                 <span className="text-neutral-400 text-[11px] ml-1.5">
-                                  ({live?.jenis === 'OVERHEAD_GOODS' || it.jenis === 'OVERHEAD_GOODS'
+                                  ({live?.jenis === 'OBAT_PKK' || it.jenis === 'OBAT_PKK'
+                                    ? 'Obat PKK'
+                                    : live?.jenis === 'OVERHEAD_GOODS' || it.jenis === 'OVERHEAD_GOODS'
                                     ? 'Overhead Goods'
                                     : 'Office Supplies'})
                                 </span>
@@ -1682,7 +1707,10 @@ export const RequestsPage: React.FC = () => {
 
             <div className="space-y-2">
               <label className="block font-semibold">
-                {tr('Tambah Barang (Office Supplies / Overhead Goods)', 'Add Item (Office Supplies / Overhead Goods)')}
+                {tr(
+                  'Tambah Barang (Office Supplies / Overhead Goods / Obat PKK)',
+                  'Add Item (Office Supplies / Overhead Goods / PKK Medicines)'
+                )}
               </label>
               <div className="flex gap-2">
                 <select
@@ -1690,13 +1718,29 @@ export const RequestsPage: React.FC = () => {
                   onChange={(e) => setWalkinItemId(e.target.value)}
                   className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
                 >
-                  {store.items
-                    .filter((i) => !i.archived && i.currentStock > 0)
-                    .map((it) => (
-                      <option key={it.id} value={it.id}>
-                        {it.itemName} ({tr('Stok', 'Stock')}: {it.currentStock} {it.uom})
-                      </option>
-                    ))}
+                  <optgroup label="Office Supplies & Overhead Goods">
+                    {store.items
+                      .filter((i) => !i.archived && i.currentStock > 0)
+                      .map((it) => (
+                        <option key={it.id} value={it.id}>
+                          {it.itemName} ({tr('Stok', 'Stock')}: {it.currentStock} {it.uom})
+                        </option>
+                      ))}
+                  </optgroup>
+                  <optgroup label={tr('Obat PKK (Klinik)', 'PKK Medicines')}>
+                    {(store.pkkMedicines || [])
+                      .filter(
+                        (m) =>
+                          !m.archived &&
+                          m.currentStock > 0 &&
+                          evaluatePkkExpiry(m.expiredDate).level !== 'EXPIRED'
+                      )
+                      .map((med) => (
+                        <option key={med.id} value={med.id}>
+                          [PKK] {med.namaObat} ({tr('Stok', 'Stock')}: {med.currentStock} {med.uom})
+                        </option>
+                      ))}
+                  </optgroup>
                 </select>
                 <input
                   type="number"
@@ -2108,13 +2152,24 @@ export const RequestsPage: React.FC = () => {
                         onChange={(e) => setEditReqAddItemId(e.target.value)}
                         className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
                       >
-                        {store.items
-                          .filter((i) => !i.archived)
-                          .map((it) => (
-                            <option key={it.id} value={it.id}>
-                              {it.itemName} ({tr('Stok', 'Stock')}: {it.currentStock} {it.uom})
-                            </option>
-                          ))}
+                        <optgroup label="Office Supplies & Overhead Goods">
+                          {store.items
+                            .filter((i) => !i.archived)
+                            .map((it) => (
+                              <option key={it.id} value={it.id}>
+                                {it.itemName} ({tr('Stok', 'Stock')}: {it.currentStock} {it.uom})
+                              </option>
+                            ))}
+                        </optgroup>
+                        <optgroup label={tr('Obat PKK (Klinik)', 'PKK Medicines')}>
+                          {(store.pkkMedicines || [])
+                            .filter((m) => !m.archived)
+                            .map((med) => (
+                              <option key={med.id} value={med.id}>
+                                [PKK] {med.namaObat} ({tr('Stok', 'Stock')}: {med.currentStock} {med.uom})
+                              </option>
+                            ))}
+                        </optgroup>
                       </select>
                       <input
                         type="number"

@@ -1,6 +1,7 @@
 import schemaSqlRaw from '../../supabase/01_schema.sql?raw';
 import storageRlsSqlRaw from '../../supabase/02_storage_and_rls.sql?raw';
 import employeeMigrationSqlRaw from '../../supabase/03_migration_hr_employees.sql?raw';
+import pkkMigrationSqlRaw from '../../supabase/04_migration_obat_pkk.sql?raw';
 import type { SupplyHubStore } from '../types';
 
 export function getSupabaseSchemaSql(): string {
@@ -13,6 +14,10 @@ export function getSupabaseStorageRlsSql(): string {
 
 export function getSupabaseEmployeeMigrationSql(): string {
   return employeeMigrationSqlRaw;
+}
+
+export function getSupabasePkkMigrationSql(): string {
+  return pkkMigrationSqlRaw;
 }
 
 function sqlStr(val: string | undefined | null): string {
@@ -128,9 +133,9 @@ export function generateCurrentStoreSeedSql(store: SupplyHubStore): string {
   lines.push('', `-- 8. Laporan Bulanan (${store.reports.length} dokumen)`);
   for (const r of store.reports) {
     lines.push(
-      `insert into public.monthly_reports (id, document_id, doc_hash, jenis, title, period, period_label, department, section, place_date_text, status, check_rows, inventory_rows, signature_groups, template_id, locked, version, versions, rejection_history, created_at, updated_at) values (` +
-        `${sqlStr(r.id)}, ${sqlStr(r.documentId)}, ${sqlStr(r.docHash)}, ${sqlStr(r.jenis)}, ${sqlStr(r.title)}, ${sqlStr(r.period)}, ${sqlStr(r.periodLabel)}, ${sqlStr(r.department)}, ${sqlStr(r.section)}, ${sqlStr(r.placeDateText)}, ${sqlStr(r.status)}, ${sqlJson(r.checkRows)}, ${sqlJson(r.inventoryRows)}, ${sqlJson(r.signatureGroups)}, ${sqlStr(r.templateId || null)}, ${sqlBool(r.locked)}, ${sqlNum(r.version)}, ${sqlJson(r.versions)}, ${sqlJson(r.rejectionHistory)}, ${sqlStr(r.createdAt)}, ${sqlStr(r.updatedAt)}) ` +
-        `on conflict (id) do update set status = excluded.status, check_rows = excluded.check_rows, inventory_rows = excluded.inventory_rows, signature_groups = excluded.signature_groups, locked = excluded.locked, version = excluded.version, versions = excluded.versions, rejection_history = excluded.rejection_history;`
+      `insert into public.monthly_reports (id, document_id, doc_hash, jenis, title, period, period_label, department, section, place_date_text, status, check_rows, inventory_rows, pkk_rows, signature_groups, template_id, locked, version, versions, rejection_history, created_at, updated_at) values (` +
+        `${sqlStr(r.id)}, ${sqlStr(r.documentId)}, ${sqlStr(r.docHash)}, ${sqlStr(r.jenis)}, ${sqlStr(r.title)}, ${sqlStr(r.period)}, ${sqlStr(r.periodLabel)}, ${sqlStr(r.department)}, ${sqlStr(r.section)}, ${sqlStr(r.placeDateText)}, ${sqlStr(r.status)}, ${sqlJson(r.checkRows)}, ${sqlJson(r.inventoryRows)}, ${sqlJson(r.pkkRows)}, ${sqlJson(r.signatureGroups)}, ${sqlStr(r.templateId || null)}, ${sqlBool(r.locked)}, ${sqlNum(r.version)}, ${sqlJson(r.versions)}, ${sqlJson(r.rejectionHistory)}, ${sqlStr(r.createdAt)}, ${sqlStr(r.updatedAt)}) ` +
+        `on conflict (id) do update set status = excluded.status, check_rows = excluded.check_rows, inventory_rows = excluded.inventory_rows, pkk_rows = excluded.pkk_rows, signature_groups = excluded.signature_groups, locked = excluded.locked, version = excluded.version, versions = excluded.versions, rejection_history = excluded.rejection_history;`
     );
   }
 
@@ -210,6 +215,22 @@ export function generateCurrentStoreSeedSql(store: SupplyHubStore): string {
     lines.push(
       `insert into public.audit_logs (id, timestamp, user_id, user_name, user_role, action, object_type, object_label, old_value, new_value) values (` +
         `${sqlStr(a.id)}, ${sqlStr(a.timestamp)}, ${sqlStr(a.userId || null)}, ${sqlStr(a.userName)}, ${sqlStr(a.userRole)}, ${sqlStr(a.action)}, ${sqlStr(a.objectType)}, ${sqlStr(a.objectLabel)}, ${sqlStr(a.oldValue)}, ${sqlStr(a.newValue)}) ` +
+        `on conflict (id) do nothing;`
+    );
+  }
+
+  lines.push('', `-- 14. Master Obat PKK & Transaksi Harian (${(store.pkkMedicines || []).length} obat, ${(store.pkkTransactions || []).length} transaksi)`);
+  for (const m of store.pkkMedicines || []) {
+    lines.push(
+      `insert into public.pkk_medicines (id, code_obat, nama_obat, expired_date, uom, min_stock, current_stock, location, notes, archived, sort_order, created_at, updated_at) values (` +
+        `${sqlStr(m.id)}, ${sqlStr(m.codeObat)}, ${sqlStr(m.namaObat)}, ${sqlStr(m.expiredDate)}, ${sqlStr(m.uom)}, ${sqlNum(m.minStock)}, ${sqlNum(m.currentStock)}, ${sqlStr(m.location)}, ${sqlStr(m.notes)}, ${sqlBool(m.archived)}, ${sqlNum(m.sortOrder)}, ${sqlStr(m.createdAt)}, ${sqlStr(m.updatedAt)}) ` +
+        `on conflict (id) do update set code_obat = excluded.code_obat, nama_obat = excluded.nama_obat, expired_date = excluded.expired_date, uom = excluded.uom, min_stock = excluded.min_stock, current_stock = excluded.current_stock, location = excluded.location, notes = excluded.notes, archived = excluded.archived, sort_order = excluded.sort_order;`
+    );
+  }
+  for (const tx of store.pkkTransactions || []) {
+    lines.push(
+      `insert into public.pkk_medicine_transactions (id, medicine_id, code_obat, nama_obat, uom, type, qty, tx_date, period, recorded_by_user_id, recorded_by_name, note, reference_no, created_at) values (` +
+        `${sqlStr(tx.id)}, ${sqlStr(tx.medicineId)}, ${sqlStr(tx.codeObat)}, ${sqlStr(tx.namaObat)}, ${sqlStr(tx.uom)}, ${sqlStr(tx.type)}, ${sqlNum(tx.qty)}, ${sqlStr(tx.date)}, ${sqlStr(tx.period)}, ${sqlStr(tx.recordedByUserId || null)}, ${sqlStr(tx.recordedByName)}, ${sqlStr(tx.note)}, ${sqlStr(tx.referenceNo)}, ${sqlStr(tx.createdAt)}) ` +
         `on conflict (id) do nothing;`
     );
   }

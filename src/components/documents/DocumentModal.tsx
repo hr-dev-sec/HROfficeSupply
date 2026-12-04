@@ -49,6 +49,12 @@ export const DOCUMENT_CATEGORY_OPTIONS: Array<{
     defaultModule: 'REPORTS',
   },
   {
+    value: 'LAPORAN_OBAT_PKK',
+    label: 'Laporan Bulanan — Obat PKK (Klinik)',
+    labelEn: 'Monthly Report — PKK Medicines',
+    defaultModule: 'PKK',
+  },
+  {
     value: 'ROLLING_FORECAST_GA',
     label: 'Rolling Forecast GA Dept.',
     labelEn: 'GA Dept. Rolling Forecast',

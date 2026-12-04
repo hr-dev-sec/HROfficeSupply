@@ -28,6 +28,7 @@ import {
   Minimize2,
   Package,
   PenTool,
+  Pill,
   Presentation,
   RotateCcw,
   Search,
@@ -102,6 +103,13 @@ const NAV_ITEMS: NavEntry[] = [
     label: 'Inventaris Overhead',
     labelEn: 'Overhead Inventory',
     icon: Box,
+    roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
+  },
+  {
+    to: '/app/pkk-medicines',
+    label: 'Monitoring Obat PKK',
+    labelEn: 'PKK Medicines',
+    icon: Pill,
     roles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
   },
   {
@@ -311,9 +319,11 @@ export const AppShell: React.FC = () => {
 
   const globalResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const activePkk = (store.pkkMedicines || []).filter((m) => !m.archived);
     if (!q) {
       return {
         items: store.items.filter((i) => !i.archived).slice(0, 4),
+        pkkMedicines: activePkk.slice(0, 3),
         reports: store.reports.slice(0, 3),
         inventories: store.inventories.slice(0, 3),
       };
@@ -329,6 +339,14 @@ export const AppShell: React.FC = () => {
               i.location.toLowerCase().includes(q))
         )
         .slice(0, 6),
+      pkkMedicines: activePkk
+        .filter(
+          (m) =>
+            m.namaObat.toLowerCase().includes(q) ||
+            m.codeObat.toLowerCase().includes(q) ||
+            (m.expiredLabel || '').toLowerCase().includes(q)
+        )
+        .slice(0, 5),
       reports: store.reports
         .filter(
           (r) =>
@@ -345,7 +363,7 @@ export const AppShell: React.FC = () => {
         )
         .slice(0, 4),
     };
-  }, [searchQuery, store.inventories, store.items, store.reports]);
+  }, [searchQuery, store.inventories, store.items, store.pkkMedicines, store.reports]);
 
   if (!user) return null;
 
@@ -762,7 +780,7 @@ export const AppShell: React.FC = () => {
                             ? tr('Menguji koneksi...', 'Testing connection...')
                             : tr('Uji Koneksi Database', 'Test Database Connection')}
                         </span>
-                        <span className="text-[10px] text-neutral-400 font-mono-num">19 tbl</span>
+                        <span className="text-[10px] text-neutral-400 font-mono-num">21 tbl</span>
                       </button>
 
                       <div className="grid grid-cols-2 gap-1.5">
@@ -1028,6 +1046,38 @@ export const AppShell: React.FC = () => {
                       </div>
                       <span className="font-mono-num font-semibold">
                         {item.currentStock} {item.uom}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="px-2 text-[11px] font-semibold text-neutral-400 mb-1.5">
+                  {tr('Obat PKK', 'PKK Medicines')} ({globalResults.pkkMedicines.length})
+                </div>
+                <div className="space-y-1">
+                  {globalResults.pkkMedicines.map((med) => (
+                    <button
+                      key={med.id}
+                      type="button"
+                      onClick={() => {
+                        setSearchOpen(false);
+                        navigate('/app/pkk-medicines');
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-neutral-100 dark:hover:bg-neutral-800 text-left text-xs"
+                    >
+                      <div>
+                        <span className="font-mono-num font-semibold text-theme-primary mr-2">
+                          {med.codeObat}
+                        </span>
+                        <span className="font-semibold">{med.namaObat}</span>
+                        {med.expiredLabel && med.expiredLabel !== '-' && (
+                          <span className="text-neutral-500 ml-2">· ED {med.expiredLabel}</span>
+                        )}
+                      </div>
+                      <span className="font-mono-num font-semibold">
+                        {med.currentStock} {med.uom}
                       </span>
                     </button>
                   ))}

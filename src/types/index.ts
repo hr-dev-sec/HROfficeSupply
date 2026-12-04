@@ -20,7 +20,13 @@ export interface User {
 
 export type SupplyType = 'OFFICE_SUPPLIES' | 'OVERHEAD_GOODS';
 
-export type ReportType = 'OFFICE_SUPPLIES' | 'OVERHEAD_GOODS' | 'INVENTARIS_OVERHEAD';
+export type RequestItemType = SupplyType | 'OBAT_PKK';
+
+export type ReportType =
+  | 'OFFICE_SUPPLIES'
+  | 'OVERHEAD_GOODS'
+  | 'INVENTARIS_OVERHEAD'
+  | 'OBAT_PKK';
 
 export interface SupplyItem {
   id: string;
@@ -164,6 +170,69 @@ export interface ReportInventoryRow {
   notes: string;
 }
 
+export interface ReportPkkRow {
+  medicineId: string;
+  codeObat: string;
+  namaObat: string;
+  expiredDate: string; // YYYY-MM or '' if non-expiring
+  expiredLabel: string; // e.g. 'Agustus 2030' or '-'
+  uom: string;
+  stockAwal: number;
+  received: number;
+  dailyUsage: Record<number, number>; // day 1..31 -> qty
+  totalPemakaianPkk: number;
+  stockAkhir: number;
+  totalPemakaianDept: number;
+  totalPemakaianP3k?: number;
+  total: number; // stockAkhir + totalPemakaianDept
+  isNearExpiredSection?: boolean;
+  notes?: string;
+}
+
+export interface PkkMedicineItem {
+  id: string;
+  codeObat: string; // e.g. A-001, B-002
+  namaObat: string; // JENIS OBAT
+  expiredDate: string; // YYYY-MM or '' if non-expiring
+  expiredLabel: string; // e.g. 'Agustus 2030' or '-'
+  uom: string; // PCS, TUBE, BOTOL, BOX, ROLL, PAC, AMPUL, TABUNG, PCS/BOX
+  stockAwal: number; // baseline stock awal bulan
+  currentStock: number;
+  minStock: number;
+  location: string;
+  notes: string;
+  archived: boolean;
+  sortOrder?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PkkTransactionType =
+  | 'TERIMA'
+  | 'PAKAI_PKK'
+  | 'PAKAI_DEPT'
+  | 'PAKAI_P3K'
+  | 'EXPIRED_DISPOSAL'
+  | 'OPNAME_ADJ';
+
+export interface PkkMedicineTransaction {
+  id: string;
+  medicineId: string;
+  codeObat: string;
+  namaObat: string;
+  uom: string;
+  type: PkkTransactionType;
+  qty: number;
+  date: string; // YYYY-MM-DD
+  period: string; // YYYY-MM
+  departmentName?: string;
+  recordedByUserId: string;
+  recordedByName: string;
+  note: string;
+  referenceNo?: string;
+  createdAt: string;
+}
+
 export interface MonthlyReport {
   id: string;
   documentId: string;
@@ -178,6 +247,7 @@ export interface MonthlyReport {
   status: WorkflowStage;
   checkRows?: ReportCheckRow[];
   inventoryRows?: ReportInventoryRow[];
+  pkkRows?: ReportPkkRow[];
   signatureGroups: SignatureGroup[];
   templateId: string;
   locked: boolean;
@@ -271,7 +341,7 @@ export interface ItemRequest {
   items: Array<{
     itemId: string;
     itemName: string;
-    jenis?: SupplyType;
+    jenis?: RequestItemType;
     uom: string;
     qty: number;
   }>;
@@ -341,6 +411,7 @@ export type DocumentCategory =
   | 'LAPORAN_OFFICE_SUPPLIES'
   | 'LAPORAN_OVERHEAD_GOODS'
   | 'LAPORAN_INVENTARIS'
+  | 'LAPORAN_OBAT_PKK'
   | 'ROLLING_FORECAST_GA'
   | 'STOCK_OPNAME'
   | 'BUKTI_SERAH_TERIMA'
@@ -352,6 +423,7 @@ export type DocumentLinkedModule =
   | 'OPNAME'
   | 'TRANSACTIONS'
   | 'INVENTORY'
+  | 'PKK'
   | 'GENERAL';
 
 export interface SystemDocument {
@@ -465,6 +537,8 @@ export interface SupplyHubStore {
   templates: SignatureTemplate[];
   reports: MonthlyReport[];
   inventories: OverheadInventoryItem[];
+  pkkMedicines: PkkMedicineItem[];
+  pkkTransactions: PkkMedicineTransaction[];
   itemRequests: ItemRequest[];
   rollingForecast: RollingForecastData;
   documents: SystemDocument[];

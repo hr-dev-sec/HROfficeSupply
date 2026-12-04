@@ -136,7 +136,9 @@ declare
     'rolling_forecast_submissions',
     'system_documents',
     'app_notifications',
-    'audit_logs'
+    'audit_logs',
+    'pkk_medicines',
+    'pkk_medicine_transactions'
   ];
 begin
   foreach tbl in array tables loop
@@ -168,7 +170,9 @@ declare
     'item_requests',
     'rolling_forecast_rows',
     'system_documents',
-    'app_notifications'
+    'app_notifications',
+    'pkk_medicines',
+    'pkk_medicine_transactions'
   ];
 begin
   foreach tbl in array rt_tables loop

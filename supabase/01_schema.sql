@@ -190,7 +190,7 @@ create index if not exists idx_opname_lines_session on public.opname_lines(sessi
 create table if not exists public.signature_templates (
   id text primary key,
   name text not null,
-  jenis text not null check (jenis in ('OFFICE_SUPPLIES', 'OVERHEAD_GOODS', 'INVENTARIS_OVERHEAD')),
+  jenis text not null check (jenis in ('OFFICE_SUPPLIES', 'OVERHEAD_GOODS', 'INVENTARIS_OVERHEAD', 'OBAT_PKK')),
   is_default boolean not null default false,
   groups jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default timezone('utc', now()),
@@ -209,7 +209,7 @@ create table if not exists public.monthly_reports (
   id text primary key,
   document_id text not null unique,
   doc_hash text not null,
-  jenis text not null check (jenis in ('OFFICE_SUPPLIES', 'OVERHEAD_GOODS', 'INVENTARIS_OVERHEAD')),
+  jenis text not null check (jenis in ('OFFICE_SUPPLIES', 'OVERHEAD_GOODS', 'INVENTARIS_OVERHEAD', 'OBAT_PKK')),
   title text not null,
   period text not null, -- Format YYYY-MM
   period_label text not null,
@@ -219,6 +219,7 @@ create table if not exists public.monthly_reports (
   status text not null check (status in ('DRAFT', 'DILAPORKAN', 'DICHECK', 'MENGETAHUI', 'FINAL')),
   check_rows jsonb,
   inventory_rows jsonb,
+  pkk_rows jsonb,
   signature_groups jsonb not null default '[]'::jsonb,
   template_id text references public.signature_templates(id) on delete set null,
   locked boolean not null default false,
@@ -378,6 +379,7 @@ create table if not exists public.system_documents (
       'LAPORAN_OFFICE_SUPPLIES',
       'LAPORAN_OVERHEAD_GOODS',
       'LAPORAN_INVENTARIS',
+      'LAPORAN_OBAT_PKK',
       'ROLLING_FORECAST_GA',
       'STOCK_OPNAME',
       'BUKTI_SERAH_TERIMA',
@@ -386,7 +388,7 @@ create table if not exists public.system_documents (
   ),
   period text not null, -- Format YYYY-MM
   linked_module text not null default 'GENERAL' check (
-    linked_module in ('REPORTS', 'FORECAST', 'OPNAME', 'TRANSACTIONS', 'INVENTORY', 'GENERAL')
+    linked_module in ('REPORTS', 'FORECAST', 'OPNAME', 'TRANSACTIONS', 'INVENTORY', 'PKK', 'GENERAL')
   ),
   linked_report_id text references public.monthly_reports(id) on delete set null,
   file_name text not null,
@@ -448,7 +450,58 @@ create table if not exists public.audit_logs (
 create index if not exists idx_audit_logs_ts on public.audit_logs(timestamp desc);
 
 -- ============================================================================
--- 13. STORED FUNCTION: SINKRONISASI RE-ORGANISASI AKUN PENGGUNA
+-- 14. MODUL MONITORING OBAT PKK (Pelayanan Kesehatan Kerja)
+-- ============================================================================
+create table if not exists public.pkk_medicines (
+  id text primary key,
+  code_obat text not null,
+  nama_obat text not null,
+  expired_date text not null default '', -- Format YYYY-MM
+  uom text not null default 'PCS',
+  min_stock integer not null default 1 check (min_stock >= 0),
+  current_stock integer not null default 0 check (current_stock >= 0),
+  location text not null default 'Klinik PKK',
+  notes text not null default '',
+  archived boolean not null default false,
+  sort_order integer,
+  created_at timestamptz not null default timezone('utc', now()),
+  updated_at timestamptz not null default timezone('utc', now())
+);
+
+create index if not exists idx_pkk_medicines_code on public.pkk_medicines(code_obat);
+create index if not exists idx_pkk_medicines_expired on public.pkk_medicines(expired_date);
+create index if not exists idx_pkk_medicines_archived on public.pkk_medicines(archived);
+
+drop trigger if exists trg_pkk_medicines_updated_at on public.pkk_medicines;
+create trigger trg_pkk_medicines_updated_at
+before update on public.pkk_medicines
+for each row execute function public.set_updated_at();
+
+create table if not exists public.pkk_medicine_transactions (
+  id text primary key,
+  medicine_id text not null references public.pkk_medicines(id) on delete cascade,
+  code_obat text not null default '',
+  nama_obat text not null,
+  uom text not null default 'PCS',
+  type text not null check (
+    type in ('TERIMA', 'PAKAI_PKK', 'PAKAI_DEPT', 'PAKAI_P3K', 'EXPIRED_DISPOSAL', 'OPNAME_ADJ')
+  ),
+  qty integer not null,
+  tx_date date not null,
+  period text not null, -- Format YYYY-MM
+  recorded_by_user_id text references public.app_users(id) on delete set null,
+  recorded_by_name text not null,
+  note text not null default '',
+  reference_no text,
+  created_at timestamptz not null default timezone('utc', now())
+);
+
+create index if not exists idx_pkk_tx_period on public.pkk_medicine_transactions(period);
+create index if not exists idx_pkk_tx_medicine on public.pkk_medicine_transactions(medicine_id);
+create index if not exists idx_pkk_tx_date on public.pkk_medicine_transactions(tx_date desc);
+
+-- ============================================================================
+-- 15. STORED FUNCTION: SINKRONISASI RE-ORGANISASI AKUN PENGGUNA
 --     Otomatis menyelaraskan Nama & Jabatan baru ke Template Tanda Tangan
 --     dan Laporan Bulanan yang belum Final (locked = false).
 -- ============================================================================

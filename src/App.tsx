@@ -21,6 +21,7 @@ import { LoginPage } from './pages/LoginPage';
 import { MasterItemsPage } from './pages/MasterItemsPage';
 import { OpnamePage } from './pages/OpnamePage';
 import { OverheadInventoryPage } from './pages/OverheadInventoryPage';
+import { PkkMedicinePage } from './pages/PkkMedicinePage';
 import { PublicRequestPage } from './pages/PublicRequestPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { RequestsPage } from './pages/RequestsPage';
@@ -106,6 +107,14 @@ export default function App() {
                     element={
                       <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
                         <OverheadInventoryPage />
+                      </RoleGuard>
+                    }
+                  />
+                  <Route
+                    path="pkk-medicines"
+                    element={
+                      <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
+                        <PkkMedicinePage />
                       </RoleGuard>
                     }
                   />

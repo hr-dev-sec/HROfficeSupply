@@ -23,6 +23,7 @@ import {
   FileCheck2,
   Package,
   PenTool,
+  Pill,
   Send,
   Share2,
   TrendingDown,
@@ -41,6 +42,7 @@ import {
   formatPeriodShort,
   getStageLabel,
 } from '../utils/format';
+import { evaluatePkkExpiry, formatPkkExpiredLabel } from '../utils/pkkExpiry';
 
 const STORAGE_CELLS = [
   { key: 'Lemari 5 Baris 1', cabinet: 'Lemari 5', row: 'Baris 1' },
@@ -139,6 +141,8 @@ export const DashboardPage: React.FC = () => {
           !i.archived &&
           (selectedReportType === 'INVENTARIS_OVERHEAD'
             ? i.jenis === 'OVERHEAD_GOODS'
+            : selectedReportType === 'OBAT_PKK'
+            ? true
             : i.jenis === selectedReportType)
       ),
     [selectedReportType, store.items]
@@ -148,6 +152,69 @@ export const DashboardPage: React.FC = () => {
     () => activeItems.filter((i) => i.currentStock <= i.minStock),
     [activeItems]
   );
+
+  // Live Obat PKK & Expiry Monitoring summary
+  const pkkOverview = useMemo(() => {
+    const activeMeds = (store.pkkMedicines || []).filter((m) => !m.archived);
+    let expired = 0;
+    let critical3m = 0;
+    let warning6m = 0;
+    let lowStock = 0;
+    const urgentList: Array<{
+      id: string;
+      codeObat: string;
+      namaObat: string;
+      expiredLabel: string;
+      statusLabel: string;
+      level: 'EXPIRED' | 'CRITICAL_3M' | 'WARNING_6M';
+      currentStock: number;
+      uom: string;
+      monthsRemaining: number;
+    }> = [];
+
+    for (const med of activeMeds) {
+      if (med.currentStock <= med.minStock) lowStock += 1;
+      const ev = evaluatePkkExpiry(med.expiredDate, selectedPeriod);
+      if (ev.level === 'EXPIRED') expired += 1;
+      else if (ev.level === 'CRITICAL_3M') critical3m += 1;
+      else if (ev.level === 'WARNING_6M') warning6m += 1;
+
+      if (ev.level === 'EXPIRED' || ev.level === 'CRITICAL_3M' || ev.level === 'WARNING_6M') {
+        urgentList.push({
+          id: med.id,
+          codeObat: med.codeObat,
+          namaObat: med.namaObat,
+          expiredLabel: med.expiredLabel || formatPkkExpiredLabel(med.expiredDate, language),
+          statusLabel: language === 'en' ? ev.labelEn : ev.labelId,
+          level: ev.level,
+          currentStock: med.currentStock,
+          uom: med.uom,
+          monthsRemaining: ev.monthsRemaining ?? 0,
+        });
+      }
+    }
+
+    urgentList.sort((a, b) => a.monthsRemaining - b.monthsRemaining);
+
+    const periodPkkUsage = (store.pkkTransactions || [])
+      .filter(
+        (t) =>
+          t.period === selectedPeriod &&
+          (t.type === 'PAKAI_PKK' || t.type === 'PAKAI_DEPT' || t.type === 'PAKAI_P3K')
+      )
+      .reduce((sum, t) => sum + t.qty, 0);
+
+    return {
+      total: activeMeds.length,
+      expired,
+      critical3m,
+      warning6m,
+      nearTotal: expired + critical3m + warning6m,
+      lowStock,
+      periodPkkUsage,
+      urgentList: urgentList.slice(0, 5),
+    };
+  }, [language, selectedPeriod, store.pkkMedicines, store.pkkTransactions]);
 
   const activeForecastMonth = store.rollingForecast.activeMonth;
   const forecastSummary = useMemo(() => {
@@ -161,16 +228,19 @@ export const DashboardPage: React.FC = () => {
   }, [activeForecastMonth, store.rollingForecast.rows]);
 
   const monthlyUsageQty = useMemo(() => {
+    if (selectedReportType === 'OBAT_PKK') return pkkOverview.periodPkkUsage;
     return store.transactions
       .filter((t) => t.period === selectedPeriod && t.type === 'PAKAI')
       .reduce((sum, t) => sum + t.qty, 0);
-  }, [selectedPeriod, store.transactions]);
+  }, [pkkOverview.periodPkkUsage, selectedPeriod, selectedReportType, store.transactions]);
 
   const activeReport = useMemo(() => {
     return (
       store.reports.find(
         (r) => r.period === selectedPeriod && r.jenis === selectedReportType
-      ) || store.reports[0]
+      ) ||
+      store.reports.find((r) => r.jenis === selectedReportType) ||
+      store.reports[0]
     );
   }, [selectedPeriod, selectedReportType, store.reports]);
 
@@ -376,6 +446,7 @@ export const DashboardPage: React.FC = () => {
                 { id: 'OFFICE_SUPPLIES', label: 'Office Supplies' },
                 { id: 'OVERHEAD_GOODS', label: 'Overhead Goods' },
                 { id: 'INVENTARIS_OVERHEAD', label: tr('Inventaris', 'Inventory') },
+                { id: 'OBAT_PKK', label: 'Obat PKK' },
               ] as Array<{ id: ReportType; label: string }>
             ).map((tab) => (
               <button
@@ -544,6 +615,128 @@ export const DashboardPage: React.FC = () => {
             )}
           </button>
         </div>
+      </div>
+
+      {/* Monitoring Obat PKK & Expired Date Card */}
+      <div className="p-5 sm:p-6 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-900/60 flex items-center justify-center text-emerald-700 dark:text-emerald-400 shrink-0">
+              <Pill className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold">
+                {tr(
+                  'Monitoring Obat PKK & Peringatan Expired Date (< 6 Bulan)',
+                  'PKK Medicine & Expiry Date Alert Monitoring (< 6 Months)'
+                )}
+              </h3>
+              <p className="text-xs text-neutral-500 mt-0.5">
+                {tr(
+                  `Pelayanan Kesehatan Kerja (PKK) · Acuan periode ${formatPeriodShort(selectedPeriod, language)} · Sinkron otomatis dengan Laporan Bulanan Obat PKK`,
+                  `Occupational Health Clinic (PKK) · Reference period ${formatPeriodShort(selectedPeriod, language)} · Auto-synced with Monthly PKK Medicine Report`
+                )}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('/app/pkk-medicines')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold transition cursor-pointer"
+            >
+              <Pill className="w-3.5 h-3.5" />
+              {tr('Kelola Obat PKK', 'Manage PKK Medicines')}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/app/reports')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 hover:border-theme-primary text-xs font-semibold transition cursor-pointer"
+            >
+              {tr('Buka Laporan PKK', 'Open PKK Report')}
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="p-3.5 rounded-xl border border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#0F1114]">
+            <div className="text-[11px] font-semibold text-neutral-500">{tr('Total Obat Aktif', 'Active Medicines')}</div>
+            <div className="text-xl font-extrabold font-mono-num mt-1">{pkkOverview.total}</div>
+          </div>
+          <div className="p-3.5 rounded-xl border border-red-200/80 dark:border-red-900/60 bg-red-50/60 dark:bg-red-950/25">
+            <div className="text-[11px] font-semibold text-red-700 dark:text-red-400">
+              {tr('Sudah Expired', 'Expired')}
+            </div>
+            <div className="text-xl font-extrabold font-mono-num text-red-600 dark:text-red-400 mt-1">
+              {pkkOverview.expired}
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl border border-amber-200/80 dark:border-amber-900/60 bg-amber-50/60 dark:bg-amber-950/25">
+            <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-400">
+              {tr('Kritis ≤ 3 Bulan', 'Critical ≤ 3 Mo')}
+            </div>
+            <div className="text-xl font-extrabold font-mono-num text-amber-700 dark:text-amber-400 mt-1">
+              {pkkOverview.critical3m}
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl border border-yellow-200/80 dark:border-yellow-900/60 bg-yellow-50/60 dark:bg-yellow-950/20">
+            <div className="text-[11px] font-semibold text-yellow-800 dark:text-yellow-300">
+              {tr('Waspada < 6 Bulan', 'Warning < 6 Mo')}
+            </div>
+            <div className="text-xl font-extrabold font-mono-num text-yellow-700 dark:text-yellow-300 mt-1">
+              {pkkOverview.warning6m}
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl border border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#0F1114] col-span-2 sm:col-span-1">
+            <div className="text-[11px] font-semibold text-neutral-500">
+              {tr('Stok Menipis / Habis', 'Low / Empty Stock')}
+            </div>
+            <div className="text-xl font-extrabold font-mono-num text-theme-primary mt-1">
+              {pkkOverview.lowStock}
+            </div>
+          </div>
+        </div>
+
+        {pkkOverview.urgentList.length > 0 && (
+          <div className="rounded-xl border border-neutral-200/80 dark:border-neutral-800 overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-neutral-50 dark:bg-[#0F1114] text-[11px] text-neutral-500 border-b border-neutral-200 dark:border-neutral-800">
+                <tr>
+                  <th className="py-2 px-3 font-semibold">{tr('Kode', 'Code')}</th>
+                  <th className="py-2 px-3 font-semibold">{tr('Nama Obat PKK', 'PKK Medicine')}</th>
+                  <th className="py-2 px-3 font-semibold">{tr('Expired Date', 'Expiry Date')}</th>
+                  <th className="py-2 px-3 font-semibold">{tr('Status Pantauan', 'Alert Status')}</th>
+                  <th className="py-2 px-3 font-semibold text-right">{tr('Stok', 'Stock')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                {pkkOverview.urgentList.map((med) => (
+                  <tr key={med.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-800/40">
+                    <td className="py-2 px-3 font-mono-num text-neutral-500">{med.codeObat}</td>
+                    <td className="py-2 px-3 font-semibold">{med.namaObat}</td>
+                    <td className="py-2 px-3 font-mono-num">{med.expiredLabel}</td>
+                    <td className="py-2 px-3">
+                      <span
+                        className={`font-semibold ${
+                          med.level === 'EXPIRED'
+                            ? 'text-red-600 dark:text-red-400'
+                            : 'text-amber-700 dark:text-amber-400'
+                        }`}
+                      >
+                        {med.statusLabel}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono-num font-bold">
+                      {med.currentStock} {med.uom}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Charts Row: 12-Month Area Chart + Category Donut */}

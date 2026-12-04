@@ -1,8 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Check, Pencil, PenTool, RotateCcw, X } from 'lucide-react';
-import type { MonthlyReport, ReportCheckRow, ReportInventoryRow, SignatureSlot } from '../../types';
+import type {
+  MonthlyReport,
+  ReportCheckRow,
+  ReportInventoryRow,
+  ReportPkkRow,
+  SignatureSlot,
+} from '../../types';
 import { formatDateTimeIndo } from '../../utils/format';
+import {
+  evaluatePkkExpiry,
+  formatPkkExpiredLabel,
+  getDaysInPeriod,
+  isPkkNearOrExpired,
+} from '../../utils/pkkExpiry';
 import { resolveCheckRowRemark } from '../../utils/reportRemarks';
 
 interface A3ReportDocumentProps {
@@ -22,6 +34,21 @@ interface A3ReportDocumentProps {
     inventoryId: string,
     patch: Partial<Pick<ReportInventoryRow, 'qty' | 'location' | 'condition' | 'notes'>>
   ) => void;
+  onEditPkkRow?: (
+    medicineId: string,
+    patch: Partial<
+      Pick<
+        ReportPkkRow,
+        | 'stockAwal'
+        | 'received'
+        | 'dailyUsage'
+        | 'totalPemakaianDept'
+        | 'totalPemakaianP3k'
+        | 'expiredDate'
+        | 'notes'
+      >
+    >
+  ) => void;
   onEditPlaceDate?: (val: string) => void;
   onClickSignSlot?: (groupId: string, slot: SignatureSlot) => void;
 }
@@ -37,6 +64,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
   locations = [],
   onEditCheckRow,
   onEditInventoryRow,
+  onEditPkkRow,
   onEditPlaceDate,
   onClickSignSlot,
 }) => {
@@ -44,6 +72,62 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
   const [quickEditDraft, setQuickEditDraft] = useState<string>('');
   const [quickEditInvId, setQuickEditInvId] = useState<string | null>(null);
   const [quickEditInvDraft, setQuickEditInvDraft] = useState<string>('');
+
+  const isPkkReport = report.jenis === 'OBAT_PKK';
+
+  const pkkDayNumbers = useMemo(() => {
+    const count = getDaysInPeriod(report.period);
+    return Array.from({ length: count }, (_, idx) => idx + 1);
+  }, [report.period]);
+
+  const pkkRows = useMemo(() => report.pkkRows || [], [report.pkkRows]);
+
+  const pkkNearExpiredRows = useMemo(
+    () =>
+      pkkRows.filter(
+        (row) => isPkkNearOrExpired(row.expiredDate, report.period) || row.isNearExpiredSection
+      ),
+    [pkkRows, report.period]
+  );
+
+  const pkkSummary = useMemo(() => {
+    let totalStockAwal = 0;
+    let totalReceived = 0;
+    let totalPemakaianPkk = 0;
+    let totalStockAkhir = 0;
+    let totalPemakaianDept = 0;
+    let totalCombined = 0;
+    let expiredCount = 0;
+    let critical3mCount = 0;
+    let warning6mCount = 0;
+
+    for (const row of pkkRows) {
+      totalStockAwal += row.stockAwal;
+      totalReceived += row.received;
+      totalPemakaianPkk += row.totalPemakaianPkk;
+      totalStockAkhir += row.stockAkhir;
+      totalPemakaianDept += row.totalPemakaianDept;
+      totalCombined += row.total;
+      const ev = evaluatePkkExpiry(row.expiredDate, report.period);
+      if (ev.level === 'EXPIRED') expiredCount += 1;
+      else if (ev.level === 'CRITICAL_3M') critical3mCount += 1;
+      else if (ev.level === 'WARNING_6M') warning6mCount += 1;
+    }
+
+    return {
+      totalItems: pkkRows.length,
+      totalStockAwal,
+      totalReceived,
+      totalPemakaianPkk,
+      totalStockAkhir,
+      totalPemakaianDept,
+      totalCombined,
+      expiredCount,
+      critical3mCount,
+      warning6mCount,
+      nearExpiredTotal: pkkNearExpiredRows.length,
+    };
+  }, [pkkRows, pkkNearExpiredRows.length, report.period]);
 
   // Group checkRows by kategori preserving order for exact rowspan merge like PDF
   const groupedCheckRows = useMemo(() => {
@@ -81,7 +165,11 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
       : `/verifikasi/${report.documentId}`;
 
   return (
-    <div className="a3-report-sheet bg-white text-[#111827] border border-neutral-300 shadow-sm rounded-xl p-6 sm:p-8 min-w-[1060px] mx-auto">
+    <div
+      className={`a3-report-sheet bg-white text-[#111827] border border-neutral-300 shadow-sm rounded-xl p-6 sm:p-8 mx-auto ${
+        isPkkReport ? 'min-w-[1480px]' : 'min-w-[1060px]'
+      }`}
+    >
       {/* Kop Laporan persis PDF */}
       <div className="relative flex items-start justify-between mb-3">
         <div className="flex items-center gap-3">
@@ -91,11 +179,22 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
             referrerPolicy="no-referrer"
             className="h-10 w-auto object-contain"
           />
+          {isPkkReport && (
+            <div className="text-[10px] leading-tight text-neutral-700 font-semibold border-l border-neutral-300 pl-3">
+              <div>PT AJINOMOTO INDONESIA</div>
+              <div>PT AJINEX INTERNATIONAL — MOJOKERTO FACTORY</div>
+            </div>
+          )}
         </div>
         <div className="flex-1 text-center px-4">
           <h2 className="text-[17px] font-extrabold tracking-wide uppercase text-black font-display">
             {report.title}
           </h2>
+          {isPkkReport && (
+            <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-700 mt-0.5">
+              BULAN {report.periodLabel.toUpperCase()}
+            </div>
+          )}
         </div>
         <div className="text-right text-[10px] text-neutral-600 font-mono-num">
           <div>{report.documentId}</div>
@@ -117,7 +216,423 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
       </div>
 
       {/* Tabel Utama */}
-      {report.jenis !== 'INVENTARIS_OVERHEAD' ? (
+      {isPkkReport ? (
+        <div className="space-y-5">
+          {/* Executive KPI Summary Strip */}
+          <div className="grid grid-cols-6 gap-2.5 text-[10.5px]">
+            <div className="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2">
+              <div className="text-[9.5px] font-semibold uppercase tracking-wide text-neutral-500">
+                Total Item Obat PKK
+              </div>
+              <div className="text-[15px] font-extrabold font-mono-num text-black mt-0.5">
+                {pkkSummary.totalItems} <span className="text-[10px] font-medium text-neutral-500">jenis</span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2">
+              <div className="text-[9.5px] font-semibold uppercase tracking-wide text-neutral-500">
+                Stock Awal / Received
+              </div>
+              <div className="text-[15px] font-extrabold font-mono-num text-black mt-0.5">
+                {pkkSummary.totalStockAwal.toLocaleString('id-ID')}{' '}
+                <span className="text-[10px] font-semibold text-emerald-700">
+                  +{pkkSummary.totalReceived.toLocaleString('id-ID')}
+                </span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2">
+              <div className="text-[9.5px] font-semibold uppercase tracking-wide text-neutral-500">
+                Total Pemakaian PKK
+              </div>
+              <div className="text-[15px] font-extrabold font-mono-num text-[#B91C1C] mt-0.5">
+                {pkkSummary.totalPemakaianPkk.toLocaleString('id-ID')}
+              </div>
+            </div>
+            <div className="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2">
+              <div className="text-[9.5px] font-semibold uppercase tracking-wide text-neutral-500">
+                Pemakaian Dept / Stock Akhir
+              </div>
+              <div className="text-[15px] font-extrabold font-mono-num text-black mt-0.5">
+                {pkkSummary.totalPemakaianDept.toLocaleString('id-ID')}{' '}
+                <span className="text-[10px] font-medium text-neutral-500">
+                  / {pkkSummary.totalStockAkhir.toLocaleString('id-ID')}
+                </span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-red-300 bg-red-50/80 px-3 py-2">
+              <div className="text-[9.5px] font-semibold uppercase tracking-wide text-red-700">
+                Obat Sudah Expired
+              </div>
+              <div className="text-[15px] font-extrabold font-mono-num text-[#B91C1C] mt-0.5">
+                {pkkSummary.expiredCount}{' '}
+                <span className="text-[10px] font-medium text-red-700">item</span>
+              </div>
+            </div>
+            <div className="rounded-lg border border-amber-300 bg-amber-50/80 px-3 py-2">
+              <div className="text-[9.5px] font-semibold uppercase tracking-wide text-amber-800">
+                Akan Expired &lt; 6 Bulan
+              </div>
+              <div className="text-[15px] font-extrabold font-mono-num text-[#92400E] mt-0.5">
+                {pkkSummary.critical3mCount + pkkSummary.warning6mCount}{' '}
+                <span className="text-[10px] font-medium text-amber-800">
+                  (Total Pantauan: {pkkSummary.nearExpiredTotal})
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Tabel 1: Daftar Pemakaian Harian & Stock Obat PKK */}
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse border border-black text-[9px] leading-tight">
+              <thead>
+                <tr className="bg-[#F3F4F6] text-black font-bold text-center">
+                  <th rowSpan={2} className="border border-black px-1 py-1 w-7">NO</th>
+                  <th rowSpan={2} className="border border-black px-1.5 py-1 w-16">NO ID<br />OBAT</th>
+                  <th rowSpan={2} className="border border-black px-1.5 py-1 min-w-[165px] text-left">JENIS OBAT</th>
+                  <th rowSpan={2} className="border border-black px-1.5 py-1 w-24">EXPIRED<br />DATE</th>
+                  <th rowSpan={2} className="border border-black px-1 py-1 w-12">SATUAN<br />(Order)</th>
+                  <th rowSpan={2} className="border border-black px-1 py-1 w-11">STOCK<br />AWAL</th>
+                  <th rowSpan={2} className="border border-black px-1 py-1 w-11">RECEIVED</th>
+                  <th colSpan={pkkDayNumbers.length} className="border border-black px-1 py-0.5 bg-[#E5E7EB]">
+                    PEMAKAIAN HARIAN PKK — TANGGAL (1 s/d {pkkDayNumbers.length})
+                  </th>
+                  <th rowSpan={2} className="border border-black px-1 py-1 w-12 bg-[#FEF2F2]">
+                    TOTAL<br />Pemakaian<br />PKK
+                  </th>
+                  <th rowSpan={2} className="border border-black px-1 py-1 w-12 bg-[#EFF6FF]">
+                    STOCK<br />AKHIR
+                  </th>
+                  <th rowSpan={2} className="border border-black px-1 py-1 w-12">
+                    Total<br />Pemakaian<br />Dept
+                  </th>
+                  <th rowSpan={2} className="border border-black px-1 py-1 w-12 bg-[#F3F4F6]">
+                    Total
+                  </th>
+                </tr>
+                <tr className="bg-[#F3F4F6] text-black font-bold text-center">
+                  {pkkDayNumbers.map((d) => (
+                    <th key={d} className="border border-black px-0.5 py-0.5 w-[22px] font-mono-num">
+                      {d}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {pkkRows.map((row, idx) => {
+                  const ev = evaluatePkkExpiry(row.expiredDate, report.period);
+                  const isEditablePkk = editable && !report.locked && Boolean(onEditPkkRow);
+                  const expCellClass =
+                    ev.level === 'EXPIRED'
+                      ? 'bg-red-100 text-[#B91C1C] font-bold'
+                      : ev.level === 'CRITICAL_3M'
+                      ? 'bg-amber-100 text-[#92400E] font-bold'
+                      : ev.level === 'WARNING_6M'
+                      ? 'bg-yellow-50 text-[#92400E] font-semibold'
+                      : 'text-neutral-800';
+                  const rowBg =
+                    ev.level === 'EXPIRED'
+                      ? 'bg-red-50/40'
+                      : row.stockAkhir === 0
+                      ? 'bg-neutral-50/80'
+                      : 'bg-white';
+
+                  return (
+                    <tr key={row.medicineId} className={rowBg}>
+                      <td className="border border-black px-1 py-0.5 text-center tabular-nums font-medium">
+                        {idx + 1}
+                      </td>
+                      <td className="border border-black px-1 py-0.5 text-center font-mono-num whitespace-nowrap">
+                        {row.codeObat}
+                      </td>
+                      <td className="border border-black px-1.5 py-0.5 text-left font-medium">
+                        {row.namaObat}
+                      </td>
+                      <td
+                        className={`border border-black px-1 py-0.5 text-center whitespace-nowrap ${expCellClass}`}
+                        title={ev.labelId}
+                      >
+                        {row.expiredLabel || formatPkkExpiredLabel(row.expiredDate, 'id')}
+                      </td>
+                      <td className="border border-black px-1 py-0.5 text-center whitespace-nowrap">
+                        {row.uom}
+                      </td>
+                      <td className="border border-black px-0.5 py-0.5 text-center tabular-nums">
+                        {isEditablePkk && onEditPkkRow ? (
+                          <input
+                            type="number"
+                            min={0}
+                            value={row.stockAwal}
+                            onChange={(e) =>
+                              onEditPkkRow(row.medicineId, {
+                                stockAwal: Math.max(0, Number(e.target.value)),
+                              })
+                            }
+                            className="w-10 text-center bg-amber-50 border border-amber-300 rounded px-0.5 py-0 text-[9px]"
+                          />
+                        ) : (
+                          row.stockAwal
+                        )}
+                      </td>
+                      <td className="border border-black px-0.5 py-0.5 text-center tabular-nums">
+                        {isEditablePkk && onEditPkkRow ? (
+                          <input
+                            type="number"
+                            min={0}
+                            value={row.received}
+                            onChange={(e) =>
+                              onEditPkkRow(row.medicineId, {
+                                received: Math.max(0, Number(e.target.value)),
+                              })
+                            }
+                            className="w-10 text-center bg-amber-50 border border-amber-300 rounded px-0.5 py-0 text-[9px]"
+                          />
+                        ) : row.received > 0 ? (
+                          <span className="font-semibold text-emerald-700">{row.received}</span>
+                        ) : (
+                          ''
+                        )}
+                      </td>
+                      {pkkDayNumbers.map((day) => {
+                        const val = row.dailyUsage?.[day] || 0;
+                        return (
+                          <td
+                            key={day}
+                            className={`border border-black px-0.5 py-0.5 text-center tabular-nums ${
+                              val > 0 ? 'bg-red-50/70 font-semibold text-black' : ''
+                            }`}
+                          >
+                            {isEditablePkk && onEditPkkRow ? (
+                              <input
+                                type="number"
+                                min={0}
+                                value={val || ''}
+                                onChange={(e) => {
+                                  const nextVal = Math.max(0, Number(e.target.value) || 0);
+                                  const nextDaily = { ...(row.dailyUsage || {}) };
+                                  if (nextVal > 0) nextDaily[day] = nextVal;
+                                  else delete nextDaily[day];
+                                  onEditPkkRow(row.medicineId, { dailyUsage: nextDaily });
+                                }}
+                                className="w-5 text-center bg-amber-50/70 border border-amber-200 rounded px-0 py-0 text-[8.5px]"
+                              />
+                            ) : val > 0 ? (
+                              val
+                            ) : (
+                              ''
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td className="border border-black px-1 py-0.5 text-center font-bold tabular-nums bg-[#FEF2F2]/60 text-[#B91C1C]">
+                        {row.totalPemakaianPkk}
+                      </td>
+                      <td
+                        className={`border border-black px-1 py-0.5 text-center font-bold tabular-nums bg-[#EFF6FF]/60 ${
+                          row.stockAkhir === 0 ? 'text-[#B91C1C]' : 'text-black'
+                        }`}
+                      >
+                        {row.stockAkhir}
+                      </td>
+                      <td className="border border-black px-0.5 py-0.5 text-center tabular-nums">
+                        {isEditablePkk && onEditPkkRow ? (
+                          <input
+                            type="number"
+                            min={0}
+                            value={row.totalPemakaianDept}
+                            onChange={(e) =>
+                              onEditPkkRow(row.medicineId, {
+                                totalPemakaianDept: Math.max(0, Number(e.target.value)),
+                              })
+                            }
+                            className="w-10 text-center bg-amber-50 border border-amber-300 rounded px-0.5 py-0 text-[9px]"
+                          />
+                        ) : (
+                          row.totalPemakaianDept
+                        )}
+                      </td>
+                      <td className="border border-black px-1 py-0.5 text-center font-bold tabular-nums bg-[#F3F4F6]/60">
+                        {row.total}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="bg-[#F3F4F6] font-bold text-black">
+                  <td colSpan={5} className="border border-black px-2 py-1 text-right uppercase">
+                    TOTAL KESELURUHAN ({pkkSummary.totalItems} ITEM OBAT)
+                  </td>
+                  <td className="border border-black px-1 py-1 text-center tabular-nums">
+                    {pkkSummary.totalStockAwal}
+                  </td>
+                  <td className="border border-black px-1 py-1 text-center tabular-nums text-emerald-700">
+                    {pkkSummary.totalReceived}
+                  </td>
+                  <td
+                    colSpan={pkkDayNumbers.length}
+                    className="border border-black px-1 py-1 text-center text-[8.5px] text-neutral-600"
+                  >
+                    Rekap Pemakaian Harian Periode {report.periodLabel}
+                  </td>
+                  <td className="border border-black px-1 py-1 text-center tabular-nums text-[#B91C1C]">
+                    {pkkSummary.totalPemakaianPkk}
+                  </td>
+                  <td className="border border-black px-1 py-1 text-center tabular-nums">
+                    {pkkSummary.totalStockAkhir}
+                  </td>
+                  <td className="border border-black px-1 py-1 text-center tabular-nums">
+                    {pkkSummary.totalPemakaianDept}
+                  </td>
+                  <td className="border border-black px-1 py-1 text-center tabular-nums">
+                    {pkkSummary.totalCombined}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          {/* Tabel 2: Obat Yang Akan Expired Date < 6 Bulan (Sesuai PDF Halaman Akhir) */}
+          <div className="space-y-1.5 pt-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="inline-block w-2.5 h-2.5 rounded-sm bg-[#B91C1C]" />
+                <h3 className="text-[12px] font-extrabold uppercase tracking-wide text-black">
+                  Obat Yang Akan Expired Date &lt; 6 Bulan (Termasuk Expired)
+                </h3>
+              </div>
+              <span className="text-[10px] font-semibold text-[#92400E]">
+                Total Terdeteksi: {pkkNearExpiredRows.length} item obat
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse border border-black text-[9px] leading-tight">
+                <thead>
+                  <tr className="bg-[#FEF2F2] text-black font-bold text-center">
+                    <th rowSpan={2} className="border border-black px-1 py-1 w-7">NO</th>
+                    <th rowSpan={2} className="border border-black px-1.5 py-1 w-16">NO ID<br />OBAT</th>
+                    <th rowSpan={2} className="border border-black px-1.5 py-1 min-w-[165px] text-left">JENIS OBAT</th>
+                    <th rowSpan={2} className="border border-black px-1.5 py-1 w-24">EXPIRED<br />DATE</th>
+                    <th rowSpan={2} className="border border-black px-1 py-1 w-12">SATUAN</th>
+                    <th rowSpan={2} className="border border-black px-1 py-1 w-11">STOCK<br />AWAL</th>
+                    <th rowSpan={2} className="border border-black px-1 py-1 w-11">RECEIVED</th>
+                    <th colSpan={pkkDayNumbers.length} className="border border-black px-1 py-0.5 bg-[#FEE2E2]">
+                      TANGGAL (1 s/d {pkkDayNumbers.length})
+                    </th>
+                    <th rowSpan={2} className="border border-black px-1 py-1 w-12">
+                      TOTAL<br />Pemakaian
+                    </th>
+                    <th rowSpan={2} className="border border-black px-1 py-1 w-12">
+                      STOCK<br />AKHIR
+                    </th>
+                    <th rowSpan={2} className="border border-black px-1 py-1 w-14">
+                      Total<br />Pemakaian<br />Departemen
+                    </th>
+                    <th rowSpan={2} className="border border-black px-1 py-1 w-14">
+                      Total<br />Pemakaian<br />P3K DEPT.
+                    </th>
+                  </tr>
+                  <tr className="bg-[#FEF2F2] text-black font-bold text-center">
+                    {pkkDayNumbers.map((d) => (
+                      <th key={d} className="border border-black px-0.5 py-0.5 w-[22px] font-mono-num">
+                        {d}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {pkkNearExpiredRows.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={11 + pkkDayNumbers.length}
+                        className="border border-black px-3 py-3 text-center text-emerald-700 font-semibold bg-emerald-50/40"
+                      >
+                        Tidak ada obat yang sudah expired atau mendekati expired &lt; 6 bulan pada periode {report.periodLabel}.
+                      </td>
+                    </tr>
+                  ) : (
+                    pkkNearExpiredRows.map((row, idx) => {
+                      const ev = evaluatePkkExpiry(row.expiredDate, report.period);
+                      const isEditablePkk = editable && !report.locked && Boolean(onEditPkkRow);
+                      return (
+                        <tr
+                          key={`near-${row.medicineId}`}
+                          className={ev.level === 'EXPIRED' ? 'bg-red-50/70' : 'bg-amber-50/50'}
+                        >
+                          <td className="border border-black px-1 py-0.5 text-center tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="border border-black px-1 py-0.5 text-center font-mono-num whitespace-nowrap">
+                            {row.codeObat}
+                          </td>
+                          <td className="border border-black px-1.5 py-0.5 text-left font-medium">
+                            {row.namaObat}
+                          </td>
+                          <td
+                            className={`border border-black px-1 py-0.5 text-center whitespace-nowrap font-bold ${
+                              ev.level === 'EXPIRED'
+                                ? 'bg-red-100 text-[#B91C1C]'
+                                : 'bg-amber-100 text-[#92400E]'
+                            }`}
+                          >
+                            <div>{row.expiredLabel || formatPkkExpiredLabel(row.expiredDate, 'id')}</div>
+                            <div className="text-[7.5px] font-normal">{ev.labelId}</div>
+                          </td>
+                          <td className="border border-black px-1 py-0.5 text-center whitespace-nowrap">
+                            {row.uom}
+                          </td>
+                          <td className="border border-black px-1 py-0.5 text-center tabular-nums">
+                            {row.stockAwal}
+                          </td>
+                          <td className="border border-black px-1 py-0.5 text-center tabular-nums">
+                            {row.received || ''}
+                          </td>
+                          {pkkDayNumbers.map((day) => {
+                            const val = row.dailyUsage?.[day] || 0;
+                            return (
+                              <td
+                                key={day}
+                                className="border border-black px-0.5 py-0.5 text-center tabular-nums"
+                              >
+                                {val > 0 ? val : ''}
+                              </td>
+                            );
+                          })}
+                          <td className="border border-black px-1 py-0.5 text-center font-bold tabular-nums">
+                            {row.totalPemakaianPkk}
+                          </td>
+                          <td className="border border-black px-1 py-0.5 text-center font-bold tabular-nums">
+                            {row.stockAkhir}
+                          </td>
+                          <td className="border border-black px-1 py-0.5 text-center tabular-nums">
+                            {row.totalPemakaianDept}
+                          </td>
+                          <td className="border border-black px-0.5 py-0.5 text-center tabular-nums">
+                            {isEditablePkk && onEditPkkRow ? (
+                              <input
+                                type="number"
+                                min={0}
+                                value={row.totalPemakaianP3k || 0}
+                                onChange={(e) =>
+                                  onEditPkkRow(row.medicineId, {
+                                    totalPemakaianP3k: Math.max(0, Number(e.target.value)),
+                                  })
+                                }
+                                className="w-10 text-center bg-amber-50 border border-amber-300 rounded px-0.5 py-0 text-[9px]"
+                              />
+                            ) : (
+                              row.totalPemakaianP3k || 0
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : report.jenis !== 'INVENTARIS_OVERHEAD' ? (
         <div className="overflow-x-auto">
           <table className="w-full border-collapse border border-black text-[10.5px] leading-tight">
             <thead>

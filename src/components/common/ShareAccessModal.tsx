@@ -17,6 +17,7 @@ import { useSupplyHub } from '../../context/SupplyHubContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import { formatDateTimeIndo, formatPeriodLong } from '../../utils/format';
+import { evaluatePkkExpiry } from '../../utils/pkkExpiry';
 
 type ShareTab = 'QR_LINK' | 'SUMMARY';
 export type ShareLinkTarget = 'PORTAL' | 'REQUEST' | 'LOGIN';
@@ -134,6 +135,14 @@ export const ShareAccessModal: React.FC<ShareAccessModalProps> = ({
     const safeStock = activeItems.length - outOfStock - lowStock;
 
     const activeAssets = store.inventories || [];
+    const activePkkMeds = (store.pkkMedicines || []).filter((m) => !m.archived);
+    const pkkExpiredCount = activePkkMeds.filter(
+      (m) => evaluatePkkExpiry(m.expiredDate).level === 'EXPIRED'
+    ).length;
+    const pkkNearExpCount = activePkkMeds.filter((m) => {
+      const lv = evaluatePkkExpiry(m.expiredDate).level;
+      return lv === 'CRITICAL_3M' || lv === 'WARNING_6M';
+    }).length;
     const pendingRequests = store.itemRequests.filter((r) => r.status === 'MENUNGGU').length;
 
     const latestPeriod =
@@ -155,13 +164,16 @@ export const ShareAccessModal: React.FC<ShareAccessModalProps> = ({
       lowStock,
       outOfStock,
       totalAssets: activeAssets.length,
+      pkkTotal: activePkkMeds.length,
+      pkkExpiredCount,
+      pkkNearExpCount,
       pendingRequests,
       latestPeriod,
       periodReportsCount: periodReports.length,
       finalReports,
       pendingSignReports,
     };
-  }, [activePeriod, store.inventories, store.itemRequests, store.items, store.reports]);
+  }, [activePeriod, store.inventories, store.itemRequests, store.items, store.pkkMedicines, store.reports]);
 
   const summaryText = useMemo(() => {
     const nowLabel = formatDateTimeIndo(new Date().toISOString(), language);
@@ -178,6 +190,7 @@ export const ShareAccessModal: React.FC<ShareAccessModalProps> = ({
         `• Active Supply Master: ${summaryStats.totalItems} items (Office Supplies: ${summaryStats.officeCount}, Overhead Goods: ${summaryStats.overheadCount})`,
         `• Stock Health: ${summaryStats.safeStock} Safe | ${summaryStats.lowStock} Low Stock | ${summaryStats.outOfStock} Out of Stock`,
         `• Overhead Inventory Assets: ${summaryStats.totalAssets} active units`,
+        `• PKK Clinic Medicines: ${summaryStats.pkkTotal} active items (${summaryStats.pkkExpiredCount} Expired, ${summaryStats.pkkNearExpCount} Expiring < 6 mo)`,
         `• Employee Request Queue: ${summaryStats.pendingRequests} awaiting approval`,
         `• Monthly Reports (${periodName}): ${summaryStats.periodReportsCount} reports (${summaryStats.finalReports} Final, ${summaryStats.pendingSignReports} In Progress/Draft)`,
         '----------------------------------------',
@@ -194,6 +207,7 @@ export const ShareAccessModal: React.FC<ShareAccessModalProps> = ({
       `• Master Barang Aktif: ${summaryStats.totalItems} item (Office Supplies: ${summaryStats.officeCount}, Overhead Goods: ${summaryStats.overheadCount})`,
       `• Kondisi Stok: ${summaryStats.safeStock} Aman | ${summaryStats.lowStock} Menipis | ${summaryStats.outOfStock} Habis`,
       `• Aset Inventaris Overhead: ${summaryStats.totalAssets} item aktif`,
+      `• Monitoring Obat PKK: ${summaryStats.pkkTotal} item aktif (${summaryStats.pkkExpiredCount} Expired, ${summaryStats.pkkNearExpCount} Akan Expired < 6 Bln)`,
       `• Antrean Pengambilan Karyawan: ${summaryStats.pendingRequests} menunggu persetujuan`,
       `• Laporan Bulanan (${periodName}): ${summaryStats.periodReportsCount} dokumen (${summaryStats.finalReports} Final, ${summaryStats.pendingSignReports} Draft/Berjalan)`,
       '----------------------------------------',
