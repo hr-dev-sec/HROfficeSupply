@@ -226,15 +226,126 @@ export const SignaturesPage: React.FC = () => {
   const [draftTpl, setDraftTpl] = useState<SignatureTemplate>(() =>
     JSON.parse(JSON.stringify(activeTemplate))
   );
+  const [autoSaveState, setAutoSaveState] = useState<'IDLE' | 'SAVING' | 'SAVED'>('IDLE');
+  const [lastSyncedDraftCount, setLastSyncedDraftCount] = useState<number>(0);
+  const pendingSaveTimerRef = useRef<number | null>(null);
+  const latestDraftRef = useRef<SignatureTemplate>(draftTpl);
+  const hasUnsavedTextRef = useRef(false);
+
+  useEffect(() => {
+    latestDraftRef.current = draftTpl;
+  }, [draftTpl]);
+
+  // Keep draftTpl synced if store.templates hydrates asynchronously from Supabase
+  useEffect(() => {
+    if (!activeTemplate || hasUnsavedTextRef.current) return;
+    if (draftTpl.id !== activeTemplate.id) {
+      setDraftTpl(JSON.parse(JSON.stringify(activeTemplate)));
+      return;
+    }
+    const storedSerialized = JSON.stringify(activeTemplate);
+    const draftSerialized = JSON.stringify(draftTpl);
+    if (storedSerialized !== draftSerialized) {
+      setDraftTpl(JSON.parse(JSON.stringify(activeTemplate)));
+    }
+  }, [activeTemplate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const persistTemplateNow = (
+    nextTpl: SignatureTemplate,
+    opts?: { showToast?: boolean; silentAudit?: boolean }
+  ) => {
+    if (!user) return;
+    if (pendingSaveTimerRef.current !== null) {
+      window.clearTimeout(pendingSaveTimerRef.current);
+      pendingSaveTimerRef.current = null;
+    }
+    hasUnsavedTextRef.current = false;
+    const { updatedReportCount } = upsertSignatureTemplate(nextTpl, user, {
+      silentAudit: opts?.silentAudit,
+    });
+    setLastSyncedDraftCount(updatedReportCount);
+    setAutoSaveState('SAVED');
+    if (opts?.showToast) {
+      toast(
+        tr('Template tanda tangan disimpan', 'Signature template saved'),
+        'success',
+        updatedReportCount > 0
+          ? tr(
+              `${updatedReportCount} laporan draft/aktif otomatis diperbarui. Laporan Final tidak berubah.`,
+              `${updatedReportCount} draft/active report(s) updated automatically. Finalized reports remain unchanged.`
+            )
+          : tr(
+              'Tersimpan otomatis. Laporan Final lama tidak berubah.',
+              'Saved automatically. Previously finalized reports remain unchanged.'
+            )
+      );
+    }
+  };
+
+  const updateTemplateImmediate = (
+    nextTpl: SignatureTemplate,
+    opts?: { showToast?: boolean }
+  ) => {
+    setDraftTpl(nextTpl);
+    latestDraftRef.current = nextTpl;
+    persistTemplateNow(nextTpl, { showToast: opts?.showToast });
+  };
+
+  const updateTemplateDebounced = (nextTpl: SignatureTemplate) => {
+    setDraftTpl(nextTpl);
+    latestDraftRef.current = nextTpl;
+    hasUnsavedTextRef.current = true;
+    setAutoSaveState('SAVING');
+    if (pendingSaveTimerRef.current !== null) {
+      window.clearTimeout(pendingSaveTimerRef.current);
+    }
+    pendingSaveTimerRef.current = window.setTimeout(() => {
+      pendingSaveTimerRef.current = null;
+      persistTemplateNow(latestDraftRef.current, { silentAudit: true });
+    }, 450);
+  };
+
+  const flushPendingTemplateSave = () => {
+    if (!hasUnsavedTextRef.current) return;
+    persistTemplateNow(latestDraftRef.current, { silentAudit: true });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (pendingSaveTimerRef.current !== null) {
+        window.clearTimeout(pendingSaveTimerRef.current);
+        pendingSaveTimerRef.current = null;
+      }
+      if (hasUnsavedTextRef.current && user) {
+        upsertSignatureTemplate(latestDraftRef.current, user, { silentAudit: true });
+        hasUnsavedTextRef.current = false;
+      }
+    };
+  }, [upsertSignatureTemplate, user]);
+
+  const linkedDraftReportsCount = useMemo(() => {
+    return store.reports.filter(
+      (r) =>
+        !r.locked &&
+        r.status !== 'FINAL' &&
+        r.jenis === draftTpl.jenis &&
+        (r.templateId === draftTpl.id || (draftTpl.isDefault && r.status === 'DRAFT'))
+    ).length;
+  }, [draftTpl.id, draftTpl.isDefault, draftTpl.jenis, store.reports]);
 
   const selectTemplateForEdit = (tplId: string) => {
+    flushPendingTemplateSave();
     const found = store.templates.find((t) => t.id === tplId);
     if (!found) return;
     setEditingTplId(tplId);
-    setDraftTpl(JSON.parse(JSON.stringify(found)));
+    const cloned = JSON.parse(JSON.stringify(found)) as SignatureTemplate;
+    setDraftTpl(cloned);
+    latestDraftRef.current = cloned;
+    setAutoSaveState('IDLE');
   };
 
   const handleCreateNewTemplate = () => {
+    flushPendingTemplateSave();
     const fresh: SignatureTemplate = {
       id: `tpl-${Date.now()}`,
       name: tr('Template Kustom Baru', 'New Custom Template'),
@@ -242,8 +353,8 @@ export const SignaturesPage: React.FC = () => {
       isDefault: false,
       groups: JSON.parse(JSON.stringify(store.templates[0].groups)),
     };
-    setDraftTpl(fresh);
     setEditingTplId(fresh.id);
+    updateTemplateImmediate(fresh, { showToast: true });
   };
 
   const pendingMyQueue = useMemo(() => {
@@ -294,16 +405,14 @@ export const SignaturesPage: React.FC = () => {
 
   // Drag reorder helpers for template slots
   const moveSlot = (groupIdx: number, slotIdx: number, dir: -1 | 1) => {
-    setDraftTpl((prev) => {
-      const next = JSON.parse(JSON.stringify(prev)) as SignatureTemplate;
-      const slots = next.groups[groupIdx].slots;
-      const target = slotIdx + dir;
-      if (target < 0 || target >= slots.length) return prev;
-      const [moved] = slots.splice(slotIdx, 1);
-      slots.splice(target, 0, moved);
-      slots.forEach((s, i) => (s.order = i + 1));
-      return next;
-    });
+    const next = JSON.parse(JSON.stringify(draftTpl)) as SignatureTemplate;
+    const slots = next.groups[groupIdx].slots;
+    const target = slotIdx + dir;
+    if (target < 0 || target >= slots.length) return;
+    const [moved] = slots.splice(slotIdx, 1);
+    slots.splice(target, 0, moved);
+    slots.forEach((s, i) => (s.order = i + 1));
+    updateTemplateImmediate(next);
   };
 
   return (
@@ -324,7 +433,10 @@ export const SignaturesPage: React.FC = () => {
         <div className="flex items-center p-1 rounded-xl bg-neutral-200/70 dark:bg-neutral-800">
           <button
             type="button"
-            onClick={() => setTab('QUEUE')}
+            onClick={() => {
+              flushPendingTemplateSave();
+              setTab('QUEUE');
+            }}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold ${
               tab === 'QUEUE' ? 'bg-white dark:bg-[#171A1F] shadow-sm' : 'text-neutral-500'
             }`}
@@ -798,13 +910,49 @@ export const SignaturesPage: React.FC = () => {
           </div>
 
           <div className="xl:col-span-8 min-w-0 p-5 sm:p-6 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-neutral-200/70 dark:border-neutral-800">
+              <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                {tr(
+                  'Setiap perubahan penanda tangan otomatis tersimpan dan langsung mengganti slot pada laporan Draft / belum Final.',
+                  'Every signer change is auto-saved and immediately synced to Draft / unlocked reports.'
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300">
+                  {linkedDraftReportsCount > 0
+                    ? tr(
+                        `${linkedDraftReportsCount} Draft laporan terhubung`,
+                        `${linkedDraftReportsCount} Linked draft report(s)`
+                      )
+                    : tr('Belum ada Draft laporan terkait', 'No linked draft reports yet')}
+                </span>
+                {autoSaveState === 'SAVING' && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300">
+                    {tr('Menyimpan...', 'Saving...')}
+                  </span>
+                )}
+                {autoSaveState === 'SAVED' && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {lastSyncedDraftCount > 0
+                      ? tr(
+                          `Tersimpan & ${lastSyncedDraftCount} draft diperbarui`,
+                          `Saved & ${lastSyncedDraftCount} draft(s) synced`
+                        )
+                      : tr('Tersimpan otomatis', 'Auto-saved')}
+                  </span>
+                )}
+              </div>
+            </div>
+
             <div className="grid sm:grid-cols-3 gap-3 text-xs">
               <div>
                 <label className="block font-semibold mb-1">{tr('Nama Template', 'Template Name')}</label>
                 <input
                   type="text"
                   value={draftTpl.name}
-                  onChange={(e) => setDraftTpl({ ...draftTpl, name: e.target.value })}
+                  onChange={(e) => updateTemplateDebounced({ ...draftTpl, name: e.target.value })}
+                  onBlur={flushPendingTemplateSave}
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
                 />
               </div>
@@ -812,7 +960,12 @@ export const SignaturesPage: React.FC = () => {
                 <label className="block font-semibold mb-1">{tr('Jenis Laporan', 'Report Type')}</label>
                 <select
                   value={draftTpl.jenis}
-                  onChange={(e) => setDraftTpl({ ...draftTpl, jenis: e.target.value as ReportType })}
+                  onChange={(e) =>
+                    updateTemplateImmediate({
+                      ...draftTpl,
+                      jenis: e.target.value as ReportType,
+                    })
+                  }
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
                 >
                   <option value="OFFICE_SUPPLIES">Office Supplies</option>
@@ -826,7 +979,9 @@ export const SignaturesPage: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={draftTpl.isDefault}
-                    onChange={(e) => setDraftTpl({ ...draftTpl, isDefault: e.target.checked })}
+                    onChange={(e) =>
+                      updateTemplateImmediate({ ...draftTpl, isDefault: e.target.checked })
+                    }
                   />
                   {tr('Jadikan preset bawaan', 'Set as default preset')}
                 </label>
@@ -848,8 +1003,9 @@ export const SignaturesPage: React.FC = () => {
                         onChange={(e) => {
                           const next = JSON.parse(JSON.stringify(draftTpl)) as SignatureTemplate;
                           next.groups[gIdx].label = e.target.value;
-                          setDraftTpl(next);
+                          updateTemplateDebounced(next);
                         }}
+                        onBlur={flushPendingTemplateSave}
                         className="px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-xs font-semibold"
                       />
                     </div>
@@ -865,7 +1021,7 @@ export const SignaturesPage: React.FC = () => {
                           allowedUserId: firstUser.id,
                           order: next.groups[gIdx].slots.length + 1,
                         });
-                        setDraftTpl(next);
+                        updateTemplateImmediate(next);
                       }}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-xs font-semibold"
                     >
@@ -906,8 +1062,9 @@ export const SignaturesPage: React.FC = () => {
                             onChange={(e) => {
                               const next = JSON.parse(JSON.stringify(draftTpl)) as SignatureTemplate;
                               next.groups[gIdx].slots[sIdx].name = e.target.value;
-                              setDraftTpl(next);
+                              updateTemplateDebounced(next);
                             }}
+                            onBlur={flushPendingTemplateSave}
                             placeholder={tr('Nama Tercetak', 'Printed Name')}
                             className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent"
                           />
@@ -919,8 +1076,9 @@ export const SignaturesPage: React.FC = () => {
                             onChange={(e) => {
                               const next = JSON.parse(JSON.stringify(draftTpl)) as SignatureTemplate;
                               next.groups[gIdx].slots[sIdx].jabatan = e.target.value;
-                              setDraftTpl(next);
+                              updateTemplateDebounced(next);
                             }}
+                            onBlur={flushPendingTemplateSave}
                             placeholder={tr('Jabatan', 'Job Title')}
                             className="w-full px-2.5 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-transparent"
                           />
@@ -929,9 +1087,15 @@ export const SignaturesPage: React.FC = () => {
                           <select
                             value={slot.allowedUserId}
                             onChange={(e) => {
+                              const pickedId = e.target.value;
+                              const pickedUser = store.users.find((u) => u.id === pickedId);
                               const next = JSON.parse(JSON.stringify(draftTpl)) as SignatureTemplate;
-                              next.groups[gIdx].slots[sIdx].allowedUserId = e.target.value;
-                              setDraftTpl(next);
+                              next.groups[gIdx].slots[sIdx].allowedUserId = pickedId;
+                              if (pickedUser) {
+                                next.groups[gIdx].slots[sIdx].name = pickedUser.name;
+                                next.groups[gIdx].slots[sIdx].jabatan = pickedUser.jabatan;
+                              }
+                              updateTemplateImmediate(next);
                             }}
                             className="w-full px-2 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
                           >
@@ -949,7 +1113,8 @@ export const SignaturesPage: React.FC = () => {
                             onClick={() => {
                               const next = JSON.parse(JSON.stringify(draftTpl)) as SignatureTemplate;
                               next.groups[gIdx].slots.splice(sIdx, 1);
-                              setDraftTpl(next);
+                              next.groups[gIdx].slots.forEach((s, i) => (s.order = i + 1));
+                              updateTemplateImmediate(next);
                             }}
                             className="p-1.5 text-neutral-400 hover:text-red-600 disabled:opacity-30"
                           >
@@ -963,22 +1128,23 @@ export const SignaturesPage: React.FC = () => {
               ))}
             </div>
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-[11px] text-neutral-500">
+                {tr(
+                  'Laporan yang sudah Final & terkunci tidak akan terpengaruh oleh perubahan template.',
+                  'Already Final & locked reports will not be modified by template updates.'
+                )}
+              </p>
               <button
                 type="button"
                 onClick={() => {
                   if (!user) return;
-                  upsertSignatureTemplate(draftTpl, user);
-                  toast(
-                    tr('Template tanda tangan disimpan', 'Signature template saved'),
-                    'success',
-                    tr('Perubahan tidak mengubah laporan Final lama.', 'Changes will not affect previously finalized reports.')
-                  );
+                  persistTemplateNow(draftTpl, { showToast: true });
                 }}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold"
               >
                 <Save className="w-4 h-4" />
-                {tr('Simpan Preset Template', 'Save Template Preset')}
+                {tr('Simpan & Sinkronkan Draft', 'Save & Sync Drafts')}
               </button>
             </div>
           </div>

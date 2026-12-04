@@ -23,6 +23,7 @@ import type {
   RollingForecastRow,
   RollingForecastSubmission,
   SignatureGroup,
+  SignatureSlot,
   SignatureTemplate,
   StockTransaction,
   SupplyHubStore,
@@ -409,7 +410,11 @@ interface SupplyHubContextValue {
   ) => { ok: boolean; error?: string };
   rejectReport: (reportId: string, note: string, actor: User) => void;
   applyTemplateToReport: (reportId: string, templateId: string, actor: User) => void;
-  upsertSignatureTemplate: (tpl: SignatureTemplate, actor: User) => void;
+  upsertSignatureTemplate: (
+    tpl: SignatureTemplate,
+    actor: User,
+    options?: { silentAudit?: boolean }
+  ) => { updatedReportCount: number };
   deleteSignatureTemplate: (tplId: string, actor: User) => void;
   sendReminderNotification: (reportId: string, actor: User) => void;
   // Inventaris Overhead
@@ -545,6 +550,63 @@ function computeStageFromGroups(groups: SignatureGroup[]): WorkflowStage {
   if (!isGroupDone(dicheck)) return 'DICHECK';
   if (!isGroupDone(mengetahui)) return 'MENGETAHUI';
   return 'FINAL';
+}
+
+function buildSignatureGroupsFromTemplate(
+  tpl: SignatureTemplate,
+  existingGroups?: SignatureGroup[]
+): SignatureGroup[] {
+  const existingSignedById = new Map<string, SignatureSlot>();
+  const existingSignedByStageAndUser = new Map<string, SignatureSlot>();
+
+  if (existingGroups) {
+    for (const g of existingGroups) {
+      for (const s of g.slots) {
+        if (s.status === 'SIGNED') {
+          existingSignedById.set(s.id, s);
+          existingSignedByStageAndUser.set(`${g.stage}::${s.allowedUserId}`, s);
+        }
+      }
+    }
+  }
+
+  return tpl.groups.map((g, gIdx) => ({
+    id: g.id,
+    label: g.label,
+    stage: g.stage,
+    order: g.order ?? gIdx + 1,
+    slots: g.slots.map((s, sIdx) => {
+      const prevById = existingSignedById.get(s.id);
+      const prevSigned =
+        prevById && prevById.allowedUserId === s.allowedUserId
+          ? prevById
+          : existingSignedByStageAndUser.get(`${g.stage}::${s.allowedUserId}`);
+
+      if (
+        prevSigned &&
+        prevSigned.status === 'SIGNED' &&
+        prevSigned.allowedUserId === s.allowedUserId
+      ) {
+        return {
+          ...prevSigned,
+          id: s.id,
+          name: s.name,
+          jabatan: s.jabatan,
+          allowedUserId: s.allowedUserId,
+          order: s.order ?? sIdx + 1,
+        };
+      }
+
+      return {
+        id: s.id,
+        name: s.name,
+        jabatan: s.jabatan,
+        allowedUserId: s.allowedUserId,
+        order: s.order ?? sIdx + 1,
+        status: 'PENDING' as const,
+      };
+    }),
+  }));
 }
 
 function resolveMutationDateForPeriod(period: string, nowIso: string): string {
@@ -3719,7 +3781,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           const hashSource = JSON.stringify({
             documentId: r.documentId,
             period: r.period,
-            rows: r.checkRows || r.inventoryRows,
+            rows: r.checkRows || r.inventoryRows || r.pkkRows,
             signatures: nextGroups.map((g) =>
               g.slots.map((s) => ({ id: s.id, at: s.signedAt, by: s.signedByName }))
             ),
@@ -3864,78 +3926,132 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const applyTemplateToReport = useCallback(
     (reportId: string, templateId: string, actor: User) => {
-      const tpl = store.templates.find((t) => t.id === templateId);
-      if (!tpl) return;
-      commit((prev) => ({
-        ...prev,
-        reports: prev.reports.map((r) => {
-          if (r.id !== reportId || r.locked) return r;
-          const nextGroups: SignatureGroup[] = tpl.groups.map((g) => ({
-            id: g.id,
-            label: g.label,
-            stage: g.stage,
-            order: g.order,
-            slots: g.slots.map((s) => ({
-              id: s.id,
-              name: s.name,
-              jabatan: s.jabatan,
-              allowedUserId: s.allowedUserId,
-              order: s.order,
-              status: 'PENDING',
-            })),
-          }));
-          return {
-            ...r,
-            templateId: tpl.id,
-            signatureGroups: nextGroups,
-            status: 'DRAFT',
-            updatedAt: new Date().toISOString(),
-          };
-        }),
-        auditLogs: [
-          makeAudit({
-            userId: actor.id,
-            userName: actor.name,
-            userRole: actor.role,
-            action: 'UPDATE',
-            objectType: 'Template Tanda Tangan Laporan',
-            objectLabel: `${reportId} -> ${tpl.name}`,
-          }),
-          ...prev.auditLogs,
-        ],
-      }));
-    },
-    [commit, store.templates]
-  );
-
-  const upsertSignatureTemplate = useCallback(
-    (tpl: SignatureTemplate, actor: User) => {
+      const now = new Date().toISOString();
       commit((prev) => {
-        const exists = prev.templates.some((t) => t.id === tpl.id);
-        let templates = exists
-          ? prev.templates.map((t) => (t.id === tpl.id ? tpl : t))
-          : [...prev.templates, tpl];
-        if (tpl.isDefault) {
-          templates = templates.map((t) =>
-            t.jenis === tpl.jenis && t.id !== tpl.id ? { ...t, isDefault: false } : t
-          );
-        }
+        const tpl = prev.templates.find((t) => t.id === templateId);
+        if (!tpl) return prev;
         return {
           ...prev,
-          templates,
+          reports: prev.reports.map((r) => {
+            if (r.id !== reportId || r.locked) return r;
+            const nextGroups = buildSignatureGroupsFromTemplate(tpl);
+            return {
+              ...r,
+              templateId: tpl.id,
+              signatureGroups: nextGroups,
+              status: 'DRAFT',
+              updatedAt: now,
+            };
+          }),
           auditLogs: [
             makeAudit({
               userId: actor.id,
               userName: actor.name,
               userRole: actor.role,
-              action: exists ? 'UPDATE' : 'CREATE',
-              objectType: 'Template Tanda Tangan',
-              objectLabel: tpl.name,
+              action: 'UPDATE',
+              objectType: 'Template Tanda Tangan Laporan',
+              objectLabel: `${reportId} -> ${tpl.name}`,
             }),
             ...prev.auditLogs,
           ],
         };
       });
+    },
+    [commit]
+  );
+
+  const upsertSignatureTemplate = useCallback(
+    (
+      tpl: SignatureTemplate,
+      actor: User,
+      options?: { silentAudit?: boolean }
+    ): { updatedReportCount: number } => {
+      const cleanTpl: SignatureTemplate = {
+        ...tpl,
+        groups: tpl.groups.map((g, gIdx) => ({
+          ...g,
+          order: g.order ?? gIdx + 1,
+          slots: g.slots.map((s, sIdx) => ({
+            ...s,
+            order: sIdx + 1,
+          })),
+        })),
+      };
+      const now = new Date().toISOString();
+
+      const syncEligibleReports = (reports: MonthlyReport[]) => {
+        let count = 0;
+        const nextReports = reports.map((r) => {
+          if (r.locked || r.status === 'FINAL') return r;
+          if (r.jenis !== cleanTpl.jenis) return r;
+          const matchesTemplate =
+            r.templateId === cleanTpl.id || (cleanTpl.isDefault && r.status === 'DRAFT');
+          if (!matchesTemplate) return r;
+
+          const nextGroups = buildSignatureGroupsFromTemplate(cleanTpl, r.signatureGroups);
+          const computedStage = computeStageFromGroups(nextGroups);
+          const safeStage: WorkflowStage =
+            computedStage === 'FINAL' ? 'MENGETAHUI' : computedStage;
+
+          const changed =
+            r.templateId !== cleanTpl.id ||
+            r.status !== safeStage ||
+            JSON.stringify(r.signatureGroups) !== JSON.stringify(nextGroups);
+
+          if (!changed) return r;
+          count += 1;
+          return {
+            ...r,
+            templateId: cleanTpl.id,
+            signatureGroups: nextGroups,
+            status: safeStage,
+            updatedAt: now,
+          };
+        });
+        return { nextReports, count };
+      };
+
+      const previewSync = syncEligibleReports(storeRef.current.reports);
+
+      commit((prev) => {
+        const exists = prev.templates.some((t) => t.id === cleanTpl.id);
+        let templates = exists
+          ? prev.templates.map((t) => (t.id === cleanTpl.id ? cleanTpl : t))
+          : [...prev.templates, cleanTpl];
+        if (cleanTpl.isDefault) {
+          templates = templates.map((t) =>
+            t.jenis === cleanTpl.jenis && t.id !== cleanTpl.id ? { ...t, isDefault: false } : t
+          );
+        }
+
+        const { nextReports, count } = syncEligibleReports(prev.reports);
+        const nextAuditLogs = options?.silentAudit
+          ? prev.auditLogs
+          : [
+              makeAudit({
+                userId: actor.id,
+                userName: actor.name,
+                userRole: actor.role,
+                action: exists ? 'UPDATE' : 'CREATE',
+                objectType: 'Template Tanda Tangan',
+                objectLabel: cleanTpl.name,
+                newValue:
+                  count > 0
+                    ? `Disimpan & disinkronkan ke ${count} laporan draft/aktif`
+                    : 'Disimpan ke master template',
+              }),
+              ...prev.auditLogs,
+            ];
+
+        return {
+          ...prev,
+          templates,
+          reports: count > 0 ? nextReports : prev.reports,
+          auditLogs: nextAuditLogs,
+        };
+      });
+
+      return { updatedReportCount: previewSync.count };
     },
     [commit]
   );
