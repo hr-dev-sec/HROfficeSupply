@@ -37,7 +37,18 @@ import type {
 import { SUPABASE_PROJECT_HOST } from '../lib/supabaseClient';
 import { supplyHubRepository } from '../repositories';
 import type { DatabaseHealthReport, SyncResult } from '../repositories/types';
-import { deleteDocumentFromStorage, uploadDataUrlToStorage } from '../services/mediaStorageService';
+import {
+  deleteDocumentFromStorage,
+  uploadDataUrlToStorage,
+  uploadDocumentFile,
+} from '../services/mediaStorageService';
+import {
+  buildFinalReportArchiveMeta,
+  buildRollingForecastArchiveMeta,
+  forecastMonthKeyToPeriod,
+  generateFinalReportPdfFile,
+  generateRollingForecastPdfFile,
+} from '../utils/autoArchivePdf';
 import {
   computeDocHash,
   createDemoSignatureSvg,
@@ -425,7 +436,7 @@ interface SupplyHubContextValue {
     slotId: string,
     signatureDataUrl: string,
     actor: User
-  ) => { ok: boolean; error?: string };
+  ) => { ok: boolean; error?: string; becameFinal?: boolean };
   rejectReport: (reportId: string, note: string, actor: User) => void;
   applyTemplateToReport: (reportId: string, templateId: string, actor: User) => void;
   upsertSignatureTemplate: (
@@ -565,6 +576,19 @@ interface SupplyHubContextValue {
     actor: User
   ) => void;
   deleteDocument: (docId: string, actor: User) => void;
+  archiveReportToDocuments: (
+    reportId: string,
+    actor: User
+  ) => Promise<{ ok: boolean; doc?: SystemDocument; error?: string }>;
+  archiveRollingForecastToDocuments: (
+    month: ForecastMonthKey,
+    actor: User,
+    note?: string
+  ) => Promise<{ ok: boolean; doc?: SystemDocument; error?: string }>;
+  syncAllPendingAutoArchives: (
+    actor: User,
+    options?: { includeDismissed?: boolean }
+  ) => Promise<{ reportsArchived: number; forecastsArchived: number }>;
   // Notifications & Audit
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
@@ -4149,7 +4173,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       slotId: string,
       signatureDataUrl: string,
       actor: User
-    ): { ok: boolean; error?: string } => {
+    ): { ok: boolean; error?: string; becameFinal?: boolean } => {
       const report = store.reports.find((r) => r.id === reportId);
       if (!report) return { ok: false, error: 'Laporan tidak ditemukan.' };
       if (report.locked) return { ok: false, error: 'Laporan sudah Final dan terkunci.' };
@@ -4179,6 +4203,8 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }
 
       const now = new Date().toISOString();
+      const finalizedBox: { report: MonthlyReport | null } = { report: null };
+
       commit((prev) => {
         const nextReports = prev.reports.map((r) => {
           if (r.id !== reportId) return r;
@@ -4211,7 +4237,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               g.slots.map((s) => ({ id: s.id, at: s.signedAt, by: s.signedByName }))
             ),
           });
-          return {
+          const nextRep: MonthlyReport = {
             ...r,
             signatureGroups: nextGroups,
             status: nextStage,
@@ -4219,6 +4245,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             docHash: computeDocHash(hashSource),
             updatedAt: now,
           };
+          if (isFinal) {
+            finalizedBox.report = nextRep;
+          }
+          return nextRep;
         });
 
         const updatedReport = nextReports.find((r) => r.id === reportId)!;
@@ -4226,8 +4256,8 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (updatedReport.status === 'FINAL') {
           newNotifs.push({
             id: `notif-fin-${Date.now()}`,
-            title: 'Laporan Resmi Final & Terkunci',
-            message: `${updatedReport.documentId} (${updatedReport.periodLabel}) telah lengkap ditandatangani dan terkunci sebagai arsip resmi HR Dept.`,
+            title: 'Laporan Resmi Final & Siap Diarsipkan',
+            message: `${updatedReport.documentId} (${updatedReport.periodLabel}) telah lengkap ditandatangani hingga kewenangan akhir. Admin / Super Admin kini dapat memindahkannya ke Arsip Dokumen.`,
             type: 'LAPORAN',
             targetRoles: ['STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER', 'SUPER_ADMIN'],
             linkTo: '/app/reports',
@@ -4274,7 +4304,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         };
       });
 
-      return { ok: true };
+      return { ok: true, becameFinal: Boolean(finalizedBox.report) };
     },
     [commit, store.reports]
   );
@@ -5866,8 +5896,8 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         notifications: [
           {
             id: `notif-rf-${Date.now()}`,
-            title: `Rolling Forecast GA (${month}) Diperbarui`,
-            message: `${actor.name} mencatat ${filled.length} item (${totalUnits} unit) untuk dikirim ke GA Dept.`,
+            title: `Rolling Forecast GA (${month}) Tervalidasi`,
+            message: `${actor.name} memvalidasi ${filled.length} item (${totalUnits} unit) untuk GA Dept. Siap dipindahkan ke Arsip Dokumen oleh Admin / Super Admin.`,
             type: 'LAPORAN',
             targetRoles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
             linkTo: '/app/forecast',
@@ -5883,7 +5913,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             userRole: actor.role,
             action: 'EXPORT',
             objectType: 'Rolling Forecast GA',
-            objectLabel: `Kirim Forecast ${month} ke GA Dept.`,
+            objectLabel: `Simpan & Validasi Forecast ${month} ke GA Dept.`,
             newValue: `${filled.length} item · ${totalUnits} unit`,
           }),
           ...prev.auditLogs,
@@ -5964,6 +5994,18 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (target?.storagePath) {
         void deleteDocumentFromStorage(target.storagePath);
       }
+      if (docId.startsWith('doc-auto-')) {
+        try {
+          const raw = window.localStorage.getItem('hr_supplyhub_dismissed_auto_docs');
+          const parsed = raw ? (JSON.parse(raw) as string[]) : [];
+          if (!parsed.includes(docId)) {
+            parsed.push(docId);
+            window.localStorage.setItem('hr_supplyhub_dismissed_auto_docs', JSON.stringify(parsed));
+          }
+        } catch {
+          // Ignore storage errors
+        }
+      }
       commit((prev) => ({
         ...prev,
         documents: (prev.documents || []).filter((d) => d.id !== docId),
@@ -5981,6 +6023,329 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }));
     },
     [commit, store.documents]
+  );
+
+  const archiveReportToDocuments = useCallback(
+    async (
+      reportId: string,
+      actor: User
+    ): Promise<{ ok: boolean; doc?: SystemDocument; error?: string }> => {
+      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
+        return {
+          ok: false,
+          error: 'Hanya Admin dan Super Admin yang berwenang memindahkan laporan ke Arsip Dokumen.',
+        };
+      }
+      const rep = store.reports.find((r) => r.id === reportId);
+      if (!rep) return { ok: false, error: 'Laporan tidak ditemukan.' };
+      if (rep.status !== 'FINAL' && !rep.locked) {
+        return {
+          ok: false,
+          error: 'Laporan harus selesai ditandatangani hingga tahap akhir (FINAL) sebelum dipindahkan ke Arsip Dokumen.',
+        };
+      }
+
+      try {
+        const { file, meta } = await generateFinalReportPdfFile(rep, store.settings);
+        const uploaded = await uploadDocumentFile(file, meta.category, meta.docId);
+        const now = new Date().toISOString();
+        const signerSummary = rep.signatureGroups
+          .flatMap((g) => g.slots.map((s) => s.name))
+          .join(', ');
+
+        const docRecord: SystemDocument = {
+          id: meta.docId,
+          title: meta.title,
+          category: meta.category,
+          period: meta.period,
+          linkedModule: meta.linkedModule,
+          linkedReportId: meta.linkedReportId,
+          fileName: meta.fileName,
+          fileType: uploaded.fileType,
+          fileSize: uploaded.fileSize,
+          fileUrl: uploaded.fileUrl,
+          storagePath: uploaded.storagePath,
+          notes: `Arsip resmi laporan Final (${rep.documentId}) · Lengkap ditandatangani (${signerSummary}).`,
+          uploadedByUserId: actor.id,
+          uploadedByName: actor.name,
+          uploadedAt: now,
+          updatedAt: now,
+        };
+
+        commit((prev) => {
+          const prevExisting = (prev.documents || []).find((d) => d.id === meta.docId);
+          if (prevExisting?.storagePath && prevExisting.storagePath !== uploaded.storagePath) {
+            void deleteDocumentFromStorage(prevExisting.storagePath);
+          }
+          const others = (prev.documents || []).filter((d) => d.id !== meta.docId);
+          return {
+            ...prev,
+            documents: [docRecord, ...others],
+            auditLogs: [
+              makeAudit({
+                userId: actor.id,
+                userName: actor.name,
+                userRole: actor.role,
+                action: 'ARCHIVE',
+                objectType: 'Pindah ke Arsip Dokumen',
+                objectLabel: `${docRecord.title} (${docRecord.fileName})`,
+                newValue: `${rep.documentId} · FINAL`,
+              }),
+              ...prev.auditLogs,
+            ],
+          };
+        });
+
+        return { ok: true, doc: docRecord };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Gagal memindahkan laporan ke Arsip Dokumen.',
+        };
+      }
+    },
+    [commit, store.reports, store.settings]
+  );
+
+  const archiveRollingForecastToDocuments = useCallback(
+    async (
+      month: ForecastMonthKey,
+      actor: User,
+      note?: string
+    ): Promise<{ ok: boolean; doc?: SystemDocument; error?: string }> => {
+      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
+        return {
+          ok: false,
+          error: 'Hanya Admin dan Super Admin yang berwenang memindahkan Rolling Forecast ke Arsip Dokumen.',
+        };
+      }
+
+      const latestSub = (store.rollingForecast.submissions || []).find((s) => s.month === month);
+      if (!latestSub) {
+        return {
+          ok: false,
+          error: `Rolling Forecast bulan ${month} belum disimpan/divalidasi. Lakukan "Simpan & Validasi GA" terlebih dahulu.`,
+        };
+      }
+
+      try {
+        const filled = store.rollingForecast.rows.filter((r) => (r.months[month] || 0) > 0);
+        const totalUnits = filled.reduce((s, r) => s + (r.months[month] || 0), 0);
+        const now = new Date().toISOString();
+        const resolvedNote = note?.trim() || latestSub.note;
+
+        const { file, meta } = await generateRollingForecastPdfFile(
+          store.rollingForecast,
+          month,
+          store.settings,
+          {
+            validatedBy: latestSub.submittedByName || actor.name,
+            validatedAt: latestSub.submittedAt || now,
+            note: resolvedNote,
+          }
+        );
+        const uploaded = await uploadDocumentFile(file, meta.category, meta.docId);
+
+        const docRecord: SystemDocument = {
+          id: meta.docId,
+          title: meta.title,
+          category: meta.category,
+          period: meta.period,
+          linkedModule: meta.linkedModule,
+          fileName: meta.fileName,
+          fileType: uploaded.fileType,
+          fileSize: uploaded.fileSize,
+          fileUrl: uploaded.fileUrl,
+          storagePath: uploaded.storagePath,
+          notes: `Arsip resmi Rolling Forecast GA (${month}) · ${filled.length} item (${totalUnits} unit) · ${resolvedNote}`,
+          uploadedByUserId: actor.id,
+          uploadedByName: actor.name,
+          uploadedAt: now,
+          updatedAt: now,
+        };
+
+        commit((prev) => {
+          const prevExisting = (prev.documents || []).find((d) => d.id === meta.docId);
+          if (prevExisting?.storagePath && prevExisting.storagePath !== uploaded.storagePath) {
+            void deleteDocumentFromStorage(prevExisting.storagePath);
+          }
+          const others = (prev.documents || []).filter((d) => d.id !== meta.docId);
+          return {
+            ...prev,
+            documents: [docRecord, ...others],
+            auditLogs: [
+              makeAudit({
+                userId: actor.id,
+                userName: actor.name,
+                userRole: actor.role,
+                action: 'ARCHIVE',
+                objectType: 'Pindah ke Arsip Dokumen',
+                objectLabel: `${docRecord.title} (${docRecord.fileName})`,
+                newValue: `${filled.length} item · ${totalUnits} unit`,
+              }),
+              ...prev.auditLogs,
+            ],
+          };
+        });
+
+        return { ok: true, doc: docRecord };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Gagal memindahkan Rolling Forecast ke Arsip Dokumen.',
+        };
+      }
+    },
+    [commit, store.rollingForecast, store.settings]
+  );
+
+  const syncAllPendingAutoArchives = useCallback(
+    async (
+      actor: User,
+      options?: { includeDismissed?: boolean }
+    ): Promise<{ reportsArchived: number; forecastsArchived: number }> => {
+      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
+        return { reportsArchived: 0, forecastsArchived: 0 };
+      }
+      const includeDismissed = Boolean(options?.includeDismissed);
+      let dismissedSet = new Set<string>();
+      if (!includeDismissed) {
+        try {
+          const raw = window.localStorage.getItem('hr_supplyhub_dismissed_auto_docs');
+          if (raw) dismissedSet = new Set(JSON.parse(raw) as string[]);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+
+      const existingDocs = store.documents || [];
+      const existingIds = new Set(existingDocs.map((d) => d.id));
+      const existingLinkedReportIds = new Set(
+        existingDocs.map((d) => d.linkedReportId).filter((id): id is string => Boolean(id))
+      );
+
+      const newDocs: SystemDocument[] = [];
+      let reportsArchived = 0;
+      let forecastsArchived = 0;
+
+      // 1. Archive all FINAL reports not yet present in Document Archive
+      const finalReports = store.reports.filter((r) => r.status === 'FINAL' || r.locked);
+      for (const rep of finalReports) {
+        const meta = buildFinalReportArchiveMeta(rep);
+        if (existingIds.has(meta.docId) || existingLinkedReportIds.has(rep.id)) continue;
+        if (!includeDismissed && dismissedSet.has(meta.docId)) continue;
+
+        try {
+          const { file } = await generateFinalReportPdfFile(rep, store.settings);
+          const uploaded = await uploadDocumentFile(file, meta.category, meta.docId);
+          const now = new Date().toISOString();
+          const signerSummary = rep.signatureGroups
+            .flatMap((g) => g.slots.map((s) => s.name))
+            .join(', ');
+          newDocs.push({
+            id: meta.docId,
+            title: meta.title,
+            category: meta.category,
+            period: meta.period,
+            linkedModule: meta.linkedModule,
+            linkedReportId: meta.linkedReportId,
+            fileName: meta.fileName,
+            fileType: uploaded.fileType,
+            fileSize: uploaded.fileSize,
+            fileUrl: uploaded.fileUrl,
+            storagePath: uploaded.storagePath,
+            notes: `Arsip otomatis laporan Final (${rep.documentId}) · Lengkap ditandatangani (${signerSummary}).`,
+            uploadedByUserId: actor.id,
+            uploadedByName: actor.name,
+            uploadedAt: rep.updatedAt || now,
+            updatedAt: now,
+          });
+          reportsArchived += 1;
+        } catch (err) {
+          console.warn('[HR SupplyHub] Backfill archive failed for report', rep.documentId, err);
+        }
+      }
+
+      // 2. Archive all validated GA Rolling Forecast months not yet present in Document Archive
+      const existingRfPeriods = new Set(
+        existingDocs.filter((d) => d.category === 'ROLLING_FORECAST_GA').map((d) => d.period)
+      );
+      const seenMonths = new Set<ForecastMonthKey>();
+      for (const sub of store.rollingForecast.submissions || []) {
+        if (seenMonths.has(sub.month)) continue;
+        seenMonths.add(sub.month);
+
+        const meta = buildRollingForecastArchiveMeta(store.rollingForecast, sub.month);
+        const subPeriod = forecastMonthKeyToPeriod(sub.month);
+        if (existingIds.has(meta.docId) || existingRfPeriods.has(subPeriod)) continue;
+        if (!includeDismissed && dismissedSet.has(meta.docId)) continue;
+
+        try {
+          const { file } = await generateRollingForecastPdfFile(
+            store.rollingForecast,
+            sub.month,
+            store.settings,
+            {
+              validatedBy: sub.submittedByName,
+              validatedAt: sub.submittedAt,
+              note: sub.note,
+            }
+          );
+          const uploaded = await uploadDocumentFile(file, meta.category, meta.docId);
+          const now = new Date().toISOString();
+          newDocs.push({
+            id: meta.docId,
+            title: meta.title,
+            category: meta.category,
+            period: meta.period,
+            linkedModule: meta.linkedModule,
+            fileName: meta.fileName,
+            fileType: uploaded.fileType,
+            fileSize: uploaded.fileSize,
+            fileUrl: uploaded.fileUrl,
+            storagePath: uploaded.storagePath,
+            notes: `Arsip otomatis Rolling Forecast GA (${sub.month}) · ${sub.totalItemsRequested} item (${sub.totalUnitsRequested} unit) · ${sub.note}`,
+            uploadedByUserId: actor.id,
+            uploadedByName: sub.submittedByName || actor.name,
+            uploadedAt: sub.submittedAt || now,
+            updatedAt: now,
+          });
+          forecastsArchived += 1;
+        } catch (err) {
+          console.warn('[HR SupplyHub] Backfill archive failed for forecast', sub.month, err);
+        }
+      }
+
+      if (newDocs.length > 0) {
+        if (includeDismissed) {
+          try {
+            window.localStorage.removeItem('hr_supplyhub_dismissed_auto_docs');
+          } catch {
+            // Ignore storage errors
+          }
+        }
+        const addedIds = new Set(newDocs.map((d) => d.id));
+        commit((prev) => ({
+          ...prev,
+          documents: [...newDocs, ...(prev.documents || []).filter((d) => !addedIds.has(d.id))],
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'ARCHIVE',
+              objectType: 'Sinkronisasi Arsip Otomatis',
+              objectLabel: `${reportsArchived} Laporan Final · ${forecastsArchived} Rolling Forecast GA`,
+              newValue: `${newDocs.length} berkas PDF tersimpan`,
+            }),
+            ...prev.auditLogs,
+          ],
+        }));
+      }
+
+      return { reportsArchived, forecastsArchived };
+    },
+    [commit, store.documents, store.reports, store.rollingForecast, store.settings]
   );
 
   const markNotificationRead = useCallback(
@@ -6079,6 +6444,9 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         addDocument,
         updateDocument,
         deleteDocument,
+        archiveReportToDocuments,
+        archiveRollingForecastToDocuments,
+        syncAllPendingAutoArchives,
         markNotificationRead,
         markAllNotificationsRead,
         logAction,

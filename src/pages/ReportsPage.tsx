@@ -13,6 +13,7 @@ import {
   FileSpreadsheet,
   FileUp,
   Filter,
+  FolderInput,
   History,
   ListFilter,
   Lock,
@@ -98,6 +99,7 @@ export const ReportsPage: React.FC = () => {
     signReportSlot,
     updateUserSavedSignature,
     deleteDocument,
+    archiveReportToDocuments,
     logAction,
   } = useSupplyHub();
   const { toast } = useToast();
@@ -159,6 +161,7 @@ export const ReportsPage: React.FC = () => {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [uploadDocOpen, setUploadDocOpen] = useState(false);
+  const [archivingReport, setArchivingReport] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<SystemDocument | null>(null);
   const [newJenis, setNewJenis] = useState<ReportType>('OFFICE_SUPPLIES');
   const [newPeriod, setNewPeriod] = useState(() => getCurrentYearMonth());
@@ -863,6 +866,53 @@ export const ReportsPage: React.FC = () => {
               <FileSpreadsheet className="w-3.5 h-3.5" />
               {exportingExcel ? tr('Memproses Excel...', 'Processing Excel...') : tr('Ekspor Excel', 'Export Excel')}
             </button>
+            {canEditOperational && report && (report.status === 'FINAL' || report.locked) && (() => {
+              const alreadyArchived = (store.documents || []).some(
+                (d) => d.linkedReportId === report.id || d.id === `doc-auto-rep-${report.id}`
+              );
+              return (
+                <button
+                  type="button"
+                  disabled={archivingReport}
+                  onClick={async () => {
+                    if (!user || !report) return;
+                    setArchivingReport(true);
+                    try {
+                      const res = await archiveReportToDocuments(report.id, user);
+                      if (res.ok && res.doc) {
+                        toast(
+                          alreadyArchived
+                            ? tr('Arsip laporan diperbarui di Arsip Dokumen', 'Report archive updated in Document Archive')
+                            : tr('Laporan berhasil dipindahkan ke Arsip Dokumen', 'Report moved to Document Archive'),
+                          'success',
+                          res.doc.fileName
+                        );
+                      } else {
+                        toast(
+                          tr('Gagal memindahkan ke Arsip Dokumen', 'Failed to move to Document Archive'),
+                          'error',
+                          res.error
+                        );
+                      }
+                    } finally {
+                      setArchivingReport(false);
+                    }
+                  }}
+                  title={tr(
+                    'Khusus Admin & Super Admin: Pindahkan laporan FINAL bertanda tangan lengkap ke Arsip Dokumen',
+                    'Admin & Super Admin only: Move fully signed FINAL report to Document Archive'
+                  )}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  <FolderInput className="w-3.5 h-3.5" />
+                  {archivingReport
+                    ? tr('Memindahkan...', 'Archiving...')
+                    : alreadyArchived
+                    ? tr('Perbarui di Arsip Dokumen', 'Update in Document Archive')
+                    : tr('Pindahkan ke Arsip Dokumen', 'Move to Document Archive')}
+                </button>
+              );
+            })()}
           </div>
         </div>
 
@@ -2443,7 +2493,18 @@ export const ReportsPage: React.FC = () => {
                 return;
               }
               setSignTarget(null);
-              toast(tr('Tanda tangan digital berhasil dibubuhkan', 'Digital signature applied successfully'), 'success');
+              if (res.becameFinal) {
+                toast(
+                  tr('Laporan Resmi Final & Terkunci', 'Report Finalized & Locked'),
+                  'success',
+                  tr(
+                    'Seluruh kewenangan tanda tangan selesai. Admin / Super Admin kini dapat memindahkannya ke Arsip Dokumen.',
+                    'All authority signatures complete. Admin / Super Admin can now move it to Document Archive.'
+                  )
+                );
+              } else {
+                toast(tr('Tanda tangan digital berhasil dibubuhkan', 'Digital signature applied successfully'), 'success');
+              }
             }}
           />
         );

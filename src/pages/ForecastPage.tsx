@@ -13,6 +13,7 @@ import {
   Eye,
   FileSpreadsheet,
   FileText,
+  FolderInput,
   History,
   Paperclip,
   Plus,
@@ -90,9 +91,11 @@ export const ForecastPage: React.FC = () => {
     copyForecastMonth,
     prefillCriticalForecast,
     submitMonthlyForecast,
+    archiveRollingForecastToDocuments,
     deleteDocument,
   } = useSupplyHub();
   const { toast } = useToast();
+  const [archivingRf, setArchivingRf] = useState(false);
 
   const rf = store.rollingForecast;
   const forecastDocs = useMemo(
@@ -390,13 +393,13 @@ export const ForecastPage: React.FC = () => {
     setSubmitNote('');
     toast(
       tr(
-        `Update Forecast ${sub.month} tercatat siap kirim ke GA Dept.`,
-        `${sub.month} Forecast Update logged for GA Dept.`
+        `Rolling Forecast ${sub.month} tersimpan & tervalidasi`,
+        `${sub.month} Rolling Forecast saved & validated`
       ),
       'success',
       tr(
-        `${sub.totalItemsRequested} item (${sub.totalUnitsRequested} unit) — silakan ekspor PDF / Excel.`,
-        `${sub.totalItemsRequested} items (${sub.totalUnitsRequested} units) — ready to export PDF / Excel.`
+        `${sub.totalItemsRequested} item (${sub.totalUnitsRequested} unit) — klik "Pindahkan ke Arsip Dokumen" untuk menyimpannya ke Arsip.`,
+        `${sub.totalItemsRequested} items (${sub.totalUnitsRequested} units) — click "Move to Document Archive" to archive it.`
       )
     );
   };
@@ -460,9 +463,67 @@ export const ForecastPage: React.FC = () => {
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
-              {tr('Catat Update GA', 'Log GA Update')} ({activeMonth})
+              {tr('Simpan & Validasi GA', 'Save & Validate GA')} ({activeMonth})
             </button>
           )}
+          {canEditOperational && (() => {
+            const isMonthValidated = (rf.submissions || []).some((s) => s.month === activeMonth);
+            const activePeriod = forecastMonthKeyToPeriod(activeMonth);
+            const alreadyArchived = forecastDocs.some(
+              (d) =>
+                d.period === activePeriod ||
+                d.id === `doc-auto-rf-${rf.fiscalYearLabel.replace(/[^a-zA-Z0-9]/g, '')}-${activeMonth}`
+            );
+            return (
+              <button
+                type="button"
+                disabled={archivingRf || !isMonthValidated}
+                onClick={async () => {
+                  if (!user) return;
+                  setArchivingRf(true);
+                  try {
+                    const res = await archiveRollingForecastToDocuments(activeMonth, user);
+                    if (res.ok && res.doc) {
+                      toast(
+                        alreadyArchived
+                          ? tr('Arsip Rolling Forecast diperbarui di Arsip Dokumen', 'Rolling Forecast updated in Document Archive')
+                          : tr('Rolling Forecast dipindahkan ke Arsip Dokumen', 'Rolling Forecast moved to Document Archive'),
+                        'success',
+                        res.doc.fileName
+                      );
+                    } else {
+                      toast(
+                        tr('Gagal memindahkan ke Arsip Dokumen', 'Failed to archive Rolling Forecast'),
+                        'error',
+                        res.error
+                      );
+                    }
+                  } finally {
+                    setArchivingRf(false);
+                  }
+                }}
+                title={
+                  !isMonthValidated
+                    ? tr(
+                        `Simpan & Validasi GA (${activeMonth}) terlebih dahulu sebelum memindahkan ke Arsip Dokumen`,
+                        `Save & Validate GA (${activeMonth}) first before moving to Document Archive`
+                      )
+                    : tr(
+                        'Khusus Admin & Super Admin: Pindahkan Rolling Forecast GA tervalidasi ke Arsip Dokumen',
+                        'Admin & Super Admin only: Move validated GA Rolling Forecast to Document Archive'
+                      )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <FolderInput className="w-3.5 h-3.5" />
+                {archivingRf
+                  ? tr('Memindahkan...', 'Moving...')
+                  : alreadyArchived
+                  ? tr('Perbarui di Arsip', 'Update in Archive')
+                  : tr('Pindahkan ke Arsip Dokumen', 'Move to Document Archive')}
+              </button>
+            );
+          })()}
         </div>
       </div>
 
@@ -1299,7 +1360,7 @@ export const ForecastPage: React.FC = () => {
           >
             <div className="flex items-center justify-between pb-3 border-b border-neutral-200 dark:border-neutral-800">
               <h3 className="text-base font-bold">
-                {tr('Catat Update Rolling Forecast ke GA Dept.', 'Log Rolling Forecast Update to GA Dept.')}
+                {tr('Simpan & Validasi Rolling Forecast GA Dept.', 'Save & Validate GA Dept. Rolling Forecast')}
               </h3>
               <button type="button" onClick={() => setSubmitModalOpen(false)} className="cursor-pointer">
                 <X className="w-5 h-5" />
@@ -1307,7 +1368,7 @@ export const ForecastPage: React.FC = () => {
             </div>
             <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-1">
               <div>
-                {tr('Bulan Update:', 'Update Month:')} <strong>{activeMonth}</strong>
+                {tr('Bulan Validasi:', 'Validation Month:')} <strong>{activeMonth}</strong>
               </div>
               <div>
                 {tr('Total Item Dipesan:', 'Total Items Ordered:')}{' '}
@@ -1316,10 +1377,16 @@ export const ForecastPage: React.FC = () => {
                 </strong>{' '}
                 ({stats.totalUnits} {tr('unit', 'units')})
               </div>
+              <div className="text-[11px] text-amber-800 dark:text-amber-300 pt-1">
+                {tr(
+                  'Setelah tersimpan & tervalidasi, Admin / Super Admin dapat memindahkannya ke Arsip Dokumen melalui tombol "Pindahkan ke Arsip Dokumen".',
+                  'Once saved & validated, Admin / Super Admin can move it to Document Archive using the "Move to Document Archive" button.'
+                )}
+              </div>
             </div>
             <div>
               <label className="block font-semibold mb-1">
-                {tr('Catatan Pengiriman ke GA Dept.', 'Submission Note for GA Dept.')}
+                {tr('Catatan Validasi / Pengiriman ke GA Dept.', 'Validation / Submission Note for GA Dept.')}
               </label>
               <textarea
                 rows={3}
@@ -1345,7 +1412,7 @@ export const ForecastPage: React.FC = () => {
                 className="px-4 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" />
-                {tr('Simpan Log Update GA', 'Save GA Update Log')}
+                {tr('Simpan & Validasi GA', 'Save & Validate GA')}
               </button>
             </div>
           </form>

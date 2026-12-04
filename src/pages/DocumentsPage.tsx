@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Calendar,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -11,11 +12,13 @@ import {
   ExternalLink,
   Eye,
   FileSpreadsheet,
+  FolderInput,
   FolderOpen,
   Paperclip,
   Search,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { EmptyState } from '../components/common/EmptyState';
 import {
@@ -31,7 +34,12 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { useToast } from '../context/ToastContext';
-import type { DocumentCategory, SystemDocument } from '../types';
+import type { DocumentCategory, ForecastMonthKey, SystemDocument } from '../types';
+import {
+  buildFinalReportArchiveMeta,
+  buildRollingForecastArchiveMeta,
+  forecastMonthKeyToPeriod,
+} from '../utils/autoArchivePdf';
 import { formatDateTimeIndo, formatPeriodLong } from '../utils/format';
 
 const PRESET_PAGE_SIZES = [8, 12, 20, 50] as const;
@@ -53,7 +61,13 @@ function loadSavedPageSize(): number {
 export const DocumentsPage: React.FC = () => {
   const { user, canEditOperational, isSuperAdmin } = useAuth();
   const { language, tr } = useLanguage();
-  const { store, deleteDocument } = useSupplyHub();
+  const {
+    store,
+    deleteDocument,
+    archiveReportToDocuments,
+    archiveRollingForecastToDocuments,
+    syncAllPendingAutoArchives,
+  } = useSupplyHub();
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -72,8 +86,135 @@ export const DocumentsPage: React.FC = () => {
   const [editingDoc, setEditingDoc] = useState<SystemDocument | null>(null);
   const [previewDoc, setPreviewDoc] = useState<SystemDocument | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<SystemDocument | null>(null);
+  const [transferModalOpen, setTransferModalOpen] = useState(false);
+  const [transferBusyId, setTransferBusyId] = useState<string | null>(null);
+  const [batchTransferring, setBatchTransferring] = useState(false);
 
   const documents = store.documents || [];
+
+  // Eligible FINAL reports & validated GA Rolling Forecast months for Admin/Super Admin manual transfer
+  const eligibleFinalReports = useMemo(() => {
+    const existingIds = new Set(documents.map((d) => d.id));
+    const existingLinked = new Set(documents.map((d) => d.linkedReportId).filter(Boolean));
+    return store.reports
+      .filter((r) => r.status === 'FINAL' || r.locked)
+      .map((rep) => {
+        const meta = buildFinalReportArchiveMeta(rep);
+        const archived = existingIds.has(meta.docId) || existingLinked.has(rep.id);
+        return { rep, meta, archived };
+      });
+  }, [documents, store.reports]);
+
+  const eligibleForecastMonths = useMemo(() => {
+    const existingIds = new Set(documents.map((d) => d.id));
+    const existingRfPeriods = new Set(
+      documents.filter((d) => d.category === 'ROLLING_FORECAST_GA').map((d) => d.period)
+    );
+    const seen = new Set<ForecastMonthKey>();
+    const list: Array<{
+      month: ForecastMonthKey;
+      submittedByName: string;
+      submittedAt: string;
+      totalItemsRequested: number;
+      totalUnitsRequested: number;
+      fileName: string;
+      title: string;
+      archived: boolean;
+    }> = [];
+    for (const sub of store.rollingForecast.submissions || []) {
+      if (seen.has(sub.month)) continue;
+      seen.add(sub.month);
+      const meta = buildRollingForecastArchiveMeta(store.rollingForecast, sub.month);
+      const period = forecastMonthKeyToPeriod(sub.month);
+      const archived = existingIds.has(meta.docId) || existingRfPeriods.has(period);
+      list.push({
+        month: sub.month,
+        submittedByName: sub.submittedByName,
+        submittedAt: sub.submittedAt,
+        totalItemsRequested: sub.totalItemsRequested,
+        totalUnitsRequested: sub.totalUnitsRequested,
+        fileName: meta.fileName,
+        title: meta.title,
+        archived,
+      });
+    }
+    return list;
+  }, [documents, store.rollingForecast]);
+
+  const pendingTransferCount = useMemo(
+    () =>
+      eligibleFinalReports.filter((x) => !x.archived).length +
+      eligibleForecastMonths.filter((x) => !x.archived).length,
+    [eligibleFinalReports, eligibleForecastMonths]
+  );
+
+  const handleTransferSingleReport = async (reportId: string, alreadyArchived: boolean) => {
+    if (!user || transferBusyId || batchTransferring) return;
+    setTransferBusyId(reportId);
+    try {
+      const res = await archiveReportToDocuments(reportId, user);
+      if (res.ok && res.doc) {
+        toast(
+          alreadyArchived
+            ? tr('Arsip laporan diperbarui', 'Report archive updated')
+            : tr('Laporan dipindahkan ke Arsip Dokumen', 'Report moved to Document Archive'),
+          'success',
+          res.doc.fileName
+        );
+      } else {
+        toast(tr('Gagal memindahkan laporan', 'Failed to move report'), 'error', res.error);
+      }
+    } finally {
+      setTransferBusyId(null);
+    }
+  };
+
+  const handleTransferSingleForecast = async (month: ForecastMonthKey, alreadyArchived: boolean) => {
+    if (!user || transferBusyId || batchTransferring) return;
+    setTransferBusyId(`rf-${month}`);
+    try {
+      const res = await archiveRollingForecastToDocuments(month, user);
+      if (res.ok && res.doc) {
+        toast(
+          alreadyArchived
+            ? tr('Arsip Rolling Forecast diperbarui', 'Rolling Forecast archive updated')
+            : tr('Rolling Forecast dipindahkan ke Arsip Dokumen', 'Rolling Forecast moved to Document Archive'),
+          'success',
+          res.doc.fileName
+        );
+      } else {
+        toast(tr('Gagal memindahkan Rolling Forecast', 'Failed to move Rolling Forecast'), 'error', res.error);
+      }
+    } finally {
+      setTransferBusyId(null);
+    }
+  };
+
+  const handleTransferAllPending = async () => {
+    if (!user || batchTransferring) return;
+    setBatchTransferring(true);
+    try {
+      const res = await syncAllPendingAutoArchives(user, { includeDismissed: true });
+      const total = res.reportsArchived + res.forecastsArchived;
+      if (total > 0) {
+        toast(
+          tr('Pemindahan massal ke Arsip Dokumen berhasil', 'Batch transfer to Document Archive complete'),
+          'success',
+          tr(
+            `${res.reportsArchived} laporan final & ${res.forecastsArchived} Rolling Forecast GA dipindahkan ke Arsip Dokumen.`,
+            `${res.reportsArchived} final report(s) & ${res.forecastsArchived} GA Rolling Forecast(s) moved to Document Archive.`
+          )
+        );
+      } else {
+        toast(
+          tr('Semua laporan final & Forecast GA sudah ada di Arsip Dokumen', 'All final reports & GA Forecasts are already archived'),
+          'info'
+        );
+      }
+    } finally {
+      setBatchTransferring(false);
+    }
+  };
 
   const filteredDocs = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -183,17 +324,36 @@ export const DocumentsPage: React.FC = () => {
         </div>
 
         {canEditOperational && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditingDoc(null);
-              setUploadOpen(true);
-            }}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold shrink-0 transition"
-          >
-            <Upload className="w-4 h-4" />
-            {tr('Unggah Dokumen Baru', 'Upload New Document')}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTransferModalOpen(true)}
+              title={tr(
+                'Khusus Admin & Super Admin: Pilih dan pindahkan Laporan Final (sudah TTD) serta GA Rolling Forecast tervalidasi ke Arsip Dokumen',
+                'Admin & Super Admin only: Select and move signed FINAL Reports and validated GA Rolling Forecasts into Document Archive'
+              )}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer"
+            >
+              <FolderInput className="w-4 h-4" />
+              {tr('Pindahkan Report & Forecast', 'Move Reports & Forecast')}
+              {pendingTransferCount > 0 && (
+                <span className="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-4 px-1 rounded bg-white/25 text-white text-[10px] font-mono-num font-bold">
+                  {pendingTransferCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingDoc(null);
+                setUploadOpen(true);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold transition cursor-pointer"
+            >
+              <Upload className="w-4 h-4" />
+              {tr('Unggah Dokumen Baru', 'Upload New Document')}
+            </button>
+          </div>
         )}
       </div>
 
@@ -589,6 +749,210 @@ export const DocumentsPage: React.FC = () => {
 
       {/* Preview Modal */}
       <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} />
+
+      {/* Admin & Super Admin Transfer Modal (Move Final Reports & Validated GA Rolling Forecast) */}
+      {transferModalOpen && canEditOperational && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          onClick={() => setTransferModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-3xl rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-2xl flex flex-col max-h-[88vh] overflow-hidden text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold flex items-center gap-2">
+                  <FolderInput className="w-4 h-4 text-emerald-600" />
+                  {tr('Pindahkan Report Final & Rolling Forecast ke Arsip Dokumen', 'Move Final Reports & Rolling Forecast to Document Archive')}
+                </h3>
+                <p className="text-[11px] text-neutral-500 mt-0.5">
+                  {tr(
+                    'Akses khusus Admin & Super Admin. Pilih laporan yang sudah TTD penuh (FINAL) atau Rolling Forecast GA tervalidasi untuk dipindahkan sebagai PDF resmi ke Arsip Dokumen.',
+                    'Admin & Super Admin access only. Select fully signed FINAL reports or validated GA Rolling Forecasts to transfer as official PDFs into Document Archive.'
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTransferModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {/* Section 1: Final Reports */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-bold text-neutral-800 dark:text-neutral-100">
+                    {tr('1. Laporan Bulanan Sudah TTD Lengkap (FINAL)', '1. Fully Signed Monthly Reports (FINAL)')} ({eligibleFinalReports.length})
+                  </h4>
+                </div>
+                {eligibleFinalReports.length === 0 ? (
+                  <div className="p-4 rounded-xl border border-dashed border-neutral-200 dark:border-neutral-800 text-neutral-500 text-center">
+                    {tr('Belum ada laporan berstatus FINAL (selesai TTD hingga tahap akhir).', 'No FINAL fully signed reports available yet.')}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-neutral-100 dark:divide-neutral-800 rounded-xl border border-neutral-200/80 dark:border-neutral-800 overflow-hidden">
+                    {eligibleFinalReports.map(({ rep, meta, archived }) => {
+                      const isBusy = transferBusyId === rep.id;
+                      return (
+                        <div
+                          key={rep.id}
+                          className="p-3 flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#171A1F] hover:bg-neutral-50/70 dark:hover:bg-neutral-800/30"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-neutral-900 dark:text-white truncate">
+                              {meta.title}
+                            </div>
+                            <div className="text-[11px] text-neutral-500 font-mono-num truncate mt-0.5">
+                              {rep.documentId} · {meta.fileName}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {archived ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                {tr('Sudah di Arsip', 'Archived')}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                                {tr('Belum di Arsip', 'Not Archived')}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy || batchTransferring}
+                              onClick={() => handleTransferSingleReport(rep.id, archived)}
+                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold transition disabled:opacity-50 cursor-pointer ${
+                                archived
+                                  ? 'border border-neutral-300 dark:border-neutral-700 hover:border-emerald-600 hover:text-emerald-600'
+                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              }`}
+                            >
+                              <FolderInput className="w-3.5 h-3.5" />
+                              {isBusy
+                                ? tr('Memproses...', 'Moving...')
+                                : archived
+                                ? tr('Perbarui', 'Update')
+                                : tr('Pindahkan', 'Move')}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Section 2: Validated GA Rolling Forecast */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-bold text-neutral-800 dark:text-neutral-100">
+                    {tr('2. GA Rolling Forecast Tervalidasi', '2. Validated GA Rolling Forecast')} ({eligibleForecastMonths.length})
+                  </h4>
+                </div>
+                {eligibleForecastMonths.length === 0 ? (
+                  <div className="p-4 rounded-xl border border-dashed border-neutral-200 dark:border-neutral-800 text-neutral-500 text-center">
+                    {tr(
+                      'Belum ada GA Rolling Forecast yang disimpan/divalidasi. Lakukan "Simpan & Validasi GA" di tab Forecast terlebih dahulu.',
+                      'No validated GA Rolling Forecast available yet. Run "Save & Validate GA" in the Forecast tab first.'
+                    )}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-neutral-100 dark:divide-neutral-800 rounded-xl border border-neutral-200/80 dark:border-neutral-800 overflow-hidden">
+                    {eligibleForecastMonths.map((item) => {
+                      const isBusy = transferBusyId === `rf-${item.month}`;
+                      return (
+                        <div
+                          key={item.month}
+                          className="p-3 flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#171A1F] hover:bg-neutral-50/70 dark:hover:bg-neutral-800/30"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-neutral-900 dark:text-white truncate">
+                              {item.title}
+                            </div>
+                            <div className="text-[11px] text-neutral-500 font-mono-num truncate mt-0.5">
+                              {item.fileName} · {item.totalItemsRequested} item ({item.totalUnitsRequested} unit) · {item.submittedByName}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {item.archived ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                {tr('Sudah di Arsip', 'Archived')}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                                {tr('Belum di Arsip', 'Not Archived')}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy || batchTransferring}
+                              onClick={() => handleTransferSingleForecast(item.month, item.archived)}
+                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold transition disabled:opacity-50 cursor-pointer ${
+                                item.archived
+                                  ? 'border border-neutral-300 dark:border-neutral-700 hover:border-emerald-600 hover:text-emerald-600'
+                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              }`}
+                            >
+                              <FolderInput className="w-3.5 h-3.5" />
+                              {isBusy
+                                ? tr('Memproses...', 'Moving...')
+                                : item.archived
+                                ? tr('Perbarui', 'Update')
+                                : tr('Pindahkan', 'Move')}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#0F1114]/70 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] text-neutral-500">
+                {pendingTransferCount > 0
+                  ? tr(
+                      `${pendingTransferCount} dokumen siap dipindahkan ke Arsip Dokumen.`,
+                      `${pendingTransferCount} document(s) ready to move into Document Archive.`
+                    )
+                  : tr(
+                      'Seluruh laporan Final & Rolling Forecast tervalidasi sudah berada di Arsip Dokumen.',
+                      'All FINAL reports & validated Rolling Forecasts are already in Document Archive.'
+                    )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTransferModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold cursor-pointer"
+                >
+                  {tr('Tutup', 'Close')}
+                </button>
+                {pendingTransferCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={batchTransferring || Boolean(transferBusyId)}
+                    onClick={handleTransferAllPending}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    <FolderInput className="w-3.5 h-3.5" />
+                    {batchTransferring
+                      ? tr('Memindahkan Semua...', 'Moving All...')
+                      : tr(`Pindahkan Semua (${pendingTransferCount})`, `Move All (${pendingTransferCount})`)}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Delete Confirmation Modal */}
       {deleteTarget && (
