@@ -296,6 +296,12 @@ interface SupplyHubContextValue {
     entries: Array<{ itemId: string; type: 'TERIMA' | 'PAKAI'; qty: number; date: string; note: string }>,
     actor: User
   ) => { ok: boolean; error?: string };
+  updateStockTransaction: (
+    txId: string,
+    updates: { type: 'TERIMA' | 'PAKAI' | 'OPNAME_ADJ'; qty: number; date: string; note: string },
+    actor: User
+  ) => { ok: boolean; error?: string };
+  deleteStockTransaction: (txId: string, actor: User) => { ok: boolean; error?: string };
   // Obat PKK (Pelayanan Kesehatan Kerja)
   upsertPkkMedicine: (
     med: Omit<PkkMedicineItem, 'id' | 'createdAt' | 'updatedAt'> & { id?: string },
@@ -314,6 +320,18 @@ interface SupplyHubContextValue {
     }>,
     actor: User
   ) => { ok: boolean; error?: string };
+  updatePkkTransaction: (
+    txId: string,
+    updates: {
+      type: PkkTransactionType;
+      qty: number;
+      date: string;
+      note: string;
+      referenceNo?: string;
+    },
+    actor: User
+  ) => { ok: boolean; error?: string };
+  deletePkkTransaction: (txId: string, actor: User) => { ok: boolean; error?: string };
   // Stock Opname
   createOpnameSession: (
     period: string,
@@ -435,6 +453,23 @@ interface SupplyHubContextValue {
     actor: User,
     mutationDate?: string
   ) => void;
+  updateInventoryMutation: (
+    inventoryId: string,
+    mutationId: string,
+    updates: {
+      date: string;
+      type: 'IN' | 'OUT' | 'KONDISI';
+      qty: number;
+      condition?: 'BAGUS' | 'RUSAK';
+      note: string;
+    },
+    actor: User
+  ) => { ok: boolean; error?: string };
+  deleteInventoryMutation: (
+    inventoryId: string,
+    mutationId: string,
+    actor: User
+  ) => { ok: boolean; error?: string };
   deleteInventoryItem: (inventoryId: string, actor: User) => { ok: boolean; error?: string };
   // Database Karyawan HR & Pengambilan Barang
   upsertEmployee: (
@@ -1774,6 +1809,205 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [commit, store.items]
   );
 
+  const getStockTxSignedDelta = (type: StockTransaction['type'], qty: number): number => {
+    if (type === 'TERIMA') return Math.abs(qty);
+    if (type === 'PAKAI') return -Math.abs(qty);
+    return qty;
+  };
+
+  const syncDraftSupplyReportsForPeriods = (
+    reports: MonthlyReport[],
+    allTransactions: StockTransaction[],
+    affectedPeriods: Set<string>,
+    affectedItemId: string,
+    nowIso: string
+  ): MonthlyReport[] => {
+    return reports.map((rep) => {
+      if (
+        rep.locked ||
+        rep.status !== 'DRAFT' ||
+        (rep.jenis !== 'OFFICE_SUPPLIES' && rep.jenis !== 'OVERHEAD_GOODS') ||
+        !rep.checkRows ||
+        !affectedPeriods.has(rep.period)
+      ) {
+        return rep;
+      }
+      let touched = false;
+      const nextRows = rep.checkRows.map((row) => {
+        if (row.itemId !== affectedItemId) return row;
+        touched = true;
+        const itemPeriodTxs = allTransactions.filter(
+          (t) => t.itemId === row.itemId && t.period === rep.period
+        );
+        const terima = itemPeriodTxs
+          .filter((t) => t.type === 'TERIMA')
+          .reduce((s, t) => s + Math.abs(t.qty), 0);
+        const pakai = itemPeriodTxs
+          .filter((t) => t.type === 'PAKAI')
+          .reduce((s, t) => s + Math.abs(t.qty), 0);
+        const adj = itemPeriodTxs
+          .filter((t) => t.type === 'OPNAME_ADJ')
+          .reduce((s, t) => s + t.qty, 0);
+        const stockAkhir = Math.max(0, row.stokAwal + terima - pakai + adj);
+        const updatedRow: ReportCheckRow = {
+          ...row,
+          terima,
+          pakai,
+          stockAkhir,
+        };
+        if (!row.notesManual) {
+          updatedRow.notes = computeAutoCheckRowRemark(updatedRow).text;
+        }
+        return updatedRow;
+      });
+      if (!touched) return rep;
+      return {
+        ...rep,
+        checkRows: nextRows,
+        docHash: computeDocHash(JSON.stringify({ id: rep.documentId, nextRows })),
+        updatedAt: nowIso,
+      };
+    });
+  };
+
+  const updateStockTransaction = useCallback(
+    (
+      txId: string,
+      updates: { type: 'TERIMA' | 'PAKAI' | 'OPNAME_ADJ'; qty: number; date: string; note: string },
+      actor: User
+    ): { ok: boolean; error?: string } => {
+      const existing = storeRef.current.transactions.find((t) => t.id === txId);
+      if (!existing) return { ok: false, error: 'Catatan transaksi tidak ditemukan.' };
+
+      const cleanQty = Math.round(Number(updates.qty) || 0);
+      if (updates.type !== 'OPNAME_ADJ' && cleanQty <= 0) {
+        return { ok: false, error: 'Jumlah transaksi harus lebih dari 0.' };
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(updates.date)) {
+        return { ok: false, error: 'Format tanggal tidak valid.' };
+      }
+
+      const item = storeRef.current.items.find((i) => i.id === existing.itemId);
+      const oldDelta = getStockTxSignedDelta(existing.type, existing.qty);
+      const newDelta = getStockTxSignedDelta(updates.type, cleanQty);
+      const stockDiff = newDelta - oldDelta;
+
+      if (item && item.currentStock + stockDiff < 0) {
+        return {
+          ok: false,
+          error: `Perubahan membuat stok "${item.itemName}" menjadi negatif (stok saat ini ${item.currentStock} ${item.uom}).`,
+        };
+      }
+
+      const now = new Date().toISOString();
+      const newPeriod = updates.date.slice(0, 7);
+
+      commit((prev) => {
+        const nextTxs = prev.transactions.map((t) =>
+          t.id === txId
+            ? {
+                ...t,
+                type: updates.type,
+                qty: updates.type === 'OPNAME_ADJ' ? cleanQty : Math.abs(cleanQty),
+                date: updates.date,
+                period: newPeriod,
+                note: updates.note.trim(),
+              }
+            : t
+        );
+        const nextItems = prev.items.map((i) =>
+          i.id === existing.itemId
+            ? { ...i, currentStock: Math.max(0, i.currentStock + stockDiff), updatedAt: now }
+            : i
+        );
+        const affectedPeriods = new Set([existing.period, newPeriod]);
+        const nextReports = syncDraftSupplyReportsForPeriods(
+          prev.reports,
+          nextTxs,
+          affectedPeriods,
+          existing.itemId,
+          now
+        );
+        return {
+          ...prev,
+          items: nextItems,
+          transactions: nextTxs,
+          reports: nextReports,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'UPDATE',
+              objectType: 'Buku Log Transaksi',
+              objectLabel: `${existing.itemName} (${existing.type} ${existing.qty} -> ${updates.type} ${cleanQty})`,
+              oldValue: `${existing.date} · ${existing.note}`,
+              newValue: `${updates.date} · ${updates.note.trim()}`,
+            }),
+            ...prev.auditLogs,
+          ].slice(0, 500),
+        };
+      });
+
+      return { ok: true };
+    },
+    [commit]
+  );
+
+  const deleteStockTransaction = useCallback(
+    (txId: string, actor: User): { ok: boolean; error?: string } => {
+      const existing = storeRef.current.transactions.find((t) => t.id === txId);
+      if (!existing) return { ok: false, error: 'Catatan transaksi tidak ditemukan.' };
+
+      const oldDelta = getStockTxSignedDelta(existing.type, existing.qty);
+      const item = storeRef.current.items.find((i) => i.id === existing.itemId);
+      if (item && item.currentStock - oldDelta < 0) {
+        return {
+          ok: false,
+          error: `Tidak dapat menghapus transaksi masuk ini karena stok "${item.itemName}" saat ini (${item.currentStock} ${item.uom}) lebih kecil dari jumlah yang akan dibatalkan (${existing.qty} ${item.uom}).`,
+        };
+      }
+
+      const now = new Date().toISOString();
+      commit((prev) => {
+        const nextTxs = prev.transactions.filter((t) => t.id !== txId);
+        const nextItems = prev.items.map((i) =>
+          i.id === existing.itemId
+            ? { ...i, currentStock: Math.max(0, i.currentStock - oldDelta), updatedAt: now }
+            : i
+        );
+        const nextReports = syncDraftSupplyReportsForPeriods(
+          prev.reports,
+          nextTxs,
+          new Set([existing.period]),
+          existing.itemId,
+          now
+        );
+        return {
+          ...prev,
+          items: nextItems,
+          transactions: nextTxs,
+          reports: nextReports,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'DELETE',
+              objectType: 'Buku Log Transaksi',
+              objectLabel: `${existing.itemName} (${existing.type} ${existing.qty} ${existing.uom})`,
+              oldValue: `${existing.date} · ${existing.note}`,
+            }),
+            ...prev.auditLogs,
+          ].slice(0, 500),
+        };
+      });
+
+      return { ok: true };
+    },
+    [commit]
+  );
+
   // ============================================================================
   // OBAT PKK (Pelayanan Kesehatan Kerja) — Master Obat & Transaksi Harian
   // ============================================================================
@@ -2107,6 +2341,197 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 newValue: t.note,
               })
             ),
+            ...prev.auditLogs,
+          ].slice(0, 500),
+        };
+      });
+
+      return { ok: true };
+    },
+    [commit]
+  );
+
+  const getPkkTxSignedDelta = (type: PkkTransactionType, qty: number): number => {
+    if (type === 'TERIMA') return Math.abs(qty);
+    if (type === 'OPNAME_ADJ') return qty;
+    return -Math.abs(qty);
+  };
+
+  const syncDraftPkkReportsForPeriods = (
+    reports: MonthlyReport[],
+    meds: PkkMedicineItem[],
+    allPkkTxs: PkkMedicineTransaction[],
+    affectedPeriods: Set<string>,
+    medicineId: string,
+    nowIso: string
+  ): MonthlyReport[] => {
+    const med = meds.find((m) => m.id === medicineId);
+    if (!med) return reports;
+    return reports.map((rep) => {
+      if (
+        rep.locked ||
+        rep.status !== 'DRAFT' ||
+        rep.jenis !== 'OBAT_PKK' ||
+        !rep.pkkRows ||
+        !affectedPeriods.has(rep.period)
+      ) {
+        return rep;
+      }
+      const existingRow = rep.pkkRows.find((r) => r.medicineId === medicineId);
+      const rebuilt = buildPkkReportRow(
+        med,
+        rep.period,
+        allPkkTxs,
+        existingRow ? { ...existingRow, stockAkhir: existingRow.stockAwal } : undefined
+      );
+      const nextRows = existingRow
+        ? rep.pkkRows.map((r) => (r.medicineId === medicineId ? rebuilt : r))
+        : [...rep.pkkRows, rebuilt];
+      return {
+        ...rep,
+        pkkRows: nextRows,
+        docHash: computeDocHash(JSON.stringify({ id: rep.documentId, nextRows })),
+        updatedAt: nowIso,
+      };
+    });
+  };
+
+  const updatePkkTransaction = useCallback(
+    (
+      txId: string,
+      updates: {
+        type: PkkTransactionType;
+        qty: number;
+        date: string;
+        note: string;
+        referenceNo?: string;
+      },
+      actor: User
+    ): { ok: boolean; error?: string } => {
+      const existing = (storeRef.current.pkkTransactions || []).find((t) => t.id === txId);
+      if (!existing) return { ok: false, error: 'Catatan transaksi obat PKK tidak ditemukan.' };
+
+      const cleanQty = Math.round(Number(updates.qty) || 0);
+      if (updates.type !== 'OPNAME_ADJ' && cleanQty <= 0) {
+        return { ok: false, error: 'Jumlah transaksi obat harus lebih dari 0.' };
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(updates.date)) {
+        return { ok: false, error: 'Format tanggal tidak valid.' };
+      }
+
+      const med = (storeRef.current.pkkMedicines || []).find((m) => m.id === existing.medicineId);
+      const oldDelta = getPkkTxSignedDelta(existing.type, existing.qty);
+      const newDelta = getPkkTxSignedDelta(updates.type, cleanQty);
+      const stockDiff = newDelta - oldDelta;
+
+      if (med && med.currentStock + stockDiff < 0) {
+        return {
+          ok: false,
+          error: `Perubahan membuat stok obat "${med.namaObat}" menjadi negatif (tersedia ${med.currentStock} ${med.uom}).`,
+        };
+      }
+
+      const now = new Date().toISOString();
+      const newPeriod = updates.date.slice(0, 7);
+
+      commit((prev) => {
+        const nextPkkTxs = (prev.pkkTransactions || []).map((t) =>
+          t.id === txId
+            ? {
+                ...t,
+                type: updates.type,
+                qty: updates.type === 'OPNAME_ADJ' ? cleanQty : Math.abs(cleanQty),
+                date: updates.date,
+                period: newPeriod,
+                note: updates.note.trim(),
+                referenceNo: updates.referenceNo?.trim() || undefined,
+              }
+            : t
+        );
+        const nextMeds = (prev.pkkMedicines || []).map((m) =>
+          m.id === existing.medicineId
+            ? { ...m, currentStock: Math.max(0, m.currentStock + stockDiff), updatedAt: now }
+            : m
+        );
+        const nextReports = syncDraftPkkReportsForPeriods(
+          prev.reports,
+          nextMeds,
+          nextPkkTxs,
+          new Set([existing.period, newPeriod]),
+          existing.medicineId,
+          now
+        );
+        return {
+          ...prev,
+          pkkMedicines: nextMeds,
+          pkkTransactions: nextPkkTxs,
+          reports: nextReports,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'UPDATE',
+              objectType: 'Logbook Obat PKK',
+              objectLabel: `${existing.codeObat} ${existing.namaObat} (${existing.type} ${existing.qty} -> ${updates.type} ${cleanQty})`,
+              oldValue: `${existing.date} · ${existing.note}`,
+              newValue: `${updates.date} · ${updates.note.trim()}`,
+            }),
+            ...prev.auditLogs,
+          ].slice(0, 500),
+        };
+      });
+
+      return { ok: true };
+    },
+    [commit]
+  );
+
+  const deletePkkTransaction = useCallback(
+    (txId: string, actor: User): { ok: boolean; error?: string } => {
+      const existing = (storeRef.current.pkkTransactions || []).find((t) => t.id === txId);
+      if (!existing) return { ok: false, error: 'Catatan transaksi obat PKK tidak ditemukan.' };
+
+      const oldDelta = getPkkTxSignedDelta(existing.type, existing.qty);
+      const med = (storeRef.current.pkkMedicines || []).find((m) => m.id === existing.medicineId);
+      if (med && med.currentStock - oldDelta < 0) {
+        return {
+          ok: false,
+          error: `Tidak dapat menghapus transaksi masuk ini karena stok "${med.namaObat}" saat ini (${med.currentStock} ${med.uom}) lebih kecil dari jumlah yang akan dibatalkan (${existing.qty} ${med.uom}).`,
+        };
+      }
+
+      const now = new Date().toISOString();
+      commit((prev) => {
+        const nextPkkTxs = (prev.pkkTransactions || []).filter((t) => t.id !== txId);
+        const nextMeds = (prev.pkkMedicines || []).map((m) =>
+          m.id === existing.medicineId
+            ? { ...m, currentStock: Math.max(0, m.currentStock - oldDelta), updatedAt: now }
+            : m
+        );
+        const nextReports = syncDraftPkkReportsForPeriods(
+          prev.reports,
+          nextMeds,
+          nextPkkTxs,
+          new Set([existing.period]),
+          existing.medicineId,
+          now
+        );
+        return {
+          ...prev,
+          pkkMedicines: nextMeds,
+          pkkTransactions: nextPkkTxs,
+          reports: nextReports,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'DELETE',
+              objectType: 'Logbook Obat PKK',
+              objectLabel: `${existing.codeObat} ${existing.namaObat} (${existing.type} ${existing.qty} ${existing.uom})`,
+              oldValue: `${existing.date} · ${existing.note}`,
+            }),
             ...prev.auditLogs,
           ].slice(0, 500),
         };
@@ -4282,6 +4707,144 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [commit]
   );
 
+  const getInvMutationDelta = (type: 'IN' | 'OUT' | 'KONDISI', qty: number): number => {
+    if (type === 'IN') return Math.abs(qty);
+    if (type === 'OUT') return -Math.abs(qty);
+    return 0;
+  };
+
+  const updateInventoryMutation = useCallback(
+    (
+      inventoryId: string,
+      mutationId: string,
+      updates: {
+        date: string;
+        type: 'IN' | 'OUT' | 'KONDISI';
+        qty: number;
+        condition?: 'BAGUS' | 'RUSAK';
+        note: string;
+      },
+      actor: User
+    ): { ok: boolean; error?: string } => {
+      const targetInv = storeRef.current.inventories.find((i) => i.id === inventoryId);
+      if (!targetInv) return { ok: false, error: 'Aset inventaris tidak ditemukan.' };
+      const existingMut = targetInv.mutations.find((m) => m.id === mutationId);
+      if (!existingMut) return { ok: false, error: 'Riwayat mutasi tidak ditemukan.' };
+
+      const cleanQty = updates.type === 'KONDISI' ? 0 : Math.max(1, Math.round(Number(updates.qty) || 0));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(updates.date)) {
+        return { ok: false, error: 'Format tanggal tidak valid.' };
+      }
+
+      const oldDelta = getInvMutationDelta(existingMut.type, existingMut.qty);
+      const newDelta = getInvMutationDelta(updates.type, cleanQty);
+      const qtyDiff = newDelta - oldDelta;
+      if (targetInv.qty + qtyDiff < 0) {
+        return {
+          ok: false,
+          error: `Perubahan membuat QTY aset "${targetInv.itemName}" menjadi negatif (QTY saat ini ${targetInv.qty}).`,
+        };
+      }
+
+      const now = new Date().toISOString();
+      commit((prev) => {
+        const nextInventories = prev.inventories.map((inv) => {
+          if (inv.id !== inventoryId) return inv;
+          return {
+            ...inv,
+            qty: Math.max(0, inv.qty + qtyDiff),
+            condition: updates.condition ?? inv.condition,
+            mutations: inv.mutations.map((m) =>
+              m.id === mutationId
+                ? {
+                    ...m,
+                    date: updates.date,
+                    type: updates.type,
+                    qty: cleanQty,
+                    note: updates.note.trim() || m.note,
+                  }
+                : m
+            ),
+            updatedAt: now,
+          };
+        });
+        const nextReports = syncInventoriesToDraftReports(prev.reports, nextInventories, now);
+        return {
+          ...prev,
+          inventories: nextInventories,
+          reports: nextReports,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'UPDATE',
+              objectType: 'Logbook Mutasi Inventaris',
+              objectLabel: `${targetInv.partId} — ${targetInv.itemName}`,
+              oldValue: `${existingMut.date} · ${existingMut.type} (${existingMut.qty}) · ${existingMut.note}`,
+              newValue: `${updates.date} · ${updates.type} (${cleanQty}) · ${updates.note.trim()}`,
+            }),
+            ...prev.auditLogs,
+          ].slice(0, 500),
+        };
+      });
+
+      return { ok: true };
+    },
+    [commit]
+  );
+
+  const deleteInventoryMutation = useCallback(
+    (inventoryId: string, mutationId: string, actor: User): { ok: boolean; error?: string } => {
+      const targetInv = storeRef.current.inventories.find((i) => i.id === inventoryId);
+      if (!targetInv) return { ok: false, error: 'Aset inventaris tidak ditemukan.' };
+      const existingMut = targetInv.mutations.find((m) => m.id === mutationId);
+      if (!existingMut) return { ok: false, error: 'Riwayat mutasi tidak ditemukan.' };
+
+      const oldDelta = getInvMutationDelta(existingMut.type, existingMut.qty);
+      if (targetInv.qty - oldDelta < 0) {
+        return {
+          ok: false,
+          error: `Tidak dapat menghapus mutasi masuk ini karena QTY aset "${targetInv.itemName}" saat ini (${targetInv.qty}) lebih kecil dari mutasi yang akan dibatalkan (${existingMut.qty}).`,
+        };
+      }
+
+      const now = new Date().toISOString();
+      commit((prev) => {
+        const nextInventories = prev.inventories.map((inv) => {
+          if (inv.id !== inventoryId) return inv;
+          return {
+            ...inv,
+            qty: Math.max(0, inv.qty - oldDelta),
+            mutations: inv.mutations.filter((m) => m.id !== mutationId),
+            updatedAt: now,
+          };
+        });
+        const nextReports = syncInventoriesToDraftReports(prev.reports, nextInventories, now);
+        return {
+          ...prev,
+          inventories: nextInventories,
+          reports: nextReports,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'DELETE',
+              objectType: 'Logbook Mutasi Inventaris',
+              objectLabel: `${targetInv.partId} — ${targetInv.itemName} (${existingMut.type} ${existingMut.qty})`,
+              oldValue: `${existingMut.date} · ${existingMut.note}`,
+            }),
+            ...prev.auditLogs,
+          ].slice(0, 500),
+        };
+      });
+
+      return { ok: true };
+    },
+    [commit]
+  );
+
   const deleteInventoryItem = useCallback(
     (inventoryId: string, actor: User): { ok: boolean; error?: string } => {
       const target = store.inventories.find((i) => i.id === inventoryId);
@@ -5465,10 +6028,14 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         importItemsBatch,
         getRecommendedMinStock,
         recordTransactions,
+        updateStockTransaction,
+        deleteStockTransaction,
         upsertPkkMedicine,
         toggleArchivePkkMedicine,
         deletePkkMedicine,
         recordPkkTransactions,
+        updatePkkTransaction,
+        deletePkkTransaction,
         createOpnameSession,
         reviewOpnameSession,
         createMonthlyReport,
@@ -5491,6 +6058,8 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         getNextPartId,
         upsertInventoryItem,
         recordInventoryMutation,
+        updateInventoryMutation,
+        deleteInventoryMutation,
         deleteInventoryItem,
         upsertEmployee,
         deleteEmployee,

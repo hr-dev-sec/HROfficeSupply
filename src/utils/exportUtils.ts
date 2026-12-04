@@ -4,6 +4,7 @@ import { jsPDF } from 'jspdf';
 import {
   FORECAST_MONTH_KEYS,
   type MonthlyReport,
+  type PkkMedicineTransaction,
   type RollingForecastData,
   type SupplyItem,
 } from '../types';
@@ -1668,3 +1669,334 @@ export async function exportRowsToExcel(
 
   await saveWorkbookAsXlsx(wb, fileName);
 }
+
+// ============================================================================
+// Logbook Obat PKK — Export Excel (.xlsx) & PDF (Landscape A4)
+// ============================================================================
+const PKK_LOGBOOK_TYPE_LABELS: Record<
+  PkkMedicineTransaction['type'],
+  { id: string; en: string; isIn: boolean; fillArgb: string; fontArgb: string }
+> = {
+  TERIMA: {
+    id: 'Terima / Restock',
+    en: 'Receive / Restock',
+    isIn: true,
+    fillArgb: 'FFD1FAE5',
+    fontArgb: 'FF065F46',
+  },
+  PAKAI_PKK: {
+    id: 'Pemakaian Klinik PKK',
+    en: 'PKK Clinic Usage',
+    isIn: false,
+    fillArgb: 'FFE0F2FE',
+    fontArgb: 'FF075985',
+  },
+  PAKAI_DEPT: {
+    id: 'Pemakaian Departemen',
+    en: 'Department Usage',
+    isIn: false,
+    fillArgb: 'FFEDE9FE',
+    fontArgb: 'FF5B21B6',
+  },
+  PAKAI_P3K: {
+    id: 'Pengisian P3K Dept',
+    en: 'Dept First-Aid (P3K)',
+    isIn: false,
+    fillArgb: 'FFFEF3C7',
+    fontArgb: 'FF92400E',
+  },
+  EXPIRED_DISPOSAL: {
+    id: 'Penarikan / Disposal ED',
+    en: 'Expired Disposal',
+    isIn: false,
+    fillArgb: 'FFFEE2E2',
+    fontArgb: 'FF991B1B',
+  },
+  OPNAME_ADJ: {
+    id: 'Penyesuaian Opname',
+    en: 'Opname Adjustment',
+    isIn: true,
+    fillArgb: 'FFF3F4F6',
+    fontArgb: 'FF374151',
+  },
+};
+
+export async function exportPkkLogbookToExcel(
+  transactions: PkkMedicineTransaction[],
+  options?: { periodLabel?: string; language?: 'id' | 'en'; fileName?: string }
+): Promise<void> {
+  const lang = options?.language ?? 'id';
+  const periodLabel = options?.periodLabel || (lang === 'en' ? 'All Periods' : 'Semua Periode');
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'HR SupplyHub — Klinik PKK';
+  wb.created = new Date();
+
+  const ws = wb.addWorksheet(lang === 'en' ? 'PKK Medicine Logbook' : 'Logbook Obat PKK', {
+    pageSetup: {
+      paperSize: 9, // A4
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+    },
+    views: [{ showGridLines: true, state: 'frozen', ySplit: 5 }],
+  });
+
+  const colWidths = [6, 13, 10, 23, 12, 30, 11, 10, 18, 22, 32];
+  ws.columns = colWidths.map((w) => ({ width: w }));
+
+  // Title Block
+  ws.mergeCells('A1:K1');
+  const titleCell = ws.getCell('A1');
+  titleCell.value =
+    lang === 'en'
+      ? 'OCCUPATIONAL HEALTH CLINIC (PKK) — MEDICINE TRANSACTION LOGBOOK'
+      : 'BUKU LOG TRANSAKSI & PEMAKAIAN OBAT PELAYANAN KESEHATAN KERJA (PKK)';
+  titleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+  titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFB91C1C' } };
+  titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(1).height = 26;
+
+  ws.mergeCells('A2:K2');
+  const subCell = ws.getCell('A2');
+  subCell.value = `PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory · HR Dept. · ${
+    lang === 'en' ? 'Period' : 'Periode'
+  }: ${periodLabel} · ${lang === 'en' ? 'Exported' : 'Diekspor'}: ${new Date().toLocaleString('id-ID')}`;
+  subCell.font = { name: 'Calibri', size: 9.5, italic: true, color: BLACK };
+  subCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(2).height = 18;
+
+  // Summary strip row 3
+  let totalIn = 0;
+  let totalPkk = 0;
+  let totalDeptP3k = 0;
+  let totalDisposal = 0;
+  for (const tx of transactions) {
+    if (tx.type === 'TERIMA') totalIn += tx.qty;
+    else if (tx.type === 'PAKAI_PKK') totalPkk += tx.qty;
+    else if (tx.type === 'PAKAI_DEPT' || tx.type === 'PAKAI_P3K') totalDeptP3k += tx.qty;
+    else if (tx.type === 'EXPIRED_DISPOSAL') totalDisposal += tx.qty;
+  }
+  ws.mergeCells('A3:K3');
+  const summaryCell = ws.getCell('A3');
+  summaryCell.value =
+    lang === 'en'
+      ? `Total Records: ${transactions.length}   |   Received (+): ${totalIn}   |   PKK Clinic (-): ${totalPkk}   |   Dept & P3K (-): ${totalDeptP3k}   |   Expired Disposal (-): ${totalDisposal}`
+      : `Total Catatan: ${transactions.length}   |   Terima (+): ${totalIn}   |   Pakai Klinik PKK (-): ${totalPkk}   |   Dept & P3K (-): ${totalDeptP3k}   |   Disposal ED (-): ${totalDisposal}`;
+  summaryCell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF1F2937' } };
+  summaryCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } };
+  summaryCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(3).height = 20;
+  ws.getRow(4).height = 8;
+
+  const headers =
+    lang === 'en'
+      ? ['No', 'Date', 'Period', 'Transaction Type', 'Med Code', 'Medicine Name', 'Qty', 'UOM', 'Reference', 'Recorded By', 'Notes']
+      : ['No', 'Tanggal', 'Periode', 'Jenis Transaksi', 'No ID Obat', 'Nama Obat PKK', 'Qty', 'Satuan', 'No. Referensi', 'Dicatat Oleh', 'Keterangan'];
+
+  const headerRow = ws.getRow(5);
+  headerRow.height = 24;
+  headers.forEach((h, idx) => {
+    const c = headerRow.getCell(idx + 1);
+    c.value = h;
+    c.font = { name: 'Calibri', size: 10, bold: true, color: BLACK };
+    c.fill = HEADER_FILL;
+    c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  });
+
+  transactions.forEach((tx, idx) => {
+    const r = ws.getRow(6 + idx);
+    const meta = PKK_LOGBOOK_TYPE_LABELS[tx.type];
+    const signedQty = tx.type === 'OPNAME_ADJ' ? tx.qty : meta.isIn ? tx.qty : -tx.qty;
+    const vals: ExcelJS.CellValue[] = [
+      idx + 1,
+      tx.date,
+      tx.period,
+      lang === 'en' ? meta.en : meta.id,
+      tx.codeObat,
+      tx.namaObat,
+      signedQty,
+      tx.uom,
+      tx.referenceNo || '-',
+      tx.recordedByName,
+      tx.note || '-',
+    ];
+
+    vals.forEach((v, cIdx) => {
+      const cell = r.getCell(cIdx + 1);
+      cell.value = v;
+      cell.font = { name: 'Calibri', size: 9.5, color: BLACK };
+      cell.alignment = {
+        horizontal: cIdx === 0 || cIdx === 1 || cIdx === 2 || cIdx === 4 || cIdx === 6 || cIdx === 7 ? 'center' : 'left',
+        vertical: 'middle',
+        wrapText: true,
+      };
+      if (cIdx === 3) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: meta.fillArgb } };
+        cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: meta.fontArgb } };
+      }
+      if (cIdx === 6) {
+        cell.numFmt = '+#,##0;-#,##0;0';
+        cell.font = {
+          name: 'Calibri',
+          size: 9.5,
+          bold: true,
+          color: { argb: signedQty >= 0 ? 'FF065F46' : 'FFB91C1C' },
+        };
+      }
+    });
+
+    r.height = estimateWrappedRowHeight(
+      vals.map((v, cIdx) => ({ value: String(v ?? ''), colWidth: colWidths[cIdx] })),
+      19
+    );
+  });
+
+  if (transactions.length > 0) {
+    applyTableOutlines(ws, 5, 5 + transactions.length, 1, headers.length, 5);
+  }
+
+  const safePeriod = periodLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const fileName = options?.fileName || `Logbook_Obat_PKK_${safePeriod}.xlsx`;
+  await saveWorkbookAsXlsx(wb, fileName);
+}
+
+export function exportPkkLogbookToPdf(
+  transactions: PkkMedicineTransaction[],
+  options?: { periodLabel?: string; language?: 'id' | 'en'; fileName?: string }
+): void {
+  const lang = options?.language ?? 'id';
+  const periodLabel = options?.periodLabel || (lang === 'en' ? 'All Periods' : 'Semua Periode');
+  const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const marginX = 12;
+
+  const drawHeader = (pageNum: number) => {
+    pdf.setFillColor(185, 28, 28);
+    pdf.rect(marginX, 10, pageWidth - marginX * 2, 11, 'F');
+    pdf.setTextColor(255, 255, 255);
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(11);
+    pdf.text(
+      lang === 'en'
+        ? 'OCCUPATIONAL HEALTH CLINIC (PKK) — MEDICINE LOGBOOK'
+        : 'BUKU LOG TRANSAKSI & PEMAKAIAN OBAT PKK',
+      pageWidth / 2,
+      16.8,
+      { align: 'center' }
+    );
+
+    pdf.setTextColor(60, 60, 60);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(8);
+    pdf.text(
+      `PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory  |  ${
+        lang === 'en' ? 'Period' : 'Periode'
+      }: ${periodLabel}  |  Total: ${transactions.length}`,
+      marginX,
+      25.5
+    );
+    pdf.text(`${lang === 'en' ? 'Page' : 'Hal.'} ${pageNum}`, pageWidth - marginX, 25.5, {
+      align: 'right',
+    });
+  };
+
+  const cols = [
+    { key: 'no', label: 'No', width: 9, align: 'center' as const },
+    { key: 'date', label: lang === 'en' ? 'Date' : 'Tanggal', width: 22, align: 'center' as const },
+    { key: 'type', label: lang === 'en' ? 'Type' : 'Jenis Transaksi', width: 38, align: 'left' as const },
+    { key: 'code', label: 'ID Obat', width: 18, align: 'center' as const },
+    { key: 'name', label: lang === 'en' ? 'Medicine' : 'Nama Obat PKK', width: 58, align: 'left' as const },
+    { key: 'qty', label: 'Qty', width: 22, align: 'right' as const },
+    { key: 'by', label: lang === 'en' ? 'Recorded By' : 'Pencatat', width: 35, align: 'left' as const },
+    { key: 'note', label: lang === 'en' ? 'Notes' : 'Keterangan', width: 71, align: 'left' as const },
+  ];
+
+  const drawTableHeader = (y: number): number => {
+    pdf.setFillColor(241, 245, 249);
+    pdf.setDrawColor(180, 188, 198);
+    pdf.rect(marginX, y, pageWidth - marginX * 2, 7.5, 'FD');
+    pdf.setTextColor(30, 41, 59);
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.8);
+    let x = marginX;
+    for (const c of cols) {
+      const txX = c.align === 'center' ? x + c.width / 2 : c.align === 'right' ? x + c.width - 1.5 : x + 1.5;
+      pdf.text(c.label, txX, y + 5, { align: c.align });
+      x += c.width;
+    }
+    return y + 7.5;
+  };
+
+  let pageNum = 1;
+  drawHeader(pageNum);
+  let y = drawTableHeader(29);
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(7.5);
+
+  transactions.forEach((tx, idx) => {
+    const meta = PKK_LOGBOOK_TYPE_LABELS[tx.type];
+    const sign = tx.type === 'OPNAME_ADJ' ? (tx.qty >= 0 ? '+' : '') : meta.isIn ? '+' : '-';
+    const nameLines = pdf.splitTextToSize(tx.namaObat, cols[4].width - 3);
+    const noteLines = pdf.splitTextToSize(tx.note || '-', cols[7].width - 3);
+    const maxLines = Math.max(1, Math.min(3, Math.max(nameLines.length, noteLines.length)));
+    const rowH = Math.max(6.2, maxLines * 3.6 + 2.2);
+
+    if (y + rowH > pageHeight - 12) {
+      pdf.addPage();
+      pageNum += 1;
+      drawHeader(pageNum);
+      y = drawTableHeader(29);
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(7.5);
+    }
+
+    if (idx % 2 === 1) {
+      pdf.setFillColor(249, 250, 251);
+      pdf.rect(marginX, y, pageWidth - marginX * 2, rowH, 'F');
+    }
+    pdf.setDrawColor(226, 232, 240);
+    pdf.rect(marginX, y, pageWidth - marginX * 2, rowH, 'S');
+
+    let x = marginX;
+    const cells = [
+      String(idx + 1),
+      tx.date,
+      lang === 'en' ? meta.en : meta.id,
+      tx.codeObat,
+      nameLines.slice(0, 3),
+      `${sign}${tx.qty} ${tx.uom}`,
+      tx.recordedByName,
+      noteLines.slice(0, 3),
+    ];
+
+    cells.forEach((val, cIdx) => {
+      const c = cols[cIdx];
+      if (cIdx === 5) {
+        pdf.setFont('helvetica', 'bold');
+        if (meta.isIn) pdf.setTextColor(5, 122, 85);
+        else pdf.setTextColor(185, 28, 28);
+      } else {
+        pdf.setFont('helvetica', 'normal');
+        pdf.setTextColor(31, 35, 40);
+      }
+      const txX = c.align === 'center' ? x + c.width / 2 : c.align === 'right' ? x + c.width - 1.5 : x + 1.5;
+      if (Array.isArray(val)) {
+        pdf.text(val, txX, y + 4.1);
+      } else {
+        const clipped = pdf.splitTextToSize(val, c.width - 3)[0] || '';
+        pdf.text(clipped, txX, y + 4.1, { align: c.align });
+      }
+      x += c.width;
+    });
+
+    y += rowH;
+  });
+
+  const safePeriod = periodLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const fileName = options?.fileName || `Logbook_Obat_PKK_${safePeriod}.pdf`;
+  savePdfAsDownload(pdf, fileName);
+}
+

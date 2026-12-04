@@ -11,11 +11,13 @@ import { SupplyHubProvider } from './context/SupplyHubContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { AssistantPage } from './pages/AssistantPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { DocumentsPage } from './pages/DocumentsPage';
+import { ExecutiveBriefingPage } from './pages/ExecutiveBriefingPage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import {
   AssetsPkkHubPage,
-  DashboardHubPage,
   DemandHubPage,
   InventoryOpsHubPage,
   ReportsGovernanceHubPage,
@@ -54,9 +56,9 @@ export default function App() {
                 <Route path="/app" element={<AppShell />}>
                   <Route index element={<Navigate to="/app/dashboard" replace />} />
 
-                  {/* 1. Dashboard & Eksekutif */}
-                  <Route path="dashboard" element={<DashboardHubPage active="dashboard" />} />
-                  <Route path="executive-briefing" element={<DashboardHubPage active="executive" />} />
+                  {/* 1. Dashboard & 2. Report to Management (terpisah) */}
+                  <Route path="dashboard" element={<DashboardPage />} />
+                  <Route path="executive-briefing" element={<ExecutiveBriefingPage />} />
 
                   {/* 2. Stok & Inventori */}
                   <Route
@@ -120,7 +122,7 @@ export default function App() {
                     }
                   />
 
-                  {/* 5. Laporan & Pengesahan */}
+                  {/* 6. Laporan & Pengesahan */}
                   <Route path="reports" element={<ReportsGovernanceHubPage active="reports" />} />
                   <Route
                     path="signatures"
@@ -130,11 +132,13 @@ export default function App() {
                       </RoleGuard>
                     }
                   />
+
+                  {/* 7. Arsip Dokumen (terpisah) */}
                   <Route
                     path="documents"
                     element={
                       <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
-                        <ReportsGovernanceHubPage active="documents" />
+                        <DocumentsPage />
                       </RoleGuard>
                     }
                   />

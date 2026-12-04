@@ -1495,8 +1495,20 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
               return inv;
             })
         );
+        const deletedMutationIds: string[] = [];
+        for (const inv of changed) {
+          const prevInv = prevMap.get(inv.id);
+          if (!prevInv) continue;
+          const nextMutIds = new Set(inv.mutations.map((m) => m.id));
+          for (const oldMut of prevInv.mutations) {
+            if (!nextMutIds.has(oldMut.id)) {
+              deletedMutationIds.push(oldMut.id);
+            }
+          }
+        }
         await upsertInBatches('overhead_inventories', changed.map(toInventoryRow));
         await upsertInBatches('overhead_inventory_mutations', changed.flatMap(toInventoryMutationRows));
+        await deleteByIds('overhead_inventory_mutations', deletedMutationIds);
         await deleteByIds('overhead_inventories', deletedIds);
       }
 

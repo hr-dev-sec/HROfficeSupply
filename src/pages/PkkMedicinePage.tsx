@@ -12,8 +12,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Edit3,
   FileSpreadsheet,
+  FileText,
   Pill,
   Plus,
   RotateCcw,
@@ -26,7 +28,8 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { useToast } from '../context/ToastContext';
-import type { PkkMedicineItem, PkkTransactionType } from '../types';
+import type { PkkMedicineItem, PkkMedicineTransaction, PkkTransactionType } from '../types';
+import { exportPkkLogbookToExcel, exportPkkLogbookToPdf } from '../utils/exportUtils';
 import {
   evaluatePkkExpiry,
   formatPkkExpiredLabel,
@@ -90,6 +93,8 @@ export const PkkMedicinePage: React.FC = () => {
     toggleArchivePkkMedicine,
     deletePkkMedicine,
     recordPkkTransactions,
+    updatePkkTransaction,
+    deletePkkTransaction,
   } = useSupplyHub();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -144,6 +149,16 @@ export const PkkMedicinePage: React.FC = () => {
   const [txDate, setTxDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [txRefNo, setTxRefNo] = useState('');
   const [txNote, setTxNote] = useState('');
+
+  // Edit / Delete PKK Logbook Transaction Modals
+  const [editingTx, setEditingTx] = useState<PkkMedicineTransaction | null>(null);
+  const [editTxType, setEditTxType] = useState<PkkTransactionType>('PAKAI_PKK');
+  const [editTxQty, setEditTxQty] = useState('1');
+  const [editTxDate, setEditTxDate] = useState('');
+  const [editTxRefNo, setEditTxRefNo] = useState('');
+  const [editTxNote, setEditTxNote] = useState('');
+  const [deleteTxTarget, setDeleteTxTarget] = useState<PkkMedicineTransaction | null>(null);
+  const [exportingLogbook, setExportingLogbook] = useState(false);
 
   const canWrite = canEditOperational || isSuperAdmin;
 
@@ -1086,10 +1101,10 @@ export const PkkMedicinePage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: RIWAYAT TRANSAKSI OBAT PKK */}
+      {/* TAB 3: RIWAYAT TRANSAKSI OBAT PKK (LOGBOOK) */}
       {activeTab === 'TRANSACTIONS' && (
         <div className="rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] overflow-hidden">
-          <div className="p-4 border-b border-neutral-100 dark:border-neutral-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="p-4 border-b border-neutral-100 dark:border-neutral-800 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-md">
               <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -1136,6 +1151,61 @@ export const PkkMedicinePage: React.FC = () => {
                   </option>
                 ))}
               </select>
+
+              <button
+                type="button"
+                disabled={exportingLogbook || filteredTxs.length === 0}
+                onClick={async () => {
+                  setExportingLogbook(true);
+                  try {
+                    await exportPkkLogbookToExcel(filteredTxs, {
+                      periodLabel: txPeriodFilter === 'ALL' ? tr('Semua Periode', 'All Periods') : txPeriodFilter,
+                      language,
+                    });
+                    toast(
+                      tr('Logbook Obat PKK berhasil diekspor ke Excel', 'PKK Medicine Logbook exported to Excel'),
+                      'success'
+                    );
+                  } catch {
+                    toast(
+                      tr('Gagal mengekspor logbook PKK ke Excel', 'Failed to export PKK logbook to Excel'),
+                      'error'
+                    );
+                  } finally {
+                    setExportingLogbook(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-950/70 disabled:opacity-40 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                {tr('Ekspor Excel', 'Export Excel')}
+              </button>
+
+              <button
+                type="button"
+                disabled={filteredTxs.length === 0}
+                onClick={() => {
+                  try {
+                    exportPkkLogbookToPdf(filteredTxs, {
+                      periodLabel: txPeriodFilter === 'ALL' ? tr('Semua Periode', 'All Periods') : txPeriodFilter,
+                      language,
+                    });
+                    toast(
+                      tr('Logbook Obat PKK berhasil diekspor ke PDF', 'PKK Medicine Logbook exported to PDF'),
+                      'success'
+                    );
+                  } catch {
+                    toast(
+                      tr('Gagal mengekspor logbook PKK ke PDF', 'Failed to export PKK logbook to PDF'),
+                      'error'
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 font-semibold hover:bg-red-100 dark:hover:bg-red-950/70 disabled:opacity-40 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                {tr('Ekspor PDF', 'Export PDF')}
+              </button>
             </div>
           </div>
 
@@ -1149,12 +1219,15 @@ export const PkkMedicinePage: React.FC = () => {
                   <th className="py-2.5 px-3 text-right">{tr('QTY', 'QTY')}</th>
                   <th className="py-2.5 px-3 text-left">{tr('DICATAT OLEH', 'RECORDED BY')}</th>
                   <th className="py-2.5 px-3 text-left">{tr('KETERANGAN', 'NOTE')}</th>
+                  {canWrite && (
+                    <th className="py-2.5 px-3 text-center">{tr('AKSI', 'ACTIONS')}</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
                 {pagedTxs.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-neutral-400">
+                    <td colSpan={canWrite ? 7 : 6} className="py-10 text-center text-neutral-400">
                       {tr('Belum ada riwayat transaksi obat PKK.', 'No PKK medicine transactions found.')}
                     </td>
                   </tr>
@@ -1184,7 +1257,7 @@ export const PkkMedicinePage: React.FC = () => {
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono-num font-bold whitespace-nowrap">
                           <span className={meta.isIn ? 'text-emerald-600' : 'text-red-600'}>
-                            {meta.isIn ? '+' : '-'}
+                            {tx.type === 'OPNAME_ADJ' ? (tx.qty >= 0 ? '+' : '') : meta.isIn ? '+' : '-'}
                             {tx.qty}
                           </span>{' '}
                           <span className="text-neutral-400 font-normal">{tx.uom}</span>
@@ -1192,9 +1265,43 @@ export const PkkMedicinePage: React.FC = () => {
                         <td className="py-2.5 px-3 whitespace-nowrap text-neutral-600 dark:text-neutral-300">
                           {tx.recordedByName}
                         </td>
-                        <td className="py-2.5 px-3 text-neutral-600 dark:text-neutral-400 max-w-xs truncate">
+                        <td className="py-2.5 px-3 text-neutral-600 dark:text-neutral-400 max-w-xs truncate" title={tx.note || ''}>
                           {tx.note || '-'}
+                          {tx.referenceNo ? (
+                            <span className="ml-1.5 text-[10px] font-mono-num text-neutral-400">
+                              [{tx.referenceNo}]
+                            </span>
+                          ) : null}
                         </td>
+                        {canWrite && (
+                          <td className="py-2.5 px-3 whitespace-nowrap text-center">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingTx(tx);
+                                  setEditTxType(tx.type);
+                                  setEditTxQty(String(tx.qty));
+                                  setEditTxDate(tx.date);
+                                  setEditTxRefNo(tx.referenceNo || '');
+                                  setEditTxNote(tx.note || '');
+                                }}
+                                title={tr('Edit catatan logbook', 'Edit logbook entry')}
+                                className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-theme-primary hover:text-theme-primary cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTxTarget(tx)}
+                                title={tr('Hapus catatan logbook', 'Delete logbook entry')}
+                                className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-red-500 hover:text-red-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     );
                   })
@@ -1524,6 +1631,193 @@ export const PkkMedicinePage: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: EDIT TRANSAKSI LOGBOOK OBAT PKK */}
+      {editingTx && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#171A1F] border border-neutral-200 dark:border-neutral-800 shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-neutral-100 dark:border-neutral-800 flex items-center justify-between">
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <Edit3 className="w-4 h-4 text-theme-primary" />
+                {tr('Edit Catatan Logbook Obat PKK', 'Edit PKK Logbook Entry')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingTx(null)}
+                className="p-1.5 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!user || !editingTx) return;
+                const res = updatePkkTransaction(
+                  editingTx.id,
+                  {
+                    type: editTxType,
+                    qty: Number(editTxQty),
+                    date: editTxDate,
+                    note: editTxNote,
+                    referenceNo: editTxRefNo,
+                  },
+                  user
+                );
+                if (!res.ok) {
+                  toast(tr('Gagal memperbarui transaksi', 'Failed to update transaction'), 'error', res.error);
+                  return;
+                }
+                setEditingTx(null);
+                toast(
+                  tr('Logbook Obat PKK diperbarui', 'PKK Logbook entry updated'),
+                  'success',
+                  tr('Stok master & draf laporan PKK ikut tersinkron.', 'Master stock & PKK draft reports synced.')
+                );
+              }}
+              className="p-5 space-y-3 text-xs"
+            >
+              <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800">
+                <div className="font-mono-num font-bold text-theme-primary">{editingTx.codeObat}</div>
+                <div className="font-semibold text-neutral-900 dark:text-neutral-100">
+                  {editingTx.namaObat} ({editingTx.uom})
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">{tr('Jenis Transaksi', 'Type')}</label>
+                  <select
+                    value={editTxType}
+                    onChange={(e) => setEditTxType(e.target.value as PkkTransactionType)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900"
+                  >
+                    {(Object.keys(TX_TYPE_LABELS) as PkkTransactionType[]).map((k) => (
+                      <option key={k} value={k}>
+                        {language === 'en' ? TX_TYPE_LABELS[k].en : TX_TYPE_LABELS[k].id}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">{tr('Tanggal', 'Date')}</label>
+                  <input
+                    type="date"
+                    required
+                    value={editTxDate}
+                    onChange={(e) => setEditTxDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 font-mono-num"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">{tr('Jumlah (Qty)', 'Quantity')}</label>
+                  <input
+                    type="number"
+                    min={editTxType === 'OPNAME_ADJ' ? undefined : 1}
+                    required
+                    value={editTxQty}
+                    onChange={(e) => setEditTxQty(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900 font-mono-num font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">{tr('No Referensi', 'Ref No')}</label>
+                  <input
+                    type="text"
+                    value={editTxRefNo}
+                    onChange={(e) => setEditTxRefNo(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1">{tr('Keterangan', 'Note')}</label>
+                <input
+                  type="text"
+                  value={editTxNote}
+                  onChange={(e) => setEditTxNote(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900"
+                />
+              </div>
+
+              <div className="pt-2 flex justify-end gap-2 border-t border-neutral-100 dark:border-neutral-800">
+                <button
+                  type="button"
+                  onClick={() => setEditingTx(null)}
+                  className="px-4 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 font-semibold cursor-pointer"
+                >
+                  {tr('Batal', 'Cancel')}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white font-semibold cursor-pointer"
+                >
+                  {tr('Simpan Perubahan', 'Save Changes')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: KONFIRMASI HAPUS TRANSAKSI LOGBOOK OBAT PKK */}
+      {deleteTxTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#171A1F] border border-neutral-200 dark:border-neutral-800 p-5 space-y-4 shadow-2xl text-xs">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
+                  {tr('Hapus Catatan Logbook Obat PKK?', 'Delete PKK Logbook Entry?')}
+                </h3>
+                <p className="text-neutral-600 dark:text-neutral-400">
+                  {tr(
+                    'Stok master obat dan draf Laporan Bulanan Obat PKK pada periode terkait akan otomatis disesuaikan kembali.',
+                    'Medicine master stock and matching monthly PKK draft reports will automatically reconcile.'
+                  )}
+                </p>
+                <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 mt-2">
+                  <div className="font-bold">
+                    {deleteTxTarget.codeObat} · {deleteTxTarget.namaObat}
+                  </div>
+                  <div className="text-[11px] text-neutral-500 mt-0.5">
+                    {deleteTxTarget.date} · {deleteTxTarget.type} ({deleteTxTarget.qty} {deleteTxTarget.uom})
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTxTarget(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 font-semibold cursor-pointer"
+              >
+                {tr('Batal', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!user || !deleteTxTarget) return;
+                  const res = deletePkkTransaction(deleteTxTarget.id, user);
+                  if (!res.ok) {
+                    toast(tr('Gagal menghapus catatan', 'Failed to delete entry'), 'error', res.error);
+                    return;
+                  }
+                  setDeleteTxTarget(null);
+                  toast(tr('Catatan logbook Obat PKK dihapus', 'PKK logbook entry deleted'), 'success');
+                }}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold cursor-pointer"
+              >
+                {tr('Ya, Hapus', 'Yes, Delete')}
+              </button>
+            </div>
           </div>
         </div>
       )}

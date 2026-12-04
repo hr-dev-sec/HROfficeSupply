@@ -1,9 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   Camera,
+  ChevronLeft,
+  ChevronRight,
   Download,
+  Edit3,
   Plus,
   QrCode,
   Search,
@@ -15,6 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { useToast } from '../context/ToastContext';
+import type { StockTransaction } from '../types';
 import { exportRowsToExcel } from '../utils/exportUtils';
 import { formatDateIndo, formatPeriodShort } from '../utils/format';
 
@@ -29,10 +34,10 @@ interface DraftTxLine {
 export const TransactionsPage: React.FC = () => {
   const { user, canEditOperational } = useAuth();
   const { language, tr } = useLanguage();
-  const { store, recordTransactions } = useSupplyHub();
+  const { store, recordTransactions, updateStockTransaction, deleteStockTransaction } = useSupplyHub();
   const { toast } = useToast();
 
-  const [txDate, setTxDate] = useState('2026-10-14');
+  const [txDate, setTxDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [globalType, setGlobalType] = useState<'TERIMA' | 'PAKAI'>('PAKAI');
   const [lines, setLines] = useState<DraftTxLine[]>([
     {
@@ -51,11 +56,21 @@ export const TransactionsPage: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
-  // Logbook Filters
+  // Logbook Filters & Pagination
   const [logSearch, setLogSearch] = useState('');
   const [logType, setLogType] = useState<'ALL' | 'TERIMA' | 'PAKAI' | 'OPNAME_ADJ'>('ALL');
   const [logPeriod, setLogPeriod] = useState('ALL');
   const [logItem, setLogItem] = useState('ALL');
+  const [logPage, setLogPage] = useState(1);
+  const [logPageSize, setLogPageSize] = useState(20);
+
+  // Edit / Delete Logbook Entry Modals
+  const [editingTx, setEditingTx] = useState<StockTransaction | null>(null);
+  const [editTxType, setEditTxType] = useState<'TERIMA' | 'PAKAI' | 'OPNAME_ADJ'>('PAKAI');
+  const [editTxQty, setEditTxQty] = useState('1');
+  const [editTxDate, setEditTxDate] = useState('');
+  const [editTxNote, setEditTxNote] = useState('');
+  const [deleteTxTarget, setDeleteTxTarget] = useState<StockTransaction | null>(null);
 
   const activeItems = useMemo(
     () => store.items.filter((i) => !i.archived),
@@ -84,6 +99,13 @@ export const TransactionsPage: React.FC = () => {
       return true;
     });
   }, [logItem, logPeriod, logSearch, logType, store.transactions]);
+
+  const totalLogPages = Math.max(1, Math.ceil(filteredTxs.length / logPageSize));
+  const safeLogPage = Math.min(logPage, totalLogPages);
+  const pagedTxs = useMemo(() => {
+    const start = (safeLogPage - 1) * logPageSize;
+    return filteredTxs.slice(start, start + logPageSize);
+  }, [filteredTxs, logPageSize, safeLogPage]);
 
   const stopCamera = () => {
     streamRef.current?.getTracks().forEach((tr) => tr.stop());
@@ -431,14 +453,20 @@ export const TransactionsPage: React.FC = () => {
             <input
               type="text"
               value={logSearch}
-              onChange={(e) => setLogSearch(e.target.value)}
+              onChange={(e) => {
+                setLogSearch(e.target.value);
+                setLogPage(1);
+              }}
               placeholder={tr('Cari item, pencatat, atau catatan...', 'Search item, recorder, or notes...')}
               className="w-full pl-9 pr-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs"
             />
           </div>
           <select
             value={logType}
-            onChange={(e) => setLogType(e.target.value as typeof logType)}
+            onChange={(e) => {
+              setLogType(e.target.value as typeof logType);
+              setLogPage(1);
+            }}
             className="w-full sm:w-auto px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0F1114] text-xs"
           >
             <option value="ALL">{tr('Semua Tipe', 'All Types')}</option>
@@ -448,7 +476,10 @@ export const TransactionsPage: React.FC = () => {
           </select>
           <select
             value={logPeriod}
-            onChange={(e) => setLogPeriod(e.target.value)}
+            onChange={(e) => {
+              setLogPeriod(e.target.value);
+              setLogPage(1);
+            }}
             className="w-full sm:w-auto px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0F1114] text-xs"
           >
             <option value="ALL">{tr('Semua Periode', 'All Periods')}</option>
@@ -460,7 +491,10 @@ export const TransactionsPage: React.FC = () => {
           </select>
           <select
             value={logItem}
-            onChange={(e) => setLogItem(e.target.value)}
+            onChange={(e) => {
+              setLogItem(e.target.value);
+              setLogPage(1);
+            }}
             className="w-full sm:w-auto sm:max-w-[220px] min-w-0 px-3 py-2 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0F1114] text-xs"
           >
             <option value="ALL">{tr('Semua Item', 'All Items')}</option>
@@ -481,65 +515,149 @@ export const TransactionsPage: React.FC = () => {
             )}
           />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-neutral-200 dark:border-neutral-800 text-left text-neutral-500">
-                  <th className="py-2.5 pr-3 font-semibold">{tr('Tanggal', 'Date')}</th>
-                  <th className="py-2.5 px-2 font-semibold">{tr('Tipe', 'Type')}</th>
-                  <th className="py-2.5 px-2 font-semibold">{tr('Kode · Item', 'Code · Item')}</th>
-                  <th className="py-2.5 px-2 font-semibold text-right">{tr('Jumlah', 'Qty')}</th>
-                  <th className="py-2.5 px-2 font-semibold">{tr('Pencatat', 'Recorded By')}</th>
-                  <th className="py-2.5 pl-2 font-semibold">{tr('Catatan', 'Notes')}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
-                {filteredTxs.slice(0, 60).map((t) => (
-                  <tr key={t.id} className="hover:bg-neutral-50/70 dark:hover:bg-neutral-800/30">
-                    <td className="py-2.5 pr-3 font-mono-num whitespace-nowrap">
-                      {formatDateIndo(t.date, language)}
-                    </td>
-                    <td className="py-2.5 px-2">
-                      <span
-                        className={`inline-flex items-center gap-1 font-semibold ${
-                          t.type === 'TERIMA'
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : t.type === 'PAKAI'
-                            ? 'text-theme-primary'
-                            : 'text-amber-600'
-                        }`}
-                      >
-                        {t.type === 'TERIMA' ? (
-                          <ArrowDownLeft className="w-3.5 h-3.5" />
-                        ) : (
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        )}
-                        {t.type === 'TERIMA'
-                          ? tr('TERIMA', 'RECEIVE')
-                          : t.type === 'PAKAI'
-                          ? tr('PAKAI', 'USE')
-                          : tr('OPNAME', 'OPNAME')}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-2">
-                      <span className="font-semibold">{t.itemName}</span>
-                      <span className="text-neutral-400 font-mono-num ml-1.5">
-                        {t.codeItem || ''}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-2 text-right font-mono-num font-bold">
-                      {t.type === 'TERIMA' ? '+' : t.type === 'PAKAI' ? '-' : ''}
-                      {t.qty} {t.uom}
-                    </td>
-                    <td className="py-2.5 px-2">{t.recordedByName}</td>
-                    <td className="py-2.5 pl-2 text-neutral-600 dark:text-neutral-400">
-                      {t.note}
-                    </td>
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-neutral-200 dark:border-neutral-800 text-left text-neutral-500">
+                    <th className="py-2.5 pr-3 font-semibold">{tr('Tanggal', 'Date')}</th>
+                    <th className="py-2.5 px-2 font-semibold">{tr('Tipe', 'Type')}</th>
+                    <th className="py-2.5 px-2 font-semibold">{tr('Kode · Item', 'Code · Item')}</th>
+                    <th className="py-2.5 px-2 font-semibold text-right">{tr('Jumlah', 'Qty')}</th>
+                    <th className="py-2.5 px-2 font-semibold">{tr('Pencatat', 'Recorded By')}</th>
+                    <th className="py-2.5 px-2 font-semibold">{tr('Catatan', 'Notes')}</th>
+                    {canEditOperational && (
+                      <th className="py-2.5 pl-2 font-semibold text-center">{tr('Aksi', 'Actions')}</th>
+                    )}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                  {pagedTxs.map((t) => (
+                    <tr key={t.id} className="hover:bg-neutral-50/70 dark:hover:bg-neutral-800/30">
+                      <td className="py-2.5 pr-3 font-mono-num whitespace-nowrap">
+                        {formatDateIndo(t.date, language)}
+                      </td>
+                      <td className="py-2.5 px-2">
+                        <span
+                          className={`inline-flex items-center gap-1 font-semibold ${
+                            t.type === 'TERIMA'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : t.type === 'PAKAI'
+                              ? 'text-theme-primary'
+                              : 'text-amber-600'
+                          }`}
+                        >
+                          {t.type === 'TERIMA' ? (
+                            <ArrowDownLeft className="w-3.5 h-3.5" />
+                          ) : (
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                          )}
+                          {t.type === 'TERIMA'
+                            ? tr('TERIMA', 'RECEIVE')
+                            : t.type === 'PAKAI'
+                            ? tr('PAKAI', 'USE')
+                            : tr('OPNAME', 'OPNAME')}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-2">
+                        <span className="font-semibold">{t.itemName}</span>
+                        <span className="text-neutral-400 font-mono-num ml-1.5">
+                          {t.codeItem || ''}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-mono-num font-bold whitespace-nowrap">
+                        {t.type === 'TERIMA' ? '+' : t.type === 'PAKAI' ? '-' : t.qty >= 0 ? '+' : ''}
+                        {t.qty} {t.uom}
+                      </td>
+                      <td className="py-2.5 px-2 whitespace-nowrap">{t.recordedByName}</td>
+                      <td className="py-2.5 px-2 text-neutral-600 dark:text-neutral-400">
+                        {t.note || '-'}
+                      </td>
+                      {canEditOperational && (
+                        <td className="py-2.5 pl-2 whitespace-nowrap text-center">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTx(t);
+                                setEditTxType(t.type);
+                                setEditTxQty(String(t.qty));
+                                setEditTxDate(t.date);
+                                setEditTxNote(t.note || '');
+                              }}
+                              title={tr('Edit transaksi', 'Edit transaction')}
+                              className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-theme-primary hover:text-theme-primary cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTxTarget(t)}
+                              title={tr('Hapus transaksi', 'Delete transaction')}
+                              className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-red-500 hover:text-red-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="text-neutral-500">
+                {tr('Menampilkan', 'Showing')}{' '}
+                <span className="font-mono-num font-semibold text-neutral-800 dark:text-neutral-200">
+                  {(safeLogPage - 1) * logPageSize + 1}–{Math.min(safeLogPage * logPageSize, filteredTxs.length)}
+                </span>{' '}
+                {tr('dari', 'of')}{' '}
+                <span className="font-mono-num font-semibold text-neutral-800 dark:text-neutral-200">
+                  {filteredTxs.length}
+                </span>{' '}
+                {tr('transaksi', 'transactions')}
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={logPageSize}
+                  onChange={(e) => {
+                    setLogPageSize(Number(e.target.value));
+                    setLogPage(1);
+                  }}
+                  className="px-2 py-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-[#0F1114] text-xs font-mono-num"
+                >
+                  {[10, 20, 50, 100].map((n) => (
+                    <option key={n} value={n}>
+                      {n} / {tr('hal', 'page')}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={safeLogPage <= 1}
+                  onClick={() => setLogPage((p) => Math.max(1, p - 1))}
+                  className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 disabled:opacity-40 cursor-pointer"
+                  aria-label={tr('Sebelumnya', 'Previous')}
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <span className="font-mono-num font-semibold">
+                  {safeLogPage} / {totalLogPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safeLogPage >= totalLogPages}
+                  onClick={() => setLogPage((p) => Math.min(totalLogPages, p + 1))}
+                  className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 disabled:opacity-40 cursor-pointer"
+                  aria-label={tr('Berikutnya', 'Next')}
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </div>
 
@@ -596,6 +714,171 @@ export const TransactionsPage: React.FC = () => {
                 {tr('Tambahkan ke Form Transaksi', 'Add to Transaction Form')}
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Logbook Transaction Modal */}
+      {editingTx && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-6 space-y-4 shadow-2xl text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold flex items-center gap-2">
+                <Edit3 className="w-4 h-4 text-theme-primary" />
+                {tr('Edit Catatan Buku Log', 'Edit Logbook Entry')}
+              </h3>
+              <button type="button" onClick={() => setEditingTx(null)} className="cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200 dark:border-neutral-800">
+              <div className="font-bold">{editingTx.itemName}</div>
+              <div className="text-[11px] text-neutral-500 mt-0.5">
+                {editingTx.codeItem ? `${editingTx.codeItem} · ` : ''}
+                {editingTx.uom}
+              </div>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!user || !editingTx) return;
+                const res = updateStockTransaction(
+                  editingTx.id,
+                  {
+                    type: editTxType,
+                    qty: Number(editTxQty),
+                    date: editTxDate,
+                    note: editTxNote,
+                  },
+                  user
+                );
+                if (!res.ok) {
+                  toast(tr('Gagal memperbarui transaksi', 'Failed to update transaction'), 'error', res.error);
+                  return;
+                }
+                setEditingTx(null);
+                toast(
+                  tr('Catatan buku log diperbarui', 'Logbook entry updated'),
+                  'success',
+                  tr('Stok master & draf laporan otomatis disesuaikan.', 'Master stock & draft reports reconciled.')
+                );
+              }}
+              className="space-y-3"
+            >
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">{tr('Tipe', 'Type')}</label>
+                  <select
+                    value={editTxType}
+                    onChange={(e) => setEditTxType(e.target.value as typeof editTxType)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+                  >
+                    <option value="PAKAI">{tr('Pakai (-)', 'Use (-)')}</option>
+                    <option value="TERIMA">{tr('Terima (+)', 'Receive (+)')}</option>
+                    <option value="OPNAME_ADJ">{tr('Penyesuaian Opname', 'Opname Adj')}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">{tr('Tanggal', 'Date')}</label>
+                  <input
+                    type="date"
+                    required
+                    value={editTxDate}
+                    onChange={(e) => setEditTxDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] font-mono-num"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">{tr('Jumlah (Qty)', 'Quantity')}</label>
+                <input
+                  type="number"
+                  min={editTxType === 'OPNAME_ADJ' ? undefined : 1}
+                  required
+                  value={editTxQty}
+                  onChange={(e) => setEditTxQty(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] font-mono-num font-bold"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">{tr('Catatan', 'Notes')}</label>
+                <input
+                  type="text"
+                  value={editTxNote}
+                  onChange={(e) => setEditTxNote(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingTx(null)}
+                  className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold cursor-pointer"
+                >
+                  {tr('Batal', 'Cancel')}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white font-semibold cursor-pointer"
+                >
+                  {tr('Simpan Perubahan', 'Save Changes')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Logbook Transaction Confirmation Modal */}
+      {deleteTxTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-6 space-y-4 shadow-2xl text-xs">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3 className="text-base font-bold">
+                  {tr('Hapus Catatan Buku Log?', 'Delete Logbook Entry?')}
+                </h3>
+                <p className="text-neutral-600 dark:text-neutral-400">
+                  {tr(
+                    'Stok master barang dan draf laporan bulanan pada periode terkait akan otomatis disesuaikan kembali.',
+                    'Master stock and matching monthly draft reports will automatically be reconciled.'
+                  )}
+                </p>
+                <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200 dark:border-neutral-800 mt-2">
+                  <div className="font-bold">{deleteTxTarget.itemName}</div>
+                  <div className="text-[11px] text-neutral-500 mt-0.5">
+                    {formatDateIndo(deleteTxTarget.date, language)} · {deleteTxTarget.type} ({deleteTxTarget.qty}{' '}
+                    {deleteTxTarget.uom})
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTxTarget(null)}
+                className="px-4 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 font-semibold cursor-pointer"
+              >
+                {tr('Batal', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!user || !deleteTxTarget) return;
+                  const res = deleteStockTransaction(deleteTxTarget.id, user);
+                  if (!res.ok) {
+                    toast(tr('Gagal menghapus transaksi', 'Failed to delete transaction'), 'error', res.error);
+                    return;
+                  }
+                  setDeleteTxTarget(null);
+                  toast(tr('Catatan buku log dihapus', 'Logbook entry deleted'), 'success');
+                }}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold cursor-pointer"
+              >
+                {tr('Ya, Hapus', 'Yes, Delete')}
+              </button>
+            </div>
           </div>
         </div>
       )}

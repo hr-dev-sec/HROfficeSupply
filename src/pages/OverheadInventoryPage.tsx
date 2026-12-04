@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Calendar,
   Check,
+  Download,
   Edit3,
   Eye,
   FileText,
@@ -26,6 +27,7 @@ import { useSupplyHub } from '../context/SupplyHubContext';
 import { useToast } from '../context/ToastContext';
 import { processAndUploadImage } from '../services/mediaStorageService';
 import type { OverheadInventoryItem, PartPrefix } from '../types';
+import { exportRowsToExcel } from '../utils/exportUtils';
 import { formatDateIndo, formatPeriodLong, formatPeriodShort, getNextPeriod } from '../utils/format';
 import { summarizeInventoryPeriodMutations } from '../utils/reportRemarks';
 
@@ -54,6 +56,8 @@ export const OverheadInventoryPage: React.FC = () => {
     getNextPartId,
     upsertInventoryItem,
     recordInventoryMutation,
+    updateInventoryMutation,
+    deleteInventoryMutation,
     deleteInventoryItem,
     createMonthlyReport,
     syncReportWithMaster,
@@ -69,11 +73,17 @@ export const OverheadInventoryPage: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<OverheadInventoryItem | null>(null);
   const [previewPhotoInv, setPreviewPhotoInv] = useState<OverheadInventoryItem | null>(null);
   const [mutationModal, setMutationModal] = useState<OverheadInventoryItem | null>(null);
+  const [editingMutId, setEditingMutId] = useState<string | null>(null);
   const [mutType, setMutType] = useState<'IN' | 'OUT' | 'KONDISI'>('IN');
   const [mutQty, setMutQty] = useState(1);
   const [mutCond, setMutCond] = useState<'BAGUS' | 'RUSAK'>('BAGUS');
   const [mutDate, setMutDate] = useState<string>(() => getDefaultDateForPeriod(getCurrentYearMonth()));
   const [mutNote, setMutNote] = useState('');
+
+  const activeMutationInv = useMemo(
+    () => (mutationModal ? store.inventories.find((i) => i.id === mutationModal.id) || mutationModal : null),
+    [mutationModal, store.inventories]
+  );
 
   const monthlyOverview = useMemo(() => {
     let bagus = 0;
@@ -205,9 +215,36 @@ export const OverheadInventoryPage: React.FC = () => {
 
   const handleMutationSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !mutationModal) return;
+    if (!user || !activeMutationInv) return;
+
+    if (editingMutId) {
+      const res = updateInventoryMutation(
+        activeMutationInv.id,
+        editingMutId,
+        {
+          date: mutDate,
+          type: mutType,
+          qty: mutType === 'KONDISI' ? 0 : Math.max(1, mutQty),
+          condition: mutCond,
+          note: mutNote,
+        },
+        user
+      );
+      if (!res.ok) {
+        toast(tr('Gagal memperbarui mutasi', 'Failed to update mutation'), 'error', res.error);
+        return;
+      }
+      toast(
+        tr(`Mutasi ${activeMutationInv.partId} diperbarui`, `Mutation for ${activeMutationInv.partId} updated`),
+        'success'
+      );
+      setEditingMutId(null);
+      setMutNote('');
+      return;
+    }
+
     recordInventoryMutation(
-      mutationModal.id,
+      activeMutationInv.id,
       mutType,
       mutType === 'KONDISI' ? 0 : Math.max(1, mutQty),
       mutCond,
@@ -216,7 +253,7 @@ export const OverheadInventoryPage: React.FC = () => {
       mutDate
     );
     toast(
-      tr(`Mutasi ${mutationModal.partId} dicatat`, `Mutation for ${mutationModal.partId} recorded`),
+      tr(`Mutasi ${activeMutationInv.partId} dicatat`, `Mutation for ${activeMutationInv.partId} recorded`),
       'success',
       monthlyOverview.draftCount > 0
         ? tr(
@@ -225,7 +262,6 @@ export const OverheadInventoryPage: React.FC = () => {
           )
         : undefined
     );
-    setMutationModal(null);
     setMutNote('');
   };
 
@@ -891,17 +927,39 @@ export const OverheadInventoryPage: React.FC = () => {
       )}
 
       {/* Mutation & History Modal */}
-      {mutationModal && (
+      {activeMutationInv && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm">
           <div className="w-full max-w-lg rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-6 space-y-4 text-xs max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <span className="font-mono-num font-bold text-theme-primary">
-                  {mutationModal.partId}
-                </span>
-                <h3 className="text-base font-bold">{mutationModal.itemName}</h3>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono-num font-bold text-theme-primary">
+                    {activeMutationInv.partId}
+                  </span>
+                  <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800">
+                    QTY: {activeMutationInv.qty} {activeMutationInv.uom}
+                  </span>
+                  <span
+                    className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded ${
+                      activeMutationInv.condition === 'BAGUS'
+                        ? 'bg-emerald-500/10 text-emerald-600'
+                        : 'bg-red-500/10 text-red-600'
+                    }`}
+                  >
+                    {activeMutationInv.condition === 'BAGUS' ? tr('Bagus', 'Good') : tr('Rusak', 'Damaged')}
+                  </span>
+                </div>
+                <h3 className="text-base font-bold mt-0.5">{activeMutationInv.itemName}</h3>
               </div>
-              <button type="button" onClick={() => setMutationModal(null)}>
+              <button
+                type="button"
+                onClick={() => {
+                  setMutationModal(null);
+                  setEditingMutId(null);
+                  setMutNote('');
+                }}
+                className="p-1 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -911,8 +969,17 @@ export const OverheadInventoryPage: React.FC = () => {
                 onSubmit={handleMutationSubmit}
                 className="p-4 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200 dark:border-neutral-800 space-y-3"
               >
-                <div className="font-bold">
-                  {tr('Catat Mutasi In / Out / Update Kondisi', 'Record In / Out Mutation / Condition Update')}
+                <div className="font-bold flex items-center justify-between">
+                  <span>
+                    {editingMutId
+                      ? tr('Edit Catatan Mutasi Terpilih', 'Edit Selected Mutation Entry')
+                      : tr('Catat Mutasi In / Out / Update Kondisi', 'Record In / Out Mutation / Condition Update')}
+                  </span>
+                  {editingMutId && (
+                    <span className="text-[10.5px] font-semibold text-blue-600 dark:text-blue-400">
+                      {tr('Mode Edit', 'Edit Mode')}
+                    </span>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <div>
@@ -974,24 +1041,69 @@ export const OverheadInventoryPage: React.FC = () => {
                     placeholder={tr('Keterangan mutasi bulanan...', 'Monthly mutation notes...')}
                     className="flex-1 px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F]"
                   />
+                  {editingMutId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingMutId(null);
+                        setMutNote('');
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 font-semibold cursor-pointer"
+                    >
+                      {tr('Batal', 'Cancel')}
+                    </button>
+                  )}
                   <button
                     type="submit"
                     className="px-3.5 py-1.5 rounded-lg bg-theme-primary bg-theme-primary-hover text-white font-semibold cursor-pointer"
                   >
-                    {tr('Catat', 'Record')}
+                    {editingMutId ? tr('Simpan Edit', 'Save Edit') : tr('Catat', 'Record')}
                   </button>
                 </div>
               </form>
             )}
 
             <div className="space-y-2">
-              <div className="font-bold">{tr('Riwayat Mutasi', 'Mutation History')}</div>
-              {mutationModal.mutations.map((m) => (
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-bold">
+                  {tr('Riwayat Mutasi', 'Mutation History')} ({activeMutationInv?.mutations.length || 0})
+                </div>
+                {activeMutationInv && activeMutationInv.mutations.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await exportRowsToExcel(
+                        activeMutationInv.mutations.map((m) => ({
+                          [tr('Part ID', 'Part ID')]: activeMutationInv.partId,
+                          [tr('Nama Aset', 'Asset Name')]: activeMutationInv.itemName,
+                          [tr('Tanggal', 'Date')]: formatDateIndo(m.date, language),
+                          [tr('Jenis', 'Type')]: m.type,
+                          QTY: m.qty,
+                          [tr('Pencatat', 'Recorded By')]: m.byName,
+                          [tr('Keterangan', 'Notes')]: m.note,
+                        })),
+                        `Mutasi_${activeMutationInv.partId}`,
+                        `Logbook_Mutasi_${activeMutationInv.partId}.xlsx`
+                      );
+                      toast(tr('Riwayat mutasi diekspor ke Excel', 'Mutation history exported to Excel'), 'success');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-neutral-700 text-[11px] font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    {tr('Ekspor Excel', 'Export Excel')}
+                  </button>
+                )}
+              </div>
+              {(activeMutationInv?.mutations || []).map((m) => (
                 <div
                   key={m.id}
-                  className="p-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 flex items-center justify-between"
+                  className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
+                    editingMutId === m.id
+                      ? 'border-theme-primary bg-theme-primary-soft'
+                      : 'border-neutral-200 dark:border-neutral-800'
+                  }`}
                 >
-                  <div>
+                  <div className="min-w-0">
                     <div className="font-semibold">
                       {m.type} {m.qty > 0 ? `(${m.qty})` : ''} · {m.note}
                     </div>
@@ -999,6 +1111,45 @@ export const OverheadInventoryPage: React.FC = () => {
                       {formatDateIndo(m.date, language)} · {m.byName}
                     </div>
                   </div>
+                  {canEditOperational && activeMutationInv && (
+                    <div className="inline-flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMutId(m.id);
+                          setMutDate(m.date);
+                          setMutType(m.type);
+                          setMutQty(m.qty || 1);
+                          setMutCond(activeMutationInv.condition);
+                          setMutNote(m.note || '');
+                        }}
+                        title={tr('Edit mutasi', 'Edit mutation')}
+                        className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-theme-primary hover:text-theme-primary cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!user) return;
+                          const res = deleteInventoryMutation(activeMutationInv.id, m.id, user);
+                          if (!res.ok) {
+                            toast(tr('Gagal menghapus mutasi', 'Failed to delete mutation'), 'error', res.error);
+                            return;
+                          }
+                          if (editingMutId === m.id) {
+                            setEditingMutId(null);
+                            setMutNote('');
+                          }
+                          toast(tr('Riwayat mutasi dihapus', 'Mutation entry deleted'), 'success');
+                        }}
+                        title={tr('Hapus mutasi', 'Delete mutation')}
+                        className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-red-500 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

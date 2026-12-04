@@ -6,13 +6,10 @@ import {
   ClipboardCheck,
   ClipboardList,
   FileSpreadsheet,
-  FolderUp,
   History,
-  LayoutDashboard,
   Package,
   PenTool,
   Pill,
-  Presentation,
   Settings,
 } from 'lucide-react';
 import { ModuleHubTabs, type HubTabItem } from '../components/layout/ModuleHubTabs';
@@ -20,9 +17,6 @@ import { useAuth } from '../context/AuthContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { evaluatePkkExpiry } from '../utils/pkkExpiry';
 import { AuditLogPage } from './AuditLogPage';
-import { DashboardPage } from './DashboardPage';
-import { DocumentsPage } from './DocumentsPage';
-import { ExecutiveBriefingPage } from './ExecutiveBriefingPage';
 import { ForecastPage } from './ForecastPage';
 import { MasterItemsPage } from './MasterItemsPage';
 import { OpnamePage } from './OpnamePage';
@@ -35,33 +29,7 @@ import { SignaturesPage } from './SignaturesPage';
 import { TransactionsPage } from './TransactionsPage';
 
 // ============================================================================
-// 1. DASHBOARD & EKSEKUTIF (Dashboard + Report to Management)
-// ============================================================================
-export const DashboardHubPage: React.FC<{ active: 'dashboard' | 'executive' }> = ({ active }) => {
-  const tabs: HubTabItem[] = [
-    {
-      to: '/app/dashboard',
-      label: 'Dashboard Operasional',
-      labelEn: 'Operations Dashboard',
-      icon: LayoutDashboard,
-    },
-    {
-      to: '/app/executive-briefing',
-      label: 'Report to Management',
-      labelEn: 'Report to Management',
-      icon: Presentation,
-    },
-  ];
-
-  return (
-    <ModuleHubTabs tabs={tabs}>
-      {active === 'executive' ? <ExecutiveBriefingPage /> : <DashboardPage />}
-    </ModuleHubTabs>
-  );
-};
-
-// ============================================================================
-// 2. STOK & INVENTORI (Master Item + Transaksi + Stock Opname)
+// 1. STOK & INVENTORI (Master Item + Transaksi + Stock Opname)
 // ============================================================================
 export const InventoryOpsHubPage: React.FC<{ active: 'items' | 'transactions' | 'opname' }> = ({
   active,
@@ -101,7 +69,7 @@ export const InventoryOpsHubPage: React.FC<{ active: 'items' | 'transactions' | 
 };
 
 // ============================================================================
-// 3. ASET & OBAT PKK (Inventaris Overhead + Monitoring Obat PKK)
+// 2. ASET & OBAT PKK (Inventaris Overhead + Monitoring Obat PKK)
 // ============================================================================
 export const AssetsPkkHubPage: React.FC<{ active: 'inventory' | 'pkk' }> = ({ active }) => {
   const { store } = useSupplyHub();
@@ -139,7 +107,7 @@ export const AssetsPkkHubPage: React.FC<{ active: 'inventory' | 'pkk' }> = ({ ac
 };
 
 // ============================================================================
-// 4. PENGAMBILAN & FORECAST (Pengambilan & Approval + Rolling Forecast GA)
+// 3. PENGAMBILAN & FORECAST (Pengambilan & Approval + Rolling Forecast GA)
 // ============================================================================
 export const DemandHubPage: React.FC<{ active: 'requests' | 'forecast' }> = ({ active }) => {
   const { store } = useSupplyHub();
@@ -174,20 +142,20 @@ export const DemandHubPage: React.FC<{ active: 'requests' | 'forecast' }> = ({ a
 };
 
 // ============================================================================
-// 5. LAPORAN & PENGESAHAN (Laporan Bulanan + Tanda Tangan Digital + Arsip Dokumen)
+// 4. LAPORAN & PENGESAHAN (Laporan Bulanan A3 + Tanda Tangan Digital)
 // ============================================================================
 export const ReportsGovernanceHubPage: React.FC<{
-  active: 'reports' | 'signatures' | 'documents';
+  active: 'reports' | 'signatures';
 }> = ({ active }) => {
   const { user, isSuperAdmin } = useAuth();
   const { store } = useSupplyHub();
 
-  const canAccessGovernanceTabs = Boolean(
+  const canAccessSignatures = Boolean(
     user && ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'].includes(user.role)
   );
 
   const pendingSigCount = useMemo(() => {
-    if (!user || !canAccessGovernanceTabs) return 0;
+    if (!user || !canAccessSignatures) return 0;
     let count = 0;
     store.reports
       .filter((r) => !r.locked)
@@ -210,7 +178,7 @@ export const ReportsGovernanceHubPage: React.FC<{
         });
       });
     return count;
-  }, [canAccessGovernanceTabs, isSuperAdmin, store.reports, user]);
+  }, [canAccessSignatures, isSuperAdmin, store.reports, user]);
 
   const tabs: HubTabItem[] = [
     {
@@ -219,7 +187,7 @@ export const ReportsGovernanceHubPage: React.FC<{
       labelEn: 'A3 Monthly Reports',
       icon: FileSpreadsheet,
     },
-    ...(canAccessGovernanceTabs
+    ...(canAccessSignatures
       ? [
           {
             to: '/app/signatures',
@@ -229,31 +197,19 @@ export const ReportsGovernanceHubPage: React.FC<{
             badge: pendingSigCount,
             badgeTone: 'amber' as const,
           },
-          {
-            to: '/app/documents',
-            label: 'Arsip Dokumen',
-            labelEn: 'Document Archive',
-            icon: FolderUp,
-          },
         ]
       : []),
   ];
 
   return (
     <ModuleHubTabs tabs={tabs}>
-      {active === 'signatures' && canAccessGovernanceTabs ? (
-        <SignaturesPage />
-      ) : active === 'documents' && canAccessGovernanceTabs ? (
-        <DocumentsPage />
-      ) : (
-        <ReportsPage />
-      )}
+      {active === 'signatures' && canAccessSignatures ? <SignaturesPage /> : <ReportsPage />}
     </ModuleHubTabs>
   );
 };
 
 // ============================================================================
-// 6. PENGATURAN & AUDIT (Pengaturan Sistem + Audit Log)
+// 5. PENGATURAN & AUDIT (Pengaturan Sistem + Audit Log)
 // ============================================================================
 export const SystemAdminHubPage: React.FC<{ active: 'settings' | 'audit' }> = ({ active }) => {
   const { user } = useAuth();
