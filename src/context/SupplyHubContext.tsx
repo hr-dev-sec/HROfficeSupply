@@ -1089,7 +1089,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         writeError: 'VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY belum dikonfigurasi.',
         tables: [],
         buckets: [],
-        summary: { tablesOk: 0, tablesTotal: 21, bucketsOk: 0, bucketsTotal: 2 },
+        summary: { tablesOk: 0, tablesTotal: 22, bucketsOk: 0, bucketsTotal: 2 },
       };
       setLastHealthReport(offlineReport);
       return offlineReport;

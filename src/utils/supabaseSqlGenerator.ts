@@ -2,6 +2,7 @@ import schemaSqlRaw from '../../supabase/01_schema.sql?raw';
 import storageRlsSqlRaw from '../../supabase/02_storage_and_rls.sql?raw';
 import employeeMigrationSqlRaw from '../../supabase/03_migration_hr_employees.sql?raw';
 import pkkMigrationSqlRaw from '../../supabase/04_migration_obat_pkk.sql?raw';
+import pkkOrderMigrationSqlRaw from '../../supabase/05_migration_pkk_purchase_requests.sql?raw';
 import type { SupplyHubStore } from '../types';
 
 export function getSupabaseSchemaSql(): string {
@@ -18,6 +19,10 @@ export function getSupabaseEmployeeMigrationSql(): string {
 
 export function getSupabasePkkMigrationSql(): string {
   return pkkMigrationSqlRaw;
+}
+
+export function getSupabasePkkOrderMigrationSql(): string {
+  return pkkOrderMigrationSqlRaw;
 }
 
 function sqlStr(val: string | undefined | null): string {
@@ -54,7 +59,7 @@ export function generateCurrentStoreSeedSql(store: SupplyHubStore): string {
     '-- HR SupplyHub — Seed Data Snapshot untuk Supabase (PostgreSQL)',
     `-- PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory`,
     `-- Diekspor pada: ${new Date().toISOString()}`,
-    '-- Jalankan SETELAH 01_schema.sql dan 02_storage_and_rls.sql',
+    '-- Jalankan SETELAH 01_schema.sql s/d 05_migration_pkk_purchase_requests.sql',
     '-- ============================================================================',
     'begin;',
     '',
@@ -232,6 +237,15 @@ export function generateCurrentStoreSeedSql(store: SupplyHubStore): string {
       `insert into public.pkk_medicine_transactions (id, medicine_id, code_obat, nama_obat, uom, type, qty, tx_date, period, recorded_by_user_id, recorded_by_name, note, reference_no, created_at) values (` +
         `${sqlStr(tx.id)}, ${sqlStr(tx.medicineId)}, ${sqlStr(tx.codeObat)}, ${sqlStr(tx.namaObat)}, ${sqlStr(tx.uom)}, ${sqlStr(tx.type)}, ${sqlNum(tx.qty)}, ${sqlStr(tx.date)}, ${sqlStr(tx.period)}, ${sqlStr(tx.recordedByUserId || null)}, ${sqlStr(tx.recordedByName)}, ${sqlStr(tx.note)}, ${sqlStr(tx.referenceNo)}, ${sqlStr(tx.createdAt)}) ` +
         `on conflict (id) do nothing;`
+    );
+  }
+
+  lines.push('', `-- 15. Request / Daftar Pembelian Obat PKK (${(store.pkkPurchaseRequests || []).length} dokumen)`);
+  for (const req of store.pkkPurchaseRequests || []) {
+    lines.push(
+      `insert into public.pkk_purchase_requests (id, document_no, period, period_label, place_date_text, status, approver_name, approver_title, doctor_name, doctor_title, paramedic_name, paramedic_title, rows, note, validated_at, validated_by_name, created_at, updated_at) values (` +
+        `${sqlStr(req.id)}, ${sqlStr(req.documentNo)}, ${sqlStr(req.period)}, ${sqlStr(req.periodLabel)}, ${sqlStr(req.placeDateText)}, ${sqlStr(req.status)}, ${sqlStr(req.approverName)}, ${sqlStr(req.approverTitle)}, ${sqlStr(req.doctorName)}, ${sqlStr(req.doctorTitle)}, ${sqlStr(req.paramedicName)}, ${sqlStr(req.paramedicTitle)}, ${sqlJson(req.rows)}, ${sqlStr(req.note)}, ${sqlStr(req.validatedAt || null)}, ${sqlStr(req.validatedByName || null)}, ${sqlStr(req.createdAt)}, ${sqlStr(req.updatedAt)}) ` +
+        `on conflict (id) do update set document_no = excluded.document_no, period = excluded.period, period_label = excluded.period_label, place_date_text = excluded.place_date_text, status = excluded.status, approver_name = excluded.approver_name, approver_title = excluded.approver_title, doctor_name = excluded.doctor_name, doctor_title = excluded.doctor_title, paramedic_name = excluded.paramedic_name, paramedic_title = excluded.paramedic_title, rows = excluded.rows, note = excluded.note, validated_at = excluded.validated_at, validated_by_name = excluded.validated_by_name;`
     );
   }
 

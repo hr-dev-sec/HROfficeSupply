@@ -505,18 +505,40 @@ async function savePkkPurchaseMirrorConfig(allOrders: PkkPurchaseRequest[]) {
 async function upsertPkkPurchaseSafe(
   changedOrAll: PkkPurchaseRequest[],
   fullOrders?: PkkPurchaseRequest[]
-) {
-  if (!supabase) return;
+): Promise<boolean> {
+  if (!supabase) return false;
   try {
     if (changedOrAll.length > 0) {
       await upsertInBatches('pkk_purchase_requests', changedOrAll.map(toPkkPurchaseRow));
     }
+    return true;
   } catch (err) {
-    console.warn(
-      'Tabel pkk_purchase_requests belum dimigrasi di Supabase (menggunakan cadangan master_data_config; jalankan 05_migration_pkk_purchase_requests.sql):',
-      err
-    );
-    await savePkkPurchaseMirrorConfig(fullOrders ?? changedOrAll);
+    const msg = err instanceof Error ? err.message : String(err);
+    const isMissingTable =
+      msg.includes('does not exist') ||
+      msg.includes('schema cache') ||
+      msg.includes('42P01') ||
+      msg.includes('PGRST205');
+    if (isMissingTable) {
+      console.warn(
+        'Tabel pkk_purchase_requests belum dimigrasi di Supabase (menggunakan cadangan master_data_config; jalankan 05_migration_pkk_purchase_requests.sql):',
+        err
+      );
+      await savePkkPurchaseMirrorConfig(fullOrders ?? changedOrAll);
+      return false;
+    }
+    if (msg.includes('pkk_purchase_requests_document_no_key') && changedOrAll.length > 0) {
+      for (const order of changedOrAll) {
+        await supabase
+          .from('pkk_purchase_requests')
+          .delete()
+          .eq('document_no', order.documentNo)
+          .neq('id', order.id);
+      }
+      await upsertInBatches('pkk_purchase_requests', changedOrAll.map(toPkkPurchaseRow));
+      return true;
+    }
+    throw err;
   }
 }
 
@@ -1226,6 +1248,25 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
           ? localCached.pkkPurchaseRequests
           : buildPkkOrderSeedData();
 
+      // Jika tabel pkk_purchase_requests sudah dimigrasi namun masih kosong (0 baris),
+      // otomatis backfill data request lokal / cadangan mirror ke tabel utama & bersihkan baris mirror sementara.
+      if (!pkkPoRes.error && Array.isArray(pkkPoRes.data) && pkkPoRes.data.length === 0 && hydratedPkkOrders.length > 0) {
+        try {
+          await upsertInBatches('pkk_purchase_requests', hydratedPkkOrders.map(toPkkPurchaseRow));
+          if (pkkPoMirrorRow) {
+            await supabase.from('master_data_config').delete().eq('id', 'pkk_purchase_requests');
+          }
+        } catch (backfillErr) {
+          console.warn('Backfill awal pkk_purchase_requests tertunda:', backfillErr);
+        }
+      } else if (!pkkPoRes.error && Array.isArray(pkkPoRes.data) && pkkPoRes.data.length > 0 && pkkPoMirrorRow) {
+        try {
+          await supabase.from('master_data_config').delete().eq('id', 'pkk_purchase_requests');
+        } catch {
+          // Abaikan bila gagal membersihkan baris mirror lama
+        }
+      }
+
       const hydrated: SupplyHubStore = {
         users: (usersRes.data as Record<string, unknown>[]).map(fromUserRow),
         employees: hydratedEmployees,
@@ -1358,7 +1399,18 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
       // 3B. Master Obat PKK, Transaksi Harian PKK & Request Pembelian Obat PKK
       await upsertPkkMedicinesSafe(store.pkkMedicines || []);
       await upsertPkkTransactionsSafe(store.pkkTransactions || [], refs);
-      await upsertPkkPurchaseSafe(store.pkkPurchaseRequests || [], store.pkkPurchaseRequests || []);
+      const pkkPoSynced = await upsertPkkPurchaseSafe(
+        store.pkkPurchaseRequests || [],
+        store.pkkPurchaseRequests || []
+      );
+      if (pkkPoSynced) {
+        try {
+          // Pastikan baris cadangan sementara tidak tertinggal di master_data_config setelah tabel utama aktif
+          await supabase.from('master_data_config').delete().eq('id', 'pkk_purchase_requests');
+        } catch {
+          // Abaikan jika gagal menghapus baris cadangan lama
+        }
+      }
 
       // 4. Opnames & Opname Lines
       await upsertInBatches('opname_sessions', store.opnames.map((o) => toOpnameSessionRow(o, refs)));
@@ -1765,6 +1817,7 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
       { table: 'stock_transactions', localCount: localStore.transactions.length },
       { table: 'pkk_medicines', localCount: (localStore.pkkMedicines || []).length },
       { table: 'pkk_medicine_transactions', localCount: (localStore.pkkTransactions || []).length },
+      { table: 'pkk_purchase_requests', localCount: (localStore.pkkPurchaseRequests || []).length },
       { table: 'opname_sessions', localCount: localStore.opnames.length },
       {
         table: 'opname_lines',

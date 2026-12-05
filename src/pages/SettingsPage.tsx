@@ -6,6 +6,7 @@ import {
   ArrowRightLeft,
   Check,
   CheckCircle2,
+  ClipboardList,
   Clock,
   CloudDownload,
   CloudUpload,
@@ -47,6 +48,7 @@ import {
   generateCurrentStoreSeedSql,
   getSupabaseEmployeeMigrationSql,
   getSupabasePkkMigrationSql,
+  getSupabasePkkOrderMigrationSql,
   getSupabaseSchemaSql,
   getSupabaseStorageRlsSql,
 } from '../utils/supabaseSqlGenerator';
@@ -1299,8 +1301,14 @@ export const SettingsPage: React.FC = () => {
                 className="text-[11px] font-semibold text-theme-primary hover:underline cursor-pointer"
               >
                 {showTableMatrix
-                  ? tr('Sembunyikan Detail 19 Tabel', 'Hide 19-Table Details')
-                  : tr('Tampilkan Detail 19 Tabel', 'Show 19-Table Details')}
+                  ? tr(
+                      `Sembunyikan Detail ${lastHealthReport.tables.length} Tabel`,
+                      `Hide ${lastHealthReport.tables.length}-Table Details`
+                    )
+                  : tr(
+                      `Tampilkan Detail ${lastHealthReport.tables.length} Tabel`,
+                      `Show ${lastHealthReport.tables.length}-Table Details`
+                    )}
               </button>
             </div>
 
@@ -1409,12 +1417,13 @@ export const SettingsPage: React.FC = () => {
               {tr('Cakupan Tabel Inti', 'Core Table Coverage')}
             </div>
             <div className="font-bold text-sm font-mono-num">
-              {tr('19 Tabel Relasional', '19 Relational Tables')}
+              {tr('22 Tabel Relasional', '22 Relational Tables')}
             </div>
             <p className="text-[11px] text-neutral-500">
               {tr('Akun', 'Users')} ({store.users.length}), {tr('Karyawan HR', 'HR Employees')} (
               {(store.employees || []).length}), {tr('Item', 'Items')} ({store.items.length}), RF GA (
-              {store.rollingForecast.rows.length}), {tr('Dokumen', 'Docs')} ({(store.documents || []).length}).
+              {store.rollingForecast.rows.length}), {tr('Req. PKK', 'PKK Orders')} (
+              {(store.pkkPurchaseRequests || []).length}), {tr('Dokumen', 'Docs')} ({(store.documents || []).length}).
             </p>
           </div>
           <div className="p-3.5 rounded-xl border border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#0F1114] space-y-1">
@@ -1518,9 +1527,29 @@ export const SettingsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                downloadTextFile(
+                  '05_migration_pkk_purchase_requests.sql',
+                  getSupabasePkkOrderMigrationSql()
+                );
+                toast(
+                  tr(
+                    '05_migration_pkk_purchase_requests.sql berhasil diunduh',
+                    '05_migration_pkk_purchase_requests.sql downloaded'
+                  ),
+                  'success'
+                );
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-teal-500/50 bg-teal-500/10 hover:border-theme-primary text-xs font-semibold transition cursor-pointer"
+            >
+              <ClipboardList className="w-3.5 h-3.5 text-teal-600" />
+              {tr('Unduh Migrasi Request Obat PKK (.sql)', 'Download PKK Order Request Migration (.sql)')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 const seedSql = generateCurrentStoreSeedSql(store);
                 downloadTextFile(
-                  `04_seed_hr_supplyhub_${new Date().toISOString().slice(0, 10)}.sql`,
+                  `06_seed_hr_supplyhub_${new Date().toISOString().slice(0, 10)}.sql`,
                   seedSql
                 );
                 toast(
