@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { trMsg } from '../context/LanguageContext';
 import type {
   OverheadInventoryItem,
   ReportCheckRow,
@@ -323,7 +324,9 @@ export async function parseReportExcelFile(
     await wb.xlsx.load(buffer);
     const ws = wb.worksheets[0];
     if (!ws) {
-      throw new Error('File Excel tidak memiliki worksheet yang dapat dibaca.');
+      throw new Error(
+        trMsg('File Excel tidak memiliki worksheet yang dapat dibaca.', 'Excel file has no readable worksheet.')
+      );
     }
     sheetName = ws.name;
     const rowCount = ws.rowCount;
@@ -341,7 +344,10 @@ export async function parseReportExcelFile(
   const header = detectHeaderRow(matrix);
   if (!header) {
     throw new Error(
-      'Header tabel laporan tidak dikenali. Pastikan file Excel memiliki kolom seperti "Item_Name", "Stok Awal", "Terima", "Pakai", "Stock Akhir", "Minimum Stok" (atau "Part_Id", "QTY", "Kondisi" untuk Inventaris Overhead).'
+      trMsg(
+        'Header tabel laporan tidak dikenali. Pastikan file Excel memiliki kolom seperti "Item_Name", "Stok Awal", "Terima", "Pakai", "Stock Akhir", "Minimum Stok" (atau "Part_Id", "QTY", "Kondisi" untuk Inventaris Overhead).',
+        'Report table header not recognized. Ensure the Excel file has columns like "Item_Name", "Stok Awal", "Terima", "Pakai", "Stock Akhir", "Minimum Stok" (or "Part_Id", "QTY", "Kondisi" for Overhead Inventory).'
+      )
     );
   }
 
@@ -434,7 +440,12 @@ export async function parseReportExcelFile(
     }
 
     if (inventoryRows.length === 0) {
-      throw new Error('Tidak ditemukan baris data aset Inventaris Overhead yang valid pada file.');
+      throw new Error(
+        trMsg(
+          'Tidak ditemukan baris data aset Inventaris Overhead yang valid pada file.',
+          'No valid Overhead Inventory asset rows found in the file.'
+        )
+      );
     }
 
     return {
@@ -545,12 +556,20 @@ export async function parseReportExcelFile(
   }
 
   if (checkRows.length === 0) {
-    throw new Error('Tidak ditemukan baris item yang valid pada file Excel tersebut.');
+    throw new Error(
+      trMsg(
+        'Tidak ditemukan baris item yang valid pada file Excel tersebut.',
+        'No valid item rows found in the Excel file.'
+      )
+    );
   }
 
   if (cols.minStock === undefined) {
     warnings.push(
-      'Kolom "Minimum Stok" tidak ditemukan di Excel — nilai Minimum Stok diambil dari Master Item.'
+      trMsg(
+        'Kolom "Minimum Stok" tidak ditemukan di Excel — nilai Minimum Stok diambil dari Master Item.',
+        '"Minimum Stok" column not found in Excel — Minimum Stock values were pulled from Master Items.'
+      )
     );
   }
 

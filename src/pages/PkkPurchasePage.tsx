@@ -32,6 +32,7 @@ import {
 } from '../components/documents/DocumentModal';
 import { PkkPurchaseDocument } from '../components/pkk/PkkPurchaseDocument';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { useToast } from '../context/ToastContext';
 import type {
@@ -53,27 +54,31 @@ import {
 
 const REASON_BADGE: Record<
   Exclude<PkkRecommendationReason, 'MANUAL'>,
-  { bg: string; border: string; label: string }
+  { bg: string; border: string; labelId: string; labelEn: string }
 > = {
   ZERO_STOCK: {
     bg: 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300',
     border: 'border-rose-200 dark:border-rose-800/70',
-    label: 'Stok Habis / ED',
+    labelId: 'Stok Habis / ED',
+    labelEn: 'Out of Stock / Exp',
   },
   EXPIRY_REPLACEMENT: {
     bg: 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300',
     border: 'border-red-200 dark:border-red-800/70',
-    label: 'Ganti ED < 6 Bln',
+    labelId: 'Ganti ED < 6 Bln',
+    labelEn: 'Replace Exp < 6 Mo',
   },
   LOW_STOCK: {
     bg: 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300',
     border: 'border-amber-200 dark:border-amber-800/70',
-    label: 'Stok Menipis (≤ Min)',
+    labelId: 'Stok Menipis (≤ Min)',
+    labelEn: 'Low Stock (≤ Min)',
   },
   HIGH_USAGE: {
     bg: 'bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300',
     border: 'border-sky-200 dark:border-sky-800/70',
-    label: 'Fast-Moving',
+    labelId: 'Fast-Moving',
+    labelEn: 'Fast-Moving',
   },
 };
 
@@ -85,6 +90,7 @@ const STATUS_BADGE: Record<PkkPurchaseStatus, string> = {
 
 export const PkkPurchasePage: React.FC = () => {
   const { user, canEditOperational } = useAuth();
+  const { language, tr } = useLanguage();
   const {
     store,
     createPkkPurchasePeriod,
@@ -99,6 +105,12 @@ export const PkkPurchasePage: React.FC = () => {
     deleteDocument,
   } = useSupplyHub();
   const { toast } = useToast();
+
+  const getPurchaseStatusLabel = (status: PkkPurchaseStatus) => {
+    if (status === 'DRAFT') return 'DRAFT';
+    if (status === 'TERVALIDASI') return tr('TERVALIDASI', 'VALIDATED');
+    return tr('SELESAI', 'COMPLETED');
+  };
 
   const orders = useMemo(
     () =>
@@ -184,24 +196,26 @@ export const PkkPurchasePage: React.FC = () => {
       store.pkkMedicines || [],
       store.pkkTransactions || [],
       activeOrder.rows,
-      activeOrder.period
+      activeOrder.period,
+      language
     );
-  }, [activeOrder, store.pkkMedicines, store.pkkTransactions]);
+  }, [activeOrder, language, store.pkkMedicines, store.pkkTransactions]);
 
   const filteredRecommendations = useMemo(() => {
     const q = recSearch.trim().toLowerCase();
     return recommendations.filter((rec) => {
       if (recReasonFilter !== 'ALL' && rec.reason !== recReasonFilter) return false;
       if (q) {
+        const detail = language === 'en' ? rec.detailTextEn : rec.detailTextId;
         return (
           rec.namaBarang.toLowerCase().includes(q) ||
           rec.codeObat.toLowerCase().includes(q) ||
-          rec.detailTextId.toLowerCase().includes(q)
+          detail.toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [recReasonFilter, recSearch, recommendations]);
+  }, [language, recReasonFilter, recSearch, recommendations]);
 
   const unaddedRecommendations = useMemo(
     () => recommendations.filter((r) => !r.alreadyInOrder),
@@ -303,7 +317,9 @@ export const PkkPurchasePage: React.FC = () => {
     );
     if (count > 0) {
       toast(
-        rec.alreadyInOrder ? 'Qty Request Diperbarui' : 'Ditambahkan ke Request',
+        rec.alreadyInOrder
+          ? tr('Qty Request Diperbarui', 'Request Qty Updated')
+          : tr('Ditambahkan ke Request', 'Added to Request'),
         'success',
         `${rec.namaBarang} (${qty} ${rec.satuan})`
       );
@@ -314,7 +330,14 @@ export const PkkPurchasePage: React.FC = () => {
     if (!user || !canEditOperational || !activeOrder) return;
     const targets = unaddedRecommendations;
     if (targets.length === 0) {
-      toast('Sudah Lengkap', 'info', 'Semua item rekomendasi stok tersisa sudah masuk ke tabel request.');
+      toast(
+        tr('Sudah Lengkap', 'Already Complete'),
+        'info',
+        tr(
+          'Semua item rekomendasi stok tersisa sudah masuk ke tabel request.',
+          'All remaining-stock recommended items are already in the request table.'
+        )
+      );
       return;
     }
     const count = applyPkkOrderRecommendations(
@@ -333,9 +356,12 @@ export const PkkPurchasePage: React.FC = () => {
       user
     );
     toast(
-      'Rekomendasi Diterapkan',
+      tr('Rekomendasi Diterapkan', 'Recommendations Applied'),
       'success',
-      `${count} item obat/alkes berdasarkan sisa stok ditambahkan ke Daftar Request.`
+      tr(
+        `${count} item obat/alkes berdasarkan sisa stok ditambahkan ke Daftar Request.`,
+        `${count} medicine/supply items based on remaining stock were added to the Request List.`
+      )
     );
   };
 
@@ -348,7 +374,7 @@ export const PkkPurchasePage: React.FC = () => {
       satuan: 'PCS',
       stokAkhir: 0,
       requestQty: 1,
-      keterangan: 'Untuk stok bulanan obat PKK',
+      keterangan: tr('Untuk stok bulanan obat PKK', 'For monthly PKK medicine stock'),
       lampiranFungsi: '',
       recommendationReason: 'MANUAL',
     });
@@ -385,7 +411,7 @@ export const PkkPurchasePage: React.FC = () => {
       namaBarang: cleanName,
       satuan: med.uom || prev.satuan,
       stokAkhir: isExpired ? 0 : med.currentStock,
-      lampiranFungsi: prev.lampiranFungsi || resolvePkkFunctionDescription(cleanName),
+      lampiranFungsi: prev.lampiranFungsi || resolvePkkFunctionDescription(cleanName, language),
     }));
   };
 
@@ -409,12 +435,16 @@ export const PkkPurchasePage: React.FC = () => {
       user
     );
     if (!res.ok) {
-      toast('Gagal Menyimpan Item', 'warning', res.error || 'Periksa kembali data item.');
+      toast(
+        tr('Gagal Menyimpan Item', 'Failed to Save Item'),
+        'warning',
+        res.error || tr('Periksa kembali data item.', 'Please check item details again.')
+      );
       return;
     }
     setRowModalOpen(false);
     toast(
-      editingRowId ? 'Baris Diperbarui' : 'Item Request Ditambahkan',
+      editingRowId ? tr('Baris Diperbarui', 'Row Updated') : tr('Item Request Ditambahkan', 'Request Item Added'),
       'success',
       `${rowForm.namaBarang} (${rowForm.requestQty} ${rowForm.satuan})`
     );
@@ -447,14 +477,25 @@ export const PkkPurchasePage: React.FC = () => {
     e.preventDefault();
     if (!user || !canEditOperational) return;
     if (!/^\d{4}-\d{2}$/.test(newPeriodForm.period)) {
-      toast('Format Periode Salah', 'warning', 'Gunakan format YYYY-MM (misal: 2027-01).');
+      toast(
+        tr('Format Periode Salah', 'Invalid Period Format'),
+        'warning',
+        tr('Gunakan format YYYY-MM (misal: 2027-01).', 'Use YYYY-MM format (e.g., 2027-01).')
+      );
       return;
     }
     const existing = orders.find((o) => o.period === newPeriodForm.period);
     if (existing) {
       setSelectedOrderId(existing.id);
       setNewPeriodOpen(false);
-      toast('Periode Sudah Ada', 'info', `Dialihkan ke dokumen periode ${existing.periodLabel}.`);
+      toast(
+        tr('Periode Sudah Ada', 'Period Already Exists'),
+        'info',
+        tr(
+          `Dialihkan ke dokumen periode ${formatPeriodLong(existing.period, language)}.`,
+          `Switched to period document ${formatPeriodLong(existing.period, language)}.`
+        )
+      );
       return;
     }
 
@@ -466,9 +507,12 @@ export const PkkPurchasePage: React.FC = () => {
     setSelectedOrderId(created.id);
     setNewPeriodOpen(false);
     toast(
-      'Periode Request Dibuat',
+      tr('Periode Request Dibuat', 'Request Period Created'),
       'success',
-      `${created.documentNo} (${created.periodLabel}) siap dilengkapi (${created.rows.length} item).`
+      tr(
+        `${created.documentNo} (${formatPeriodLong(created.period, language)}) siap dilengkapi (${created.rows.length} item).`,
+        `${created.documentNo} (${formatPeriodLong(created.period, language)}) ready to complete (${created.rows.length} items).`
+      )
     );
   };
 
@@ -477,9 +521,21 @@ export const PkkPurchasePage: React.FC = () => {
     setExportingExcel(true);
     try {
       await exportPkkPurchaseToExcel(activeOrder);
-      toast('Excel Diekspor', 'success', `Formulir & Lampiran ${activeOrder.periodLabel} berhasil diunduh.`);
+      const periodName = formatPeriodLong(activeOrder.period, language);
+      toast(
+        tr('Excel Diekspor', 'Excel Exported'),
+        'success',
+        tr(
+          `Formulir & Lampiran ${periodName} berhasil diunduh.`,
+          `Form & Attachment ${periodName} downloaded successfully.`
+        )
+      );
     } catch (err) {
-      toast('Gagal Ekspor Excel', 'error', err instanceof Error ? err.message : 'Terjadi kesalahan.');
+      toast(
+        tr('Gagal Ekspor Excel', 'Excel Export Failed'),
+        'error',
+        err instanceof Error ? err.message : tr('Terjadi kesalahan.', 'An error occurred.')
+      );
     } finally {
       setExportingExcel(false);
     }
@@ -490,9 +546,17 @@ export const PkkPurchasePage: React.FC = () => {
     setExportingPdf(true);
     try {
       const fileName = await exportPkkPurchaseToPdf(activeOrder, store.settings);
-      toast('PDF Resmi Diekspor', 'success', `${fileName} berhasil diunduh.`);
+      toast(
+        tr('PDF Resmi Diekspor', 'Official PDF Exported'),
+        'success',
+        tr(`${fileName} berhasil diunduh.`, `${fileName} downloaded successfully.`)
+      );
     } catch (err) {
-      toast('Gagal Ekspor PDF', 'error', err instanceof Error ? err.message : 'Terjadi kesalahan.');
+      toast(
+        tr('Gagal Ekspor PDF', 'PDF Export Failed'),
+        'error',
+        err instanceof Error ? err.message : tr('Terjadi kesalahan.', 'An error occurred.')
+      );
     } finally {
       setExportingPdf(false);
     }
@@ -504,13 +568,20 @@ export const PkkPurchasePage: React.FC = () => {
     try {
       const res = await archivePkkPurchaseToDocuments(activeOrder.id, user);
       if (!res.ok) {
-        toast('Gagal Memindahkan ke Arsip', 'warning', res.error || 'Terjadi kesalahan.');
+        toast(
+          tr('Gagal Memindahkan ke Arsip', 'Failed to Move to Archive'),
+          'warning',
+          res.error || tr('Terjadi kesalahan.', 'An error occurred.')
+        );
         return;
       }
       toast(
-        'Berhasil Dipindahkan ke Arsip Dokumen',
+        tr('Berhasil Dipindahkan ke Arsip Dokumen', 'Moved to Document Archive'),
         'success',
-        `${res.doc?.fileName || activeOrder.documentNo} kini tersimpan di Document Archive.`
+        tr(
+          `${res.doc?.fileName || activeOrder.documentNo} kini tersimpan di Document Archive.`,
+          `${res.doc?.fileName || activeOrder.documentNo} is now saved in Document Archive.`
+        )
       );
     } finally {
       setArchivingDoc(false);
@@ -538,7 +609,14 @@ export const PkkPurchasePage: React.FC = () => {
     if (!user || !canEditOperational || !activeOrder) return;
     updatePkkPurchaseMeta(activeOrder.id, metaForm, user);
     setMetaModalOpen(false);
-    toast('Pejabat TTD & Header Disimpan', 'success', 'Perubahan langsung diterapkan ke pratinjau & PDF.');
+    toast(
+      tr('Pejabat TTD & Header Disimpan', 'Signatories & Header Saved'),
+      'success',
+      tr(
+        'Perubahan langsung diterapkan ke pratinjau & PDF.',
+        'Changes immediately applied to preview & PDF.'
+      )
+    );
   };
 
   const handleOpenValidateModal = () => {
@@ -553,14 +631,22 @@ export const PkkPurchasePage: React.FC = () => {
     if (!user || !canEditOperational || !activeOrder) return;
     const res = validatePkkPurchaseOrder(activeOrder.id, validateStatus, validateNote, user);
     if (!res.ok) {
-      toast('Validasi Gagal', 'warning', res.error || 'Terjadi kesalahan.');
+      toast(
+        tr('Validasi Gagal', 'Validation Failed'),
+        'warning',
+        res.error || tr('Terjadi kesalahan.', 'An error occurred.')
+      );
       return;
     }
     setValidateModalOpen(false);
+    const periodName = formatPeriodLong(activeOrder.period, language);
     toast(
-      `Status Request: ${validateStatus}`,
+      `${tr('Status Request', 'Request Status')}: ${getPurchaseStatusLabel(validateStatus)}`,
       'success',
-      `${activeOrder.documentNo} (${activeOrder.periodLabel}) telah diperbarui. Anda dapat memindahkannya ke Arsip Dokumen secara manual kapan saja.`
+      tr(
+        `${activeOrder.documentNo} (${periodName}) telah diperbarui. Anda dapat memindahkannya ke Arsip Dokumen secara manual kapan saja.`,
+        `${activeOrder.documentNo} (${periodName}) has been updated. You can move it to Document Archive manually anytime.`
+      )
     );
   };
 
@@ -572,7 +658,7 @@ export const PkkPurchasePage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-md bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-800 dark:bg-teal-950/50 dark:text-teal-300">
               <Pill className="h-3.5 w-3.5" />
-              Klinik PKK · Pemesanan Obat & Alat Medis
+              {tr('Klinik PKK · Pemesanan Obat & Alat Medis', 'PKK Clinic · Medicine & Medical Supply Orders')}
             </span>
             {activeOrder && (
               <span
@@ -580,21 +666,24 @@ export const PkkPurchasePage: React.FC = () => {
                   STATUS_BADGE[activeOrder.status]
                 }`}
               >
-                {activeOrder.status}
+                {getPurchaseStatusLabel(activeOrder.status)}
               </span>
             )}
             {activeArchiveDoc && (
               <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
                 <CheckCircle2 className="h-3 w-3" />
-                Sudah di Arsip Dokumen
+                {tr('Sudah di Arsip Dokumen', 'Saved in Document Archive')}
               </span>
             )}
           </div>
           <h1 className="mt-1.5 text-xl font-bold tracking-tight text-neutral-900 dark:text-neutral-100">
-            Request / Daftar Pembelian Obat PKK
+            {tr('Request / Daftar Pembelian Obat PKK', 'PKK Medicine Purchase Request List')}
           </h1>
           <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">
-            Pengajuan pengadaan obat & alkes Klinik PKK terhubung langsung dengan sisa stok & status expired Master Obat PKK.
+            {tr(
+              'Pengajuan pengadaan obat & alkes Klinik PKK terhubung langsung dengan sisa stok & status expired Master Obat PKK.',
+              'PKK Clinic medicine & medical supply procurement requests linked directly to remaining stock & expiry status in Master PKK Medicines.'
+            )}
           </p>
         </div>
 
@@ -602,7 +691,7 @@ export const PkkPurchasePage: React.FC = () => {
           {/* Period Picker */}
           <div className="flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1.5 dark:border-neutral-700 dark:bg-neutral-800">
             <span className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
-              Periode:
+              {tr('Periode:', 'Period:')}
             </span>
             <select
               value={activeOrder?.id || ''}
@@ -611,7 +700,7 @@ export const PkkPurchasePage: React.FC = () => {
             >
               {orders.map((o) => (
                 <option key={o.id} value={o.id} className="dark:bg-neutral-900">
-                  {o.periodLabel} ({o.documentNo})
+                  {formatPeriodLong(o.period, language)} ({o.documentNo})
                 </option>
               ))}
             </select>
@@ -632,7 +721,7 @@ export const PkkPurchasePage: React.FC = () => {
               className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-700 transition hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
             >
               <CalendarPlus className="h-3.5 w-3.5 text-teal-600" />
-              Periode Baru
+              {tr('Periode Baru', 'New Period')}
             </button>
           )}
 
@@ -643,7 +732,7 @@ export const PkkPurchasePage: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
           >
             <FileSpreadsheet className="h-3.5 w-3.5" />
-            {exportingExcel ? 'Menyiapkan...' : 'Excel (.xlsx)'}
+            {exportingExcel ? tr('Menyiapkan...', 'Preparing...') : 'Excel (.xlsx)'}
           </button>
 
           <button
@@ -653,7 +742,7 @@ export const PkkPurchasePage: React.FC = () => {
             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold text-neutral-800 transition hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
           >
             <Download className="h-3.5 w-3.5 text-rose-600" />
-            {exportingPdf ? 'Mencetak...' : 'PDF Resmi'}
+            {exportingPdf ? tr('Mencetak...', 'Printing...') : tr('PDF Resmi', 'Official PDF')}
           </button>
 
           {canEditOperational && activeOrder && (
@@ -664,22 +753,25 @@ export const PkkPurchasePage: React.FC = () => {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-teal-700"
               >
                 <ClipboardCheck className="h-3.5 w-3.5" />
-                Validasi Request
+                {tr('Validasi Request', 'Validate Request')}
               </button>
 
               <button
                 type="button"
                 disabled={archivingDoc}
                 onClick={handleMoveToArchive}
-                title="Pindahkan salinan PDF resmi Request Obat PKK ke menu Document Archive (khusus Admin & Super Admin)"
+                title={tr(
+                  'Pindahkan salinan PDF resmi Request Obat PKK ke menu Document Archive (khusus Admin & Super Admin)',
+                  'Move official PKK Medicine Request PDF copy to Document Archive (Admin & Super Admin only)'
+                )}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-50"
               >
                 <FolderInput className="h-3.5 w-3.5" />
                 {archivingDoc
-                  ? 'Mengarsipkan...'
+                  ? tr('Mengarsipkan...', 'Archiving...')
                   : activeArchiveDoc
-                  ? 'Perbarui Arsip PDF'
-                  : 'Pindahkan ke Arsip'}
+                  ? tr('Perbarui Arsip PDF', 'Update PDF Archive')
+                  : tr('Pindahkan ke Arsip', 'Move to Archive')}
               </button>
             </>
           )}
@@ -690,54 +782,62 @@ export const PkkPurchasePage: React.FC = () => {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-            Dokumen Periode Aktif
+            {tr('Dokumen Periode Aktif', 'Active Period Document')}
           </div>
           <div className="mt-1.5 text-lg font-bold text-neutral-900 dark:text-neutral-100">
-            {activeOrder?.periodLabel || '-'}
+            {activeOrder ? formatPeriodLong(activeOrder.period, language) : '-'}
           </div>
           <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-            {activeOrder?.documentNo} · {activeOrder?.status}
+            {activeOrder?.documentNo} · {activeOrder ? getPurchaseStatusLabel(activeOrder.status) : '-'}
           </div>
         </div>
 
         <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-            Total Item & Qty Request
+            {tr('Total Item & Qty Request', 'Total Items & Request Qty')}
           </div>
           <div className="mt-1.5 text-lg font-bold text-teal-700 dark:text-teal-400">
-            {stats.itemCount} Item <span className="text-sm font-semibold text-neutral-500">· {stats.totalRequestUnits} Unit</span>
+            {stats.itemCount} {tr('Item', 'Items')}{' '}
+            <span className="text-sm font-semibold text-neutral-500">
+              · {stats.totalRequestUnits} {tr('Unit', 'Units')}
+            </span>
           </div>
           <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-            Stok akhir berjalan: {stats.totalStokAkhir} unit
+            {tr('Stok akhir berjalan:', 'Current closing stock:')} {stats.totalStokAkhir} {tr('unit', 'units')}
           </div>
         </div>
 
         <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-            Rekomendasi Stok Tersisa
+            {tr('Rekomendasi Stok Tersisa', 'Remaining-Stock Recommendations')}
           </div>
           <div className="mt-1.5 flex items-baseline gap-2">
             <span className="text-lg font-bold text-rose-600 dark:text-rose-400">
-              {recommendations.length} Item
+              {recommendations.length} {tr('Item', 'Items')}
             </span>
             <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
-              ({stats.urgentRecCount} habis/ED · {stats.unaddedCount} belum di form)
+              ({stats.urgentRecCount} {tr('habis/ED', 'empty/exp')} · {stats.unaddedCount}{' '}
+              {tr('belum di form', 'not yet added')})
             </span>
           </div>
           <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-            Analisis otomatis stok aktif, min. stok & ED &lt; 6 bln
+            {tr(
+              'Analisis otomatis stok aktif, min. stok & ED < 6 bln',
+              'Auto scan of active stock, min. stock & expiry < 6 mo'
+            )}
           </div>
         </div>
 
         <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-            Total Estimasi Stok
+            {tr('Total Estimasi Stok', 'Total Estimated Stock')}
           </div>
           <div className="mt-1.5 text-lg font-bold text-emerald-700 dark:text-emerald-400">
-            {stats.totalEstimasi} Unit
+            {stats.totalEstimasi} {tr('Unit', 'Units')}
           </div>
           <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-            Proyeksi stok akhir + request bulan {activeOrder?.periodLabel || '-'}
+            {tr('Proyeksi stok akhir + request bulan', 'Projected closing + request for')}{' '}
+            {activeOrder ? formatPeriodLong(activeOrder.period, language) : '-'}
           </div>
         </div>
       </div>
@@ -755,7 +855,7 @@ export const PkkPurchasePage: React.FC = () => {
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" />
-            Form Request & Rekomendasi Stok
+            {tr('Form Request & Rekomendasi Stok', 'Request Form & Stock Recommendations')}
           </button>
           <button
             type="button"
@@ -767,7 +867,7 @@ export const PkkPurchasePage: React.FC = () => {
             }`}
           >
             <FileText className="h-3.5 w-3.5" />
-            Pratinjau Dokumen Resmi & Lampiran
+            {tr('Pratinjau Dokumen Resmi & Lampiran', 'Official Document & Attachment Preview')}
           </button>
           <button
             type="button"
@@ -779,7 +879,7 @@ export const PkkPurchasePage: React.FC = () => {
             }`}
           >
             <History className="h-3.5 w-3.5" />
-            Riwayat Periode & Arsip Request ({orders.length})
+            {tr('Riwayat Periode & Arsip Request', 'Period History & Request Archive')} ({orders.length})
           </button>
         </div>
 
@@ -791,7 +891,7 @@ export const PkkPurchasePage: React.FC = () => {
               className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
             >
               <UserCheck className="h-3.5 w-3.5 text-teal-600" />
-              Pejabat TTD & Tanggal
+              {tr('Pejabat TTD & Tanggal', 'Signatories & Date')}
             </button>
             <button
               type="button"
@@ -799,17 +899,23 @@ export const PkkPurchasePage: React.FC = () => {
                 if (!user) return;
                 const count = syncPkkPurchaseStockFromMaster(activeOrder.id, user);
                 toast(
-                  'Stok Disinkronkan',
+                  tr('Stok Disinkronkan', 'Stock Synced'),
                   'success',
                   count > 0
-                    ? `${count} item diperbarui mengikuti stok layak pakai terbaru di Master Obat PKK.`
-                    : 'Seluruh stok akhir di formulir sudah sesuai Master Obat PKK.'
+                    ? tr(
+                        `${count} item diperbarui mengikuti stok layak pakai terbaru di Master Obat PKK.`,
+                        `${count} items updated based on latest usable stock in Master PKK Medicines.`
+                      )
+                    : tr(
+                        'Seluruh stok akhir di formulir sudah sesuai Master Obat PKK.',
+                        'All closing stocks in the form already match Master PKK Medicines.'
+                      )
                 );
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
             >
               <RefreshCw className="h-3.5 w-3.5 text-blue-600" />
-              Sinkron Stok Master PKK
+              {tr('Sinkron Stok Master PKK', 'Sync Master PKK Stock')}
             </button>
           </div>
         )}
@@ -828,19 +934,25 @@ export const PkkPurchasePage: React.FC = () => {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
-                      Rekomendasi Item Request Berdasarkan Sisa Stok & Expiry Obat PKK
+                      {tr(
+                        'Rekomendasi Item Request Berdasarkan Sisa Stok & Expiry Obat PKK',
+                        'Recommended Request Items Based on Remaining Stock & Expiry'
+                      )}
                     </h2>
                     <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
-                      {recommendations.length} Rekomendasi
+                      {recommendations.length} {tr('Rekomendasi', 'Recommendations')}
                     </span>
                     {unaddedRecommendations.length > 0 && (
                       <span className="rounded-md bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700 dark:bg-rose-900/50 dark:text-rose-200">
-                        {unaddedRecommendations.length} Belum Masuk Form
+                        {unaddedRecommendations.length} {tr('Belum Masuk Form', 'Not Yet in Form')}
                       </span>
                     )}
                   </div>
                   <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
-                    Sistem memindai Master Obat PKK & Logbook Pemakaian untuk menyarankan item habis (0), stok menipis (≤ Min. Stok), penggantian batch ED &lt; 6 bulan, dan item fast-moving.
+                    {tr(
+                      'Sistem memindai Master Obat PKK & Logbook Pemakaian untuk menyarankan item habis (0), stok menipis (≤ Min. Stok), penggantian batch ED < 6 bulan, dan item fast-moving.',
+                      'The system scans Master PKK Medicines & Usage Logbook to suggest out-of-stock (0), low-stock (≤ Min. Stock), expiring (< 6 mo) batch replacements, and fast-moving items.'
+                    )}
                   </p>
                 </div>
               </div>
@@ -853,7 +965,7 @@ export const PkkPurchasePage: React.FC = () => {
                     className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-amber-700"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Tambah Semua Belum Masuk ({unaddedRecommendations.length})
+                    {tr('Tambah Semua Belum Masuk', 'Add All Missing')} ({unaddedRecommendations.length})
                   </button>
                 )}
                 <button
@@ -861,7 +973,9 @@ export const PkkPurchasePage: React.FC = () => {
                   onClick={() => setRecOpen((v) => !v)}
                   className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
                 >
-                  {recOpen ? 'Sembunyikan Panel' : 'Tampilkan Rekomendasi'}
+                  {recOpen
+                    ? tr('Sembunyikan Panel', 'Hide Panel')
+                    : tr('Tampilkan Rekomendasi', 'Show Recommendations')}
                 </button>
               </div>
             </div>
@@ -872,22 +986,22 @@ export const PkkPurchasePage: React.FC = () => {
                   <div className="flex flex-wrap gap-1.5">
                     {(
                       [
-                        ['ALL', `Semua (${recommendations.length})`],
+                        ['ALL', `${tr('Semua', 'All')} (${recommendations.length})`],
                         [
                           'ZERO_STOCK',
-                          `Stok Habis / ED (${
+                          `${tr('Stok Habis / ED', 'Out of Stock / Exp')} (${
                             recommendations.filter((r) => r.reason === 'ZERO_STOCK').length
                           })`,
                         ],
                         [
                           'EXPIRY_REPLACEMENT',
-                          `Ganti ED < 6 Bln (${
+                          `${tr('Ganti ED < 6 Bln', 'Replace Exp < 6 Mo')} (${
                             recommendations.filter((r) => r.reason === 'EXPIRY_REPLACEMENT').length
                           })`,
                         ],
                         [
                           'LOW_STOCK',
-                          `Stok Menipis (${
+                          `${tr('Stok Menipis', 'Low Stock')} (${
                             recommendations.filter((r) => r.reason === 'LOW_STOCK').length
                           })`,
                         ],
@@ -920,7 +1034,7 @@ export const PkkPurchasePage: React.FC = () => {
                       type="text"
                       value={recSearch}
                       onChange={(e) => setRecSearch(e.target.value)}
-                      placeholder="Cari obat rekomendasi..."
+                      placeholder={tr('Cari obat rekomendasi...', 'Search recommended medicines...')}
                       className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-1.5 pr-3 pl-8 text-xs text-neutral-900 outline-none focus:border-amber-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
                     />
                   </div>
@@ -928,7 +1042,10 @@ export const PkkPurchasePage: React.FC = () => {
 
                 {filteredRecommendations.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-neutral-200 py-6 text-center text-xs text-neutral-500 dark:border-neutral-700">
-                    Tidak ada item rekomendasi pada filter ini — stok aman!
+                    {tr(
+                      'Tidak ada item rekomendasi pada filter ini — stok aman!',
+                      'No recommended items in this filter — stock is safe!'
+                    )}
                   </div>
                 ) : (
                   <div className="grid max-h-[340px] grid-cols-1 gap-2.5 overflow-y-auto pr-1 md:grid-cols-2 xl:grid-cols-3">
@@ -950,29 +1067,29 @@ export const PkkPurchasePage: React.FC = () => {
                                   {rec.namaBarang}
                                 </div>
                                 <div className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
-                                  Kode: {rec.codeObat} · Satuan: {rec.satuan}
+                                  {tr('Kode:', 'Code:')} {rec.codeObat} · {tr('Satuan:', 'UOM:')} {rec.satuan}
                                 </div>
                               </div>
                               <span
                                 className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${badge.bg} ${badge.border}`}
                               >
-                                {badge.label}
+                                {language === 'en' ? badge.labelEn : badge.labelId}
                               </span>
                             </div>
 
                             <p className="mt-2 text-[11px] leading-relaxed text-neutral-600 dark:text-neutral-300">
-                              {rec.detailTextId}
+                              {language === 'en' ? rec.detailTextEn : rec.detailTextId}
                             </p>
                           </div>
 
                           <div className="mt-3 flex items-center justify-between gap-2 border-t border-neutral-100 pt-2 dark:border-neutral-700/60">
                             <div className="flex items-center gap-1.5 text-[11px]">
                               <span className="font-semibold text-neutral-600 dark:text-neutral-400">
-                                Sisa: <strong className="text-rose-600">{rec.stokAkhir}</strong>
+                                {tr('Sisa:', 'Stock:')} <strong className="text-rose-600">{rec.stokAkhir}</strong>
                               </span>
                               <span className="text-neutral-400">·</span>
                               <label className="flex items-center gap-1 font-semibold text-neutral-700 dark:text-neutral-300">
-                                Saran:
+                                {tr('Saran:', 'Suggest:')}
                                 <input
                                   type="number"
                                   min={1}
@@ -1002,12 +1119,12 @@ export const PkkPurchasePage: React.FC = () => {
                                 {rec.alreadyInOrder ? (
                                   <>
                                     <CheckCircle2 className="h-3 w-3" />
-                                    Di Form ({rec.existingOrderQty}) · Update
+                                    {tr('Di Form', 'In Form')} ({rec.existingOrderQty}) · {tr('Update', 'Update')}
                                   </>
                                 ) : (
                                   <>
                                     <Plus className="h-3 w-3" />
-                                    Tambah
+                                    {tr('Tambah', 'Add')}
                                   </>
                                 )}
                               </button>
@@ -1032,13 +1149,16 @@ export const PkkPurchasePage: React.FC = () => {
                     type="text"
                     value={tableSearch}
                     onChange={(e) => setTableSearch(e.target.value)}
-                    placeholder="Cari nama barang, satuan, keterangan..."
+                    placeholder={tr(
+                      'Cari nama barang, satuan, keterangan...',
+                      'Search item name, UOM, remarks...'
+                    )}
                     className="w-full rounded-lg border border-neutral-200 bg-neutral-50 py-2 pr-3 pl-9 text-xs text-neutral-900 outline-none focus:border-teal-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
                   />
                 </div>
                 <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Menampilkan <strong>{filteredRows.length}</strong> dari{' '}
-                  <strong>{activeOrder.rows.length}</strong> baris pengajuan
+                  {tr('Menampilkan', 'Showing')} <strong>{filteredRows.length}</strong> {tr('dari', 'of')}{' '}
+                  <strong>{activeOrder.rows.length}</strong> {tr('baris pengajuan', 'request rows')}
                 </div>
               </div>
 
@@ -1050,7 +1170,7 @@ export const PkkPurchasePage: React.FC = () => {
                     className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Tambah Item Request
+                    {tr('Tambah Item Request', 'Add Request Item')}
                   </button>
                 )}
               </div>
@@ -1061,13 +1181,15 @@ export const PkkPurchasePage: React.FC = () => {
                 <thead>
                   <tr className="border-b border-neutral-200 bg-neutral-50 text-[11px] font-bold uppercase tracking-wider text-neutral-600 dark:border-neutral-800 dark:bg-neutral-800/60 dark:text-neutral-300">
                     <th className="w-12 px-3 py-3 text-center">No</th>
-                    <th className="min-w-[210px] px-3 py-3">Nama Barang & Fungsi Lampiran</th>
-                    <th className="w-24 px-3 py-3 text-center">Satuan</th>
-                    <th className="w-28 px-3 py-3 text-center">Stok Akhir</th>
+                    <th className="min-w-[210px] px-3 py-3">
+                      {tr('Nama Barang & Fungsi Lampiran', 'Item Name & Clinical Function')}
+                    </th>
+                    <th className="w-24 px-3 py-3 text-center">{tr('Satuan', 'UOM')}</th>
+                    <th className="w-28 px-3 py-3 text-center">{tr('Stok Akhir', 'Closing Stock')}</th>
                     <th className="w-28 px-3 py-3 text-center">Request</th>
-                    <th className="w-32 px-3 py-3 text-center">Total Estimasi Stok</th>
-                    <th className="min-w-[200px] px-3 py-3">Keterangan</th>
-                    {canEditOperational && <th className="w-24 px-3 py-3 text-center">Aksi</th>}
+                    <th className="w-32 px-3 py-3 text-center">{tr('Total Estimasi Stok', 'Total Est. Stock')}</th>
+                    <th className="min-w-[200px] px-3 py-3">{tr('Keterangan', 'Remarks')}</th>
+                    {canEditOperational && <th className="w-24 px-3 py-3 text-center">{tr('Aksi', 'Actions')}</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
@@ -1077,7 +1199,10 @@ export const PkkPurchasePage: React.FC = () => {
                         colSpan={canEditOperational ? 8 : 7}
                         className="px-4 py-10 text-center text-xs text-neutral-500"
                       >
-                        Belum ada item di daftar pembelian ini. Gunakan panel Rekomendasi di atas atau klik &quot;Tambah Item Request&quot;.
+                        {tr(
+                          'Belum ada item di daftar pembelian ini. Gunakan panel Rekomendasi di atas atau klik "Tambah Item Request".',
+                          'No items in this purchase list yet. Use the Recommendations panel above or click "Add Request Item".'
+                        )}
                       </td>
                     </tr>
                   ) : (
@@ -1104,7 +1229,7 @@ export const PkkPurchasePage: React.FC = () => {
                             </div>
                             {row.lampiranFungsi && (
                               <div className="mt-0.5 line-clamp-1 text-[11px] text-neutral-500 dark:text-neutral-400">
-                                Lampiran: {row.lampiranFungsi}
+                                {tr('Lampiran:', 'Attachment:')} {row.lampiranFungsi}
                               </div>
                             )}
                           </td>
@@ -1172,7 +1297,7 @@ export const PkkPurchasePage: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => openEditRowModal(row)}
-                                  title="Edit detail & lampiran fungsi"
+                                  title={tr('Edit detail & lampiran fungsi', 'Edit details & clinical attachment')}
                                   className="rounded-md p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-teal-700 dark:hover:bg-neutral-800"
                                 >
                                   <Edit3 className="h-3.5 w-3.5" />
@@ -1182,9 +1307,16 @@ export const PkkPurchasePage: React.FC = () => {
                                   onClick={() => {
                                     if (!user) return;
                                     deletePkkPurchaseRow(activeOrder.id, row.id, user);
-                                    toast('Item Dihapus', 'info', `${row.namaBarang} dihapus dari daftar request.`);
+                                    toast(
+                                      tr('Item Dihapus', 'Item Deleted'),
+                                      'info',
+                                      tr(
+                                        `${row.namaBarang} dihapus dari daftar request.`,
+                                        `${row.namaBarang} removed from request list.`
+                                      )
+                                    );
                                   }}
-                                  title="Hapus baris"
+                                  title={tr('Hapus baris', 'Delete row')}
                                   className="rounded-md p-1.5 text-neutral-500 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
@@ -1201,7 +1333,10 @@ export const PkkPurchasePage: React.FC = () => {
                   <tfoot>
                     <tr className="border-t-2 border-neutral-200 bg-neutral-50 font-bold text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800/70 dark:text-neutral-100">
                       <td colSpan={3} className="px-3 py-3 text-right">
-                        TOTAL KESELURUHAN ({activeOrder.rows.length} ITEM)
+                        {tr(
+                          `TOTAL KESELURUHAN (${activeOrder.rows.length} ITEM)`,
+                          `GRAND TOTAL (${activeOrder.rows.length} ITEMS)`
+                        )}
                       </td>
                       <td className="px-3 py-3 text-center">{stats.totalStokAkhir}</td>
                       <td className="px-3 py-3 text-center text-amber-700 dark:text-amber-300">
@@ -1211,7 +1346,7 @@ export const PkkPurchasePage: React.FC = () => {
                         {stats.totalEstimasi}
                       </td>
                       <td colSpan={canEditOperational ? 2 : 1} className="px-3 py-3 text-[11px] font-normal text-neutral-500">
-                        Pejabat TTD: {activeOrder.approverName} · {activeOrder.doctorName} ·{' '}
+                        {tr('Pejabat TTD:', 'Signatories:')} {activeOrder.approverName} · {activeOrder.doctorName} ·{' '}
                         {activeOrder.paramedicName}
                       </td>
                     </tr>
@@ -1228,7 +1363,11 @@ export const PkkPurchasePage: React.FC = () => {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs dark:border-neutral-800 dark:bg-neutral-900">
             <div className="text-neutral-600 dark:text-neutral-300">
-              Pratinjau resmi formulir <strong>{activeOrder.documentNo}</strong> beserta halaman <strong>Lampiran Fungsi Obat</strong> siap ekspor ke PDF / Excel.
+              {tr('Pratinjau resmi formulir', 'Official form preview')}{' '}
+              <strong>{activeOrder.documentNo}</strong>{' '}
+              {tr('beserta halaman', 'with')}{' '}
+              <strong>{tr('Lampiran Fungsi Obat', 'Medicine Function Attachment')}</strong>{' '}
+              {tr('siap ekspor ke PDF / Excel.', 'ready to export to PDF / Excel.')}
             </div>
             <div className="flex flex-wrap gap-2">
               {canEditOperational && (
@@ -1238,7 +1377,7 @@ export const PkkPurchasePage: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 font-semibold text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
                 >
                   <Edit3 className="h-3.5 w-3.5" />
-                  Ubah Tanggal / Nama TTD
+                  {tr('Ubah Tanggal / Nama TTD', 'Edit Date / Signatories')}
                 </button>
               )}
               <button
@@ -1247,7 +1386,7 @@ export const PkkPurchasePage: React.FC = () => {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-1.5 font-semibold text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-900"
               >
                 <Download className="h-3.5 w-3.5" />
-                Unduh PDF Resmi
+                {tr('Unduh PDF Resmi', 'Download Official PDF')}
               </button>
             </div>
           </div>
@@ -1265,10 +1404,13 @@ export const PkkPurchasePage: React.FC = () => {
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
-                  Daftar Periode Request Obat PKK
+                  {tr('Daftar Periode Request Obat PKK', 'PKK Medicine Request Period List')}
                 </h3>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Klik periode untuk membuka formulir atau duplikasi ke bulan berikutnya.
+                  {tr(
+                    'Klik periode untuk membuka formulir atau duplikasi ke bulan berikutnya.',
+                    'Click a period to open its form or duplicate to next month.'
+                  )}
                 </p>
               </div>
               {canEditOperational && (
@@ -1278,7 +1420,7 @@ export const PkkPurchasePage: React.FC = () => {
                   className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Buat Periode
+                  {tr('Buat Periode', 'Create Period')}
                 </button>
               )}
             </div>
@@ -1300,24 +1442,24 @@ export const PkkPurchasePage: React.FC = () => {
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
-                            {ord.periodLabel}
+                            {formatPeriodLong(ord.period, language)}
                           </span>
                           <span
                             className={`rounded border px-1.5 py-0.5 text-[10px] font-bold uppercase ${
                               STATUS_BADGE[ord.status]
                             }`}
                           >
-                            {ord.status}
+                            {getPurchaseStatusLabel(ord.status)}
                           </span>
                         </div>
                         <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                          {ord.documentNo} · {ord.rows.length} item · Total Request:{' '}
-                          <strong>{reqUnits}</strong> unit
+                          {ord.documentNo} · {ord.rows.length} {tr('item', 'items')} ·{' '}
+                          {tr('Total Request:', 'Total Request:')} <strong>{reqUnits}</strong> {tr('unit', 'units')}
                         </div>
                         {ord.validatedByName && (
                           <div className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-400">
-                            Divalidasi: {ord.validatedByName} (
-                            {formatDateTimeIndo(ord.validatedAt || ord.updatedAt, 'id')})
+                            {tr('Divalidasi:', 'Validated:')} {ord.validatedByName} (
+                            {formatDateTimeIndo(ord.validatedAt || ord.updatedAt, language)})
                           </div>
                         )}
                       </div>
@@ -1331,7 +1473,7 @@ export const PkkPurchasePage: React.FC = () => {
                           }}
                           className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
                         >
-                          Buka
+                          {tr('Buka', 'Open')}
                         </button>
                         {canEditOperational && (
                           <button
@@ -1344,7 +1486,7 @@ export const PkkPurchasePage: React.FC = () => {
                               });
                               setNewPeriodOpen(true);
                             }}
-                            title="Salin ke bulan berikutnya"
+                            title={tr('Salin ke bulan berikutnya', 'Copy to next month')}
                             className="rounded-lg border border-neutral-300 bg-white p-1.5 text-neutral-600 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
                           >
                             <Copy className="h-3.5 w-3.5" />
@@ -1357,12 +1499,16 @@ export const PkkPurchasePage: React.FC = () => {
                               if (!user) return;
                               const res = deletePkkPurchasePeriod(ord.id, user);
                               if (!res.ok) {
-                                toast('Tidak Dapat Menghapus', 'warning', res.error || '');
+                                toast(tr('Tidak Dapat Menghapus', 'Cannot Delete'), 'warning', res.error || '');
                               } else {
-                                toast('Periode Dihapus', 'info', `${ord.documentNo} telah dihapus.`);
+                                toast(
+                                  tr('Periode Dihapus', 'Period Deleted'),
+                                  'info',
+                                  tr(`${ord.documentNo} telah dihapus.`, `${ord.documentNo} has been deleted.`)
+                                );
                               }
                             }}
-                            title="Hapus periode"
+                            title={tr('Hapus periode', 'Delete period')}
                             className="rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -1381,10 +1527,13 @@ export const PkkPurchasePage: React.FC = () => {
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
-                  Arsip Dokumen Request Obat PKK
+                  {tr('Arsip Dokumen Request Obat PKK', 'Archived PKK Medicine Requests')}
                 </h3>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Pemindahan dilakukan manual oleh Admin / Super Admin atau upload scan TTD basah.
+                  {tr(
+                    'Pemindahan dilakukan manual oleh Admin / Super Admin atau upload scan TTD basah.',
+                    'Moved manually by Admin / Super Admin or via wet-signed scan upload.'
+                  )}
                 </p>
               </div>
               {canEditOperational && (
@@ -1394,7 +1543,7 @@ export const PkkPurchasePage: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
                 >
                   <Upload className="h-3.5 w-3.5" />
-                  Upload Scan PDF
+                  {tr('Upload Scan PDF', 'Upload Scanned PDF')}
                 </button>
               )}
             </div>
@@ -1403,10 +1552,16 @@ export const PkkPurchasePage: React.FC = () => {
               <div className="rounded-xl border border-dashed border-neutral-200 py-10 text-center dark:border-neutral-700">
                 <Paperclip className="mx-auto h-7 w-7 text-neutral-400" />
                 <p className="mt-2 text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  Belum ada dokumen Request Obat PKK yang dipindahkan ke Arsip.
+                  {tr(
+                    'Belum ada dokumen Request Obat PKK yang dipindahkan ke Arsip.',
+                    'No PKK Medicine Request documents moved to Archive yet.'
+                  )}
                 </p>
                 <p className="mt-1 text-[11px] text-neutral-500">
-                  Klik tombol &quot;Pindahkan ke Arsip&quot; di kanan atas setelah request selesai diperiksa.
+                  {tr(
+                    'Klik tombol "Pindahkan ke Arsip" di kanan atas setelah request selesai diperiksa.',
+                    'Click "Move to Archive" at top right once the request is verified.'
+                  )}
                 </p>
               </div>
             ) : (
@@ -1434,7 +1589,7 @@ export const PkkPurchasePage: React.FC = () => {
                         type="button"
                         onClick={() => setPreviewDoc(doc)}
                         className="rounded-md p-1.5 text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                        title="Lihat pratinjau"
+                        title={tr('Lihat pratinjau', 'Preview document')}
                       >
                         <Eye className="h-4 w-4" />
                       </button>
@@ -1442,7 +1597,7 @@ export const PkkPurchasePage: React.FC = () => {
                         type="button"
                         onClick={() => downloadSystemDocument(doc)}
                         className="rounded-md p-1.5 text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                        title="Unduh berkas"
+                        title={tr('Unduh berkas', 'Download file')}
                       >
                         <Download className="h-4 w-4" />
                       </button>
@@ -1452,10 +1607,14 @@ export const PkkPurchasePage: React.FC = () => {
                           onClick={() => {
                             if (!user) return;
                             deleteDocument(doc.id, user);
-                            toast('Arsip Dihapus', 'info', `${doc.title} dihapus dari arsip.`);
+                            toast(
+                              tr('Arsip Dihapus', 'Archive Deleted'),
+                              'info',
+                              tr(`${doc.title} dihapus dari arsip.`, `${doc.title} removed from archive.`)
+                            );
                           }}
                           className="rounded-md p-1.5 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                          title="Hapus arsip"
+                          title={tr('Hapus arsip', 'Delete archive')}
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -1475,7 +1634,7 @@ export const PkkPurchasePage: React.FC = () => {
           <div className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-6 shadow-xl dark:border-neutral-800 dark:bg-neutral-900">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-bold text-neutral-900 dark:text-neutral-100">
-                Buat Periode Request Obat PKK Baru
+                {tr('Buat Periode Request Obat PKK Baru', 'Create New PKK Medicine Request Period')}
               </h3>
               <button
                 type="button"
@@ -1488,7 +1647,7 @@ export const PkkPurchasePage: React.FC = () => {
             <form onSubmit={handleCreatePeriod} className="space-y-4">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  Periode Bulan (YYYY-MM)
+                  {tr('Periode Bulan (YYYY-MM)', 'Month Period (YYYY-MM)')}
                 </label>
                 <input
                   type="month"
@@ -1498,9 +1657,9 @@ export const PkkPurchasePage: React.FC = () => {
                   className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
                 />
                 <p className="mt-1 text-[11px] text-neutral-500">
-                  Label dokumen: PERIODE BULAN{' '}
+                  {tr('Label dokumen: PERIODE BULAN', 'Document label: PERIOD')}{' '}
                   {(/^\d{4}-\d{2}$/.test(newPeriodForm.period)
-                    ? formatPeriodLong(newPeriodForm.period, 'id')
+                    ? formatPeriodLong(newPeriodForm.period, language)
                     : '-'
                   ).toUpperCase()}
                 </p>
@@ -1508,7 +1667,7 @@ export const PkkPurchasePage: React.FC = () => {
 
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  Metode Pengisian Awal
+                  {tr('Metode Pengisian Awal', 'Initial Fill Method')}
                 </label>
                 <div className="space-y-2 text-xs">
                   <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-neutral-200 p-2.5 dark:border-neutral-700">
@@ -1523,10 +1682,16 @@ export const PkkPurchasePage: React.FC = () => {
                     />
                     <div>
                       <div className="font-semibold text-neutral-900 dark:text-neutral-100">
-                        Isi Otomatis dari Rekomendasi Sisa Stok & ED
+                        {tr(
+                          'Isi Otomatis dari Rekomendasi Sisa Stok & ED',
+                          'Auto-Fill from Remaining Stock & Expiry Recommendations'
+                        )}
                       </div>
                       <div className="text-[11px] text-neutral-500">
-                        Otomatis memasukkan item habis, menipis, & ED &lt; 6 bln beserta saran Qty.
+                        {tr(
+                          'Otomatis memasukkan item habis, menipis, & ED < 6 bln beserta saran Qty.',
+                          'Automatically includes empty, low-stock & expiring (< 6 mo) items with suggested qty.'
+                        )}
                       </div>
                     </div>
                   </label>
@@ -1541,10 +1706,16 @@ export const PkkPurchasePage: React.FC = () => {
                     />
                     <div className="flex-1">
                       <div className="font-semibold text-neutral-900 dark:text-neutral-100">
-                        Salin Daftar Item dari Periode Sebelumnya
+                        {tr(
+                          'Salin Daftar Item dari Periode Sebelumnya',
+                          'Copy Item List from Previous Period'
+                        )}
                       </div>
                       <div className="text-[11px] text-neutral-500">
-                        Menyalin item lalu menyinkronkan Stok Akhir terbaru dari Master PKK.
+                        {tr(
+                          'Menyalin item lalu menyinkronkan Stok Akhir terbaru dari Master PKK.',
+                          'Copies items and syncs latest Closing Stock from Master PKK.'
+                        )}
                       </div>
                       {newPeriodForm.sourceMode === 'COPY_PREV' && (
                         <select
@@ -1556,7 +1727,7 @@ export const PkkPurchasePage: React.FC = () => {
                         >
                           {orders.map((o) => (
                             <option key={o.id} value={o.id}>
-                              {o.periodLabel} ({o.rows.length} item)
+                              {formatPeriodLong(o.period, language)} ({o.rows.length} {tr('item', 'items')})
                             </option>
                           ))}
                         </select>
@@ -1574,7 +1745,7 @@ export const PkkPurchasePage: React.FC = () => {
                     />
                     <div>
                       <div className="font-semibold text-neutral-900 dark:text-neutral-100">
-                        Formulir Kosong (Input Manual)
+                        {tr('Formulir Kosong (Input Manual)', 'Blank Form (Manual Entry)')}
                       </div>
                     </div>
                   </label>
@@ -1587,13 +1758,13 @@ export const PkkPurchasePage: React.FC = () => {
                   onClick={() => setNewPeriodOpen(false)}
                   className="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:text-neutral-300"
                 >
-                  Batal
+                  {tr('Batal', 'Cancel')}
                 </button>
                 <button
                   type="submit"
                   className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
                 >
-                  Buat Dokumen Periode
+                  {tr('Buat Dokumen Periode', 'Create Period Document')}
                 </button>
               </div>
             </form>
@@ -1607,7 +1778,9 @@ export const PkkPurchasePage: React.FC = () => {
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-neutral-200 bg-white p-6 shadow-xl dark:border-neutral-800 dark:bg-neutral-900">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-bold text-neutral-900 dark:text-neutral-100">
-                {editingRowId ? 'Edit Item Request Obat / Alkes PKK' : 'Tambah Item Request Obat PKK'}
+                {editingRowId
+                  ? tr('Edit Item Request Obat / Alkes PKK', 'Edit PKK Medicine / Supply Request Item')
+                  : tr('Tambah Item Request Obat PKK', 'Add PKK Medicine Request Item')}
               </h3>
               <button
                 type="button"
@@ -1620,17 +1793,22 @@ export const PkkPurchasePage: React.FC = () => {
             <form onSubmit={handleSaveRowModal} className="space-y-3.5">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  Pilih dari Master Obat PKK (Opsional — isi otomatis)
+                  {tr(
+                    'Pilih dari Master Obat PKK (Opsional — isi otomatis)',
+                    'Select from Master PKK Medicines (Optional — auto-fill)'
+                  )}
                 </label>
                 <select
                   value={rowForm.medicineId}
                   onChange={(e) => handleSelectMasterMedInModal(e.target.value)}
                   className="w-full rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-xs text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
                 >
-                  <option value="">-- Input Manual / Pilih Obat Master --</option>
+                  <option value="">
+                    {tr('-- Input Manual / Pilih Obat Master --', '-- Manual Input / Select Master Medicine --')}
+                  </option>
                   {activeMedicinesMaster.map((m) => (
                     <option key={m.id} value={m.id}>
-                      [{m.codeObat}] {m.namaObat} — Sisa {m.currentStock} {m.uom}
+                      [{m.codeObat}] {m.namaObat} — {tr('Sisa', 'Stock')} {m.currentStock} {m.uom}
                     </option>
                   ))}
                 </select>
@@ -1639,7 +1817,7 @@ export const PkkPurchasePage: React.FC = () => {
               <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                    Nama Barang / Obat / Alkes *
+                    {tr('Nama Barang / Obat / Alkes *', 'Item / Medicine / Supply Name *')}
                   </label>
                   <input
                     type="text"
@@ -1652,16 +1830,16 @@ export const PkkPurchasePage: React.FC = () => {
                         namaBarang: val,
                         lampiranFungsi: editingRowId
                           ? p.lampiranFungsi
-                          : resolvePkkFunctionDescription(val),
+                          : resolvePkkFunctionDescription(val, language),
                       }));
                     }}
-                    placeholder="Contoh: CATAFLAM 50 mg"
+                    placeholder={tr('Contoh: CATAFLAM 50 mg', 'e.g., CATAFLAM 50 mg')}
                     className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                    Satuan *
+                    {tr('Satuan *', 'UOM *')}
                   </label>
                   <input
                     type="text"
@@ -1677,7 +1855,7 @@ export const PkkPurchasePage: React.FC = () => {
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                    Stok Akhir
+                    {tr('Stok Akhir', 'Closing Stock')}
                   </label>
                   <input
                     type="number"
@@ -1691,7 +1869,7 @@ export const PkkPurchasePage: React.FC = () => {
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                    Qty Request *
+                    {tr('Qty Request *', 'Request Qty *')}
                   </label>
                   <input
                     type="number"
@@ -1706,7 +1884,7 @@ export const PkkPurchasePage: React.FC = () => {
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                    Estimasi Stok
+                    {tr('Estimasi Stok', 'Est. Stock')}
                   </label>
                   <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-center text-xs font-bold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
                     {rowForm.stokAkhir + rowForm.requestQty}
@@ -1716,26 +1894,35 @@ export const PkkPurchasePage: React.FC = () => {
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  Keterangan
+                  {tr('Keterangan', 'Remarks')}
                 </label>
                 <input
                   type="text"
                   value={rowForm.keterangan}
                   onChange={(e) => setRowForm((p) => ({ ...p, keterangan: e.target.value }))}
-                  placeholder="Untuk stok bulanan obat PKK / Untuk stok P3K PKK dan Departemen"
+                  placeholder={tr(
+                    'Untuk stok bulanan obat PKK / Untuk stok P3K PKK dan Departemen',
+                    'For monthly PKK medicine stock / For PKK clinic & dept first aid'
+                  )}
                   className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  Lampiran (Penjelasan Fungsi Klinis / Medis)
+                  {tr(
+                    'Lampiran (Penjelasan Fungsi Klinis / Medis)',
+                    'Attachment (Clinical / Medical Function Description)'
+                  )}
                 </label>
                 <textarea
                   rows={3}
                   value={rowForm.lampiranFungsi}
                   onChange={(e) => setRowForm((p) => ({ ...p, lampiranFungsi: e.target.value }))}
-                  placeholder="Penjelasan indikasi/kegunaan obat atau alat medis untuk lampiran formulir..."
+                  placeholder={tr(
+                    'Penjelasan indikasi/kegunaan obat atau alat medis untuk lampiran formulir...',
+                    'Clinical indication or usage explanation for form attachment...'
+                  )}
                   className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-900 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100"
                 />
               </div>
@@ -1746,13 +1933,15 @@ export const PkkPurchasePage: React.FC = () => {
                   onClick={() => setRowModalOpen(false)}
                   className="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-semibold text-neutral-700 dark:border-neutral-700 dark:text-neutral-300"
                 >
-                  Batal
+                  {tr('Batal', 'Cancel')}
                 </button>
                 <button
                   type="submit"
                   className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
                 >
-                  {editingRowId ? 'Simpan Perubahan' : 'Tambahkan ke Daftar'}
+                  {editingRowId
+                    ? tr('Simpan Perubahan', 'Save Changes')
+                    : tr('Tambahkan ke Daftar', 'Add to List')}
                 </button>
               </div>
             </form>
@@ -1766,7 +1955,10 @@ export const PkkPurchasePage: React.FC = () => {
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-neutral-200 bg-white p-6 shadow-xl dark:border-neutral-800 dark:bg-neutral-900">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-bold text-neutral-900 dark:text-neutral-100">
-                Pengaturan Tanggal & Pejabat TTD Request Obat PKK
+                {tr(
+                  'Pengaturan Tanggal & Pejabat TTD Request Obat PKK',
+                  'PKK Medicine Request Date & Signatory Settings'
+                )}
               </h3>
               <button
                 type="button"
@@ -1779,7 +1971,9 @@ export const PkkPurchasePage: React.FC = () => {
             <form onSubmit={handleSaveMeta} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold">Nomor Dokumen</label>
+                  <label className="mb-1 block text-xs font-semibold">
+                    {tr('Nomor Dokumen', 'Document Number')}
+                  </label>
                   <input
                     type="text"
                     required
@@ -1789,7 +1983,9 @@ export const PkkPurchasePage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold">Tempat & Tanggal TTD</label>
+                  <label className="mb-1 block text-xs font-semibold">
+                    {tr('Tempat & Tanggal TTD', 'Place & Signature Date')}
+                  </label>
                   <input
                     type="text"
                     required
@@ -1802,7 +1998,9 @@ export const PkkPurchasePage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold">Nama Menyetujui</label>
+                  <label className="mb-1 block text-xs font-semibold">
+                    {tr('Nama Menyetujui', 'Approver Name')}
+                  </label>
                   <input
                     type="text"
                     required
@@ -1812,7 +2010,9 @@ export const PkkPurchasePage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold">Jabatan Menyetujui</label>
+                  <label className="mb-1 block text-xs font-semibold">
+                    {tr('Jabatan Menyetujui', 'Approver Title')}
+                  </label>
                   <input
                     type="text"
                     required
@@ -1825,7 +2025,9 @@ export const PkkPurchasePage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold">Nama Dokter (Mengetahui 1)</label>
+                  <label className="mb-1 block text-xs font-semibold">
+                    {tr('Nama Dokter (Mengetahui 1)', 'Doctor Name (Acknowledged 1)')}
+                  </label>
                   <input
                     type="text"
                     required
@@ -1835,7 +2037,9 @@ export const PkkPurchasePage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold">Jabatan Dokter</label>
+                  <label className="mb-1 block text-xs font-semibold">
+                    {tr('Jabatan Dokter', 'Doctor Title')}
+                  </label>
                   <input
                     type="text"
                     required
@@ -1848,7 +2052,9 @@ export const PkkPurchasePage: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold">Nama Paramedis / GL (Mengetahui 2)</label>
+                  <label className="mb-1 block text-xs font-semibold">
+                    {tr('Nama Paramedis / GL (Mengetahui 2)', 'Paramedic / GL Name (Acknowledged 2)')}
+                  </label>
                   <input
                     type="text"
                     required
@@ -1858,7 +2064,9 @@ export const PkkPurchasePage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold">Jabatan Paramedis / GL</label>
+                  <label className="mb-1 block text-xs font-semibold">
+                    {tr('Jabatan Paramedis / GL', 'Paramedic / GL Title')}
+                  </label>
                   <input
                     type="text"
                     required
@@ -1870,7 +2078,9 @@ export const PkkPurchasePage: React.FC = () => {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold">Catatan Internal Dokumen</label>
+                <label className="mb-1 block text-xs font-semibold">
+                  {tr('Catatan Internal Dokumen', 'Internal Document Notes')}
+                </label>
                 <textarea
                   rows={2}
                   value={metaForm.note}
@@ -1885,13 +2095,13 @@ export const PkkPurchasePage: React.FC = () => {
                   onClick={() => setMetaModalOpen(false)}
                   className="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-semibold dark:border-neutral-700"
                 >
-                  Batal
+                  {tr('Batal', 'Cancel')}
                 </button>
                 <button
                   type="submit"
                   className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
                 >
-                  Simpan Pengaturan
+                  {tr('Simpan Pengaturan', 'Save Settings')}
                 </button>
               </div>
             </form>
@@ -1905,7 +2115,7 @@ export const PkkPurchasePage: React.FC = () => {
           <div className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-6 shadow-xl dark:border-neutral-800 dark:bg-neutral-900">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-bold text-neutral-900 dark:text-neutral-100">
-                Validasi Request Obat PKK
+                {tr('Validasi Request Obat PKK', 'Validate PKK Medicine Request')}
               </h3>
               <button
                 type="button"
@@ -1920,26 +2130,48 @@ export const PkkPurchasePage: React.FC = () => {
                 <div className="flex items-start gap-2">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                   <div>
-                    Validasi akan mengonfirmasi status dokumen <strong>{activeOrder.documentNo}</strong> ({activeOrder.rows.length} item · {stats.totalRequestUnits} unit). Pemindahan ke <strong>Arsip Dokumen</strong> tetap dilakukan secara manual oleh Admin / Super Admin melalui tombol <strong>&quot;Pindahkan ke Arsip&quot;</strong>.
+                    {tr(
+                      'Validasi akan mengonfirmasi status dokumen',
+                      'Validation will confirm document status'
+                    )}{' '}
+                    <strong>{activeOrder.documentNo}</strong> ({activeOrder.rows.length}{' '}
+                    {tr('item', 'items')} · {stats.totalRequestUnits} {tr('unit', 'units')}).{' '}
+                    {tr('Pemindahan ke', 'Moving to')}{' '}
+                    <strong>{tr('Arsip Dokumen', 'Document Archive')}</strong>{' '}
+                    {tr(
+                      'tetap dilakukan secara manual oleh Admin / Super Admin melalui tombol',
+                      'remains a manual action for Admin / Super Admin via the button'
+                    )}{' '}
+                    <strong>&quot;{tr('Pindahkan ke Arsip', 'Move to Archive')}&quot;</strong>.
                   </div>
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold">Status Request</label>
+                <label className="mb-1 block text-xs font-semibold">
+                  {tr('Status Request', 'Request Status')}
+                </label>
                 <select
                   value={validateStatus}
                   onChange={(e) => setValidateStatus(e.target.value as PkkPurchaseStatus)}
                   className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-xs font-semibold dark:border-neutral-700 dark:bg-neutral-800"
                 >
-                  <option value="DRAFT">DRAFT (Masih Penyusunan)</option>
-                  <option value="TERVALIDASI">TERVALIDASI (Siap Pengajuan / Pembelian)</option>
-                  <option value="SELESAI">SELESAI (Pengadaan Sudah Selesai / Diterima)</option>
+                  <option value="DRAFT">
+                    {tr('DRAFT (Masih Penyusunan)', 'DRAFT (In Preparation)')}
+                  </option>
+                  <option value="TERVALIDASI">
+                    {tr('TERVALIDASI (Siap Pengajuan / Pembelian)', 'VALIDATED (Ready for Submission / Purchase)')}
+                  </option>
+                  <option value="SELESAI">
+                    {tr('SELESAI (Pengadaan Sudah Selesai / Diterima)', 'COMPLETED (Procurement Completed / Received)')}
+                  </option>
                 </select>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold">Catatan Validasi</label>
+                <label className="mb-1 block text-xs font-semibold">
+                  {tr('Catatan Validasi', 'Validation Notes')}
+                </label>
                 <textarea
                   rows={3}
                   value={validateNote}
@@ -1954,13 +2186,13 @@ export const PkkPurchasePage: React.FC = () => {
                   onClick={() => setValidateModalOpen(false)}
                   className="rounded-lg border border-neutral-300 px-4 py-2 text-xs font-semibold dark:border-neutral-700"
                 >
-                  Batal
+                  {tr('Batal', 'Cancel')}
                 </button>
                 <button
                   type="submit"
                   className="rounded-lg bg-teal-600 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-700"
                 >
-                  Simpan Status Validasi
+                  {tr('Simpan Status Validasi', 'Save Validation Status')}
                 </button>
               </div>
             </form>

@@ -567,27 +567,84 @@ export function buildExecutiveCsv(
     lang === 'en' ? 'Detail / Notes' : 'Keterangan',
   ]);
 
+  const isEn = lang === 'en';
   rows.push([
-    'Scope',
-    lang === 'en' ? 'Evaluation Period' : 'Periode Evaluasi',
-    lang === 'en' ? m.horizonMeta.labelEn : m.horizonMeta.labelId,
+    isEn ? 'Scope' : 'Cakupan',
+    isEn ? 'Evaluation Period' : 'Periode Evaluasi',
+    isEn ? m.horizonMeta.labelEn : m.horizonMeta.labelId,
     `${filters.supplyScope} | ${filters.sectionScope}`,
   ]);
-  rows.push(['KPI', 'Active Catalog Items', m.totalItems, `Office: ${m.officeCount}, Overhead: ${m.overheadCount}`]);
-  rows.push(['KPI', 'Healthy Stock Rate (%)', `${m.healthyPct}%`, `Healthy: ${m.healthyItems}, Critical: ${m.criticalItems}, Out of Stock: ${m.outOfStockItems}`]);
-  rows.push(['KPI', 'Total Units In Stock', m.totalUnitsInStock, `${m.totalCabinets} storage locations`]);
-  rows.push(['KPI', 'Transactions (TERIMA / PAKAI)', m.txCount, `Received: +${m.totalTerima}, Used: -${m.totalPakai}`]);
-  rows.push(['KPI', `GA Rolling Forecast (${m.activeForecastMonth})`, m.forecastActiveMonthUnits, `${m.forecastActiveMonthFilled} items filled, ${m.zeroRmStockCount} zero R/M stock`]);
-  rows.push(['KPI', 'Overhead Inventory Assets', m.assetsTotal, `Good: ${m.assetsBagus}, Damaged: ${m.assetsRusak} (${m.assetsHealthPct}%)`]);
-  rows.push(['KPI', 'HR Employee Requests', m.requestsTotal, `Approved: ${m.requestsApproved}, Pending: ${m.requestsPending}, Rejected: ${m.requestsRejected}`]);
-  rows.push(['KPI', 'A3 Reports & Digital Signatures', `${m.reportsFinal}/${m.reportsTotal}`, `${m.signedSignatureSlots}/${m.totalSignatureSlots} signed (${m.signatureCompliancePct}%)`]);
+  rows.push([
+    'KPI',
+    isEn ? 'Active Catalog Items' : 'Item Katalog Aktif',
+    m.totalItems,
+    isEn
+      ? `Office: ${m.officeCount}, Overhead: ${m.overheadCount}`
+      : `Office Supplies: ${m.officeCount}, Overhead Goods: ${m.overheadCount}`,
+  ]);
+  rows.push([
+    'KPI',
+    isEn ? 'Healthy Stock Rate (%)' : 'Tingkat Ketersediaan Sehat (%)',
+    `${m.healthyPct}%`,
+    isEn
+      ? `Healthy: ${m.healthyItems}, Critical: ${m.criticalItems}, Out of Stock: ${m.outOfStockItems}`
+      : `Aman: ${m.healthyItems}, Kritis: ${m.criticalItems}, Habis: ${m.outOfStockItems}`,
+  ]);
+  rows.push([
+    'KPI',
+    isEn ? 'Total Units In Stock' : 'Total Unit Tersedia',
+    m.totalUnitsInStock,
+    isEn ? `${m.totalCabinets} storage locations` : `${m.totalCabinets} lokasi penyimpanan`,
+  ]);
+  rows.push([
+    'KPI',
+    isEn ? 'Transactions (TERIMA / PAKAI)' : 'Transaksi (TERIMA / PAKAI)',
+    m.txCount,
+    isEn
+      ? `Received: +${m.totalTerima}, Used: -${m.totalPakai}`
+      : `Terima: +${m.totalTerima}, Pakai: -${m.totalPakai}`,
+  ]);
+  rows.push([
+    'KPI',
+    `GA Rolling Forecast (${m.activeForecastMonth})`,
+    m.forecastActiveMonthUnits,
+    isEn
+      ? `${m.forecastActiveMonthFilled} items filled, ${m.zeroRmStockCount} zero R/M stock`
+      : `${m.forecastActiveMonthFilled} item terisi, ${m.zeroRmStockCount} item R/M Stock 0`,
+  ]);
+  rows.push([
+    'KPI',
+    isEn ? 'Overhead Inventory Assets' : 'Aset Inventaris Overhead',
+    m.assetsTotal,
+    isEn
+      ? `Good: ${m.assetsBagus}, Damaged: ${m.assetsRusak} (${m.assetsHealthPct}%)`
+      : `Bagus: ${m.assetsBagus}, Rusak: ${m.assetsRusak} (${m.assetsHealthPct}%)`,
+  ]);
+  rows.push([
+    'KPI',
+    isEn ? 'HR Employee Requests' : 'Permintaan Karyawan HR',
+    m.requestsTotal,
+    isEn
+      ? `Approved: ${m.requestsApproved}, Pending: ${m.requestsPending}, Rejected: ${m.requestsRejected}`
+      : `Disetujui: ${m.requestsApproved}, Menunggu: ${m.requestsPending}, Ditolak: ${m.requestsRejected}`,
+  ]);
+  rows.push([
+    'KPI',
+    isEn ? 'A3 Reports & Digital Signatures' : 'Laporan A3 & Tanda Tangan Digital',
+    `${m.reportsFinal}/${m.reportsTotal}`,
+    isEn
+      ? `${m.signedSignatureSlots}/${m.totalSignatureSlots} signed (${m.signatureCompliancePct}%)`
+      : `${m.signedSignatureSlots}/${m.totalSignatureSlots} TTD (${m.signatureCompliancePct}%)`,
+  ]);
 
   rows.push(['', '', '', '']);
   rows.push([
-    'Category Breakdown',
-    'Category Name',
-    'Total Items',
-    'Healthy | Critical | Out of Stock | Total Units',
+    isEn ? 'Category Breakdown' : 'Rincian Kategori',
+    isEn ? 'Category Name' : 'Nama Kategori',
+    isEn ? 'Total Items' : 'Total Item',
+    isEn
+      ? 'Healthy | Critical | Out of Stock | Total Units'
+      : 'Aman | Kritis | Stok Habis | Total Unit',
   ]);
   for (const cat of m.categories) {
     rows.push([

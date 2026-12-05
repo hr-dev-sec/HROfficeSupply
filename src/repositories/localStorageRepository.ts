@@ -150,7 +150,12 @@ export class LocalStorageSupplyHubRepository implements ISupplyHubRepository {
       !Array.isArray(parsed.items) ||
       !Array.isArray(parsed.reports)
     ) {
-      throw new Error('Format berkas backup JSON HR SupplyHub tidak valid.');
+      throw new Error(
+        typeof window !== 'undefined' &&
+          window.localStorage.getItem('hr_supplyhub_language') === 'en'
+          ? 'Invalid HR SupplyHub JSON backup file format.'
+          : 'Format berkas backup JSON HR SupplyHub tidak valid.'
+      );
     }
     const normalized = normalizeStore(parsed);
     this.saveStore(normalized);

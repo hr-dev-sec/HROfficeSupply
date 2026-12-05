@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
+import { getStoredLanguage, trMsg } from '../context/LanguageContext';
 import {
   FORECAST_MONTH_KEYS,
   type CompanySettings,
@@ -11,6 +12,7 @@ import {
   type SupplyItem,
 } from '../types';
 import { buildPkkPurchaseArchiveMeta, generatePkkPurchasePdfFile } from './autoArchivePdf';
+import { formatDateTimeIndo, formatPeriodLong, formatPeriodShort } from './format';
 import {
   evaluatePkkExpiry,
   formatPkkExpiredLabel,
@@ -341,7 +343,7 @@ function appendCanvasToA3Pdf(
     if (slices.length > 1) {
       pdf.setFontSize(8);
       pdf.setTextColor(100, 100, 100);
-      pdf.text(`Hal. ${idx + 1} / ${slices.length}`, pageWidth - marginX, pageHeight - 4, {
+      pdf.text(`${trMsg('Hal.', 'Page')} ${idx + 1} / ${slices.length}`, pageWidth - marginX, pageHeight - 4, {
         align: 'right',
       });
     }
@@ -366,7 +368,7 @@ export async function exportElementsToMultiPageA3Pdf(
   fileName: string
 ): Promise<void> {
   if (elements.length === 0) {
-    throw new Error('Tidak ada halaman dokumen yang siap diekspor.');
+    throw new Error(trMsg('Tidak ada halaman dokumen yang siap diekspor.', 'No document pages are ready to export.'));
   }
 
   const pdf = new jsPDF({
@@ -510,8 +512,11 @@ function appendSignatureBlockToWorksheet(
       const statusCell = ws.getCell(sigBlockRow + 1, slotStart);
       statusCell.value =
         slot.status === 'SIGNED'
-          ? `TTD Digital\n(${slot.signedAt ? slot.signedAt.slice(0, 10) : 'Sah'})`
-          : 'Menunggu TTD';
+          ? trMsg(
+              `TTD Digital\n(${slot.signedAt ? slot.signedAt.slice(0, 10) : 'Sah'})`,
+              `Signed Digitally\n(${slot.signedAt ? slot.signedAt.slice(0, 10) : 'Valid'})`
+            )
+          : trMsg('Menunggu TTD', 'Pending Sign');
       statusCell.font = {
         name: 'Calibri',
         size: 8.5,
@@ -622,11 +627,18 @@ function estimateWrappedRowHeight(texts: Array<{ value: string; colWidth: number
 // ============================================================================
 
 export async function exportReportToExcel(report: MonthlyReport): Promise<void> {
+  const lang = getStoredLanguage();
+  const isEn = lang === 'en';
+  const resolvedPeriodLabel =
+    report.jenis === 'OBAT_PKK' || report.jenis === 'INVENTARIS_OVERHEAD'
+      ? formatPeriodLong(report.period, lang)
+      : formatPeriodShort(report.period, lang);
+
   const wb = new ExcelJS.Workbook();
   wb.creator = 'HR SupplyHub - PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory';
   wb.created = new Date();
 
-  const ws = wb.addWorksheet('Laporan', {
+  const ws = wb.addWorksheet(isEn ? 'Report' : 'Laporan', {
     pageSetup: {
       paperSize: 8 as ExcelJS.PaperSize, // A3
       orientation: 'landscape',
@@ -647,7 +659,7 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
     );
 
     const totalCols = 7 + daysCount + 4; // NO..RECEIVED (7) + days + 4 totals
-    ws.name = 'Laporan Obat PKK';
+    ws.name = isEn ? 'PKK Medicine Report' : 'Laporan Obat PKK';
     ws.views = [{ showGridLines: true, state: 'frozen', xSplit: 3, ySplit: 9 }];
 
     const colWidths = [
@@ -676,16 +688,18 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
 
     ws.mergeCells(2, 1, 2, totalCols);
     const cSub = ws.getCell(2, 1);
-    cSub.value = `PT AJINOMOTO INDONESIA / PT AJINEX INTERNATIONAL — MOJOKERTO FACTORY · BULAN ${report.periodLabel.toUpperCase()}`;
+    cSub.value = isEn
+      ? `PT AJINOMOTO INDONESIA / PT AJINEX INTERNATIONAL — MOJOKERTO FACTORY · ${resolvedPeriodLabel.toUpperCase()}`
+      : `PT AJINOMOTO INDONESIA / PT AJINEX INTERNATIONAL — MOJOKERTO FACTORY · BULAN ${resolvedPeriodLabel.toUpperCase()}`;
     cSub.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF374151' } };
     cSub.alignment = { horizontal: 'center', vertical: 'middle' };
     ws.getRow(2).height = 18;
 
     const pkkMeta: Array<[string, string]> = [
-      ['Departemen', report.department],
-      ['Seksi', report.section],
-      ['Periode Bulan', `${report.periodLabel} (${report.period})`],
-      ['ID Dokumen', `${report.documentId} · Status: ${report.status}`],
+      [isEn ? 'Department' : 'Departemen', report.department],
+      [isEn ? 'Section' : 'Seksi', report.section],
+      [isEn ? 'Month Period' : 'Periode Bulan', `${resolvedPeriodLabel} (${report.period})`],
+      [isEn ? 'Document ID' : 'ID Dokumen', `${report.documentId} · Status: ${report.status}`],
     ];
     pkkMeta.forEach(([lbl, val], idx) => {
       const r = 3 + idx;
@@ -703,15 +717,9 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
     ws.getRow(h1).height = 19;
     ws.getRow(h2).height = 22;
 
-    const fixedLeftHeaders = [
-      'NO',
-      'NO ID\nOBAT',
-      'JENIS OBAT',
-      'EXPIRED\nDATE',
-      'SATUAN\n(Order)',
-      'STOCK\nAWAL',
-      'RECEIVED',
-    ];
+    const fixedLeftHeaders = isEn
+      ? ['NO', 'MED\nID', 'MEDICINE NAME', 'EXPIRED\nDATE', 'UOM\n(Order)', 'OPENING\nSTOCK', 'RECEIVED']
+      : ['NO', 'NO ID\nOBAT', 'JENIS OBAT', 'EXPIRED\nDATE', 'SATUAN\n(Order)', 'STOCK\nAWAL', 'RECEIVED'];
     fixedLeftHeaders.forEach((lbl, i) => {
       const col = i + 1;
       ws.mergeCells(h1, col, h2, col);
@@ -725,7 +733,9 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
 
     ws.mergeCells(h1, 8, h1, 7 + daysCount);
     const tglGroup = ws.getCell(h1, 8);
-    tglGroup.value = `PEMAKAIAN HARIAN PKK — TANGGAL (1 s/d ${daysCount})`;
+    tglGroup.value = isEn
+      ? `DAILY PKK CLINIC USAGE — DAY (1 to ${daysCount})`
+      : `PEMAKAIAN HARIAN PKK — TANGGAL (1 s/d ${daysCount})`;
     tglGroup.font = { name: 'Calibri', size: 8.5, bold: true, color: BLACK };
     tglGroup.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE5E7EB' } };
     tglGroup.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -739,12 +749,9 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
     });
 
-    const rightHeaders = [
-      'TOTAL\nPemakaian\nPKK',
-      'STOCK\nAKHIR',
-      'Total\nPemakaian\nDept',
-      'Total',
-    ];
+    const rightHeaders = isEn
+      ? ['TOTAL\nPKK\nUsage', 'CLOSING\nSTOCK', 'Total\nDept\nUsage', 'Total']
+      : ['TOTAL\nPemakaian\nPKK', 'STOCK\nAKHIR', 'Total\nPemakaian\nDept', 'Total'];
     rightHeaders.forEach((lbl, i) => {
       const col = 8 + daysCount + i;
       ws.mergeCells(h1, col, h2, col);
@@ -780,7 +787,7 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
         idx + 1,
         row.codeObat,
         row.namaObat,
-        row.expiredLabel || formatPkkExpiredLabel(row.expiredDate, 'id'),
+        formatPkkExpiredLabel(row.expiredDate, lang) !== '-' ? formatPkkExpiredLabel(row.expiredDate, lang) : row.expiredLabel || '-',
         row.uom,
         row.stockAwal,
         row.received || '',
@@ -831,12 +838,16 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
 
     const totalRowIdx = dataStartRow + pkkRows.length;
     ws.mergeCells(totalRowIdx, 1, totalRowIdx, 5);
-    ws.getCell(totalRowIdx, 1).value = `TOTAL KESELURUHAN (${pkkRows.length} ITEM OBAT)`;
+    ws.getCell(totalRowIdx, 1).value = isEn
+      ? `GRAND TOTAL (${pkkRows.length} MEDICINE ITEMS)`
+      : `TOTAL KESELURUHAN (${pkkRows.length} ITEM OBAT)`;
     ws.getCell(totalRowIdx, 1).alignment = { horizontal: 'right', vertical: 'middle' };
     ws.getCell(totalRowIdx, 6).value = sumAwal;
     ws.getCell(totalRowIdx, 7).value = sumRec;
     ws.mergeCells(totalRowIdx, 8, totalRowIdx, 7 + daysCount);
-    ws.getCell(totalRowIdx, 8).value = `Rekap Periode ${report.periodLabel}`;
+    ws.getCell(totalRowIdx, 8).value = isEn
+      ? `Period Summary ${resolvedPeriodLabel}`
+      : `Rekap Periode ${resolvedPeriodLabel}`;
     ws.getCell(totalRowIdx, 8 + daysCount).value = sumPkk;
     ws.getCell(totalRowIdx, 9 + daysCount).value = sumAkhir;
     ws.getCell(totalRowIdx, 10 + daysCount).value = sumDept;
@@ -854,7 +865,9 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
     const sec2TitleRow = totalRowIdx + 2;
     ws.mergeCells(sec2TitleRow, 1, sec2TitleRow, totalCols);
     const sec2Title = ws.getCell(sec2TitleRow, 1);
-    sec2Title.value = `OBAT YANG AKAN EXPIRED DATE < 6 BULAN (${nearExpiredRows.length} ITEM)`;
+    sec2Title.value = isEn
+      ? `MEDICINES EXPIRING IN < 6 MONTHS (${nearExpiredRows.length} ITEMS)`
+      : `OBAT YANG AKAN EXPIRED DATE < 6 BULAN (${nearExpiredRows.length} ITEM)`;
     sec2Title.font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FFB91C1C' } };
     sec2Title.alignment = { horizontal: 'left', vertical: 'middle' };
     ws.getRow(sec2TitleRow).height = 20;
@@ -864,7 +877,9 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
     ws.getRow(s2h1).height = 18;
     ws.getRow(s2h2).height = 22;
 
-    const s2Left = ['NO', 'NO ID\nOBAT', 'JENIS OBAT', 'EXPIRED\nDATE', 'SATUAN', 'STOCK\nAWAL', 'RECEIVED'];
+    const s2Left = isEn
+      ? ['NO', 'MED\nID', 'MEDICINE NAME', 'EXPIRED\nDATE', 'UOM', 'OPENING\nSTOCK', 'RECEIVED']
+      : ['NO', 'NO ID\nOBAT', 'JENIS OBAT', 'EXPIRED\nDATE', 'SATUAN', 'STOCK\nAWAL', 'RECEIVED'];
     const s2Fill: ExcelJS.FillPattern = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF2F2' } };
     s2Left.forEach((lbl, i) => {
       const col = i + 1;
@@ -879,7 +894,7 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
 
     ws.mergeCells(s2h1, 8, s2h1, 7 + daysCount);
     const s2Tgl = ws.getCell(s2h1, 8);
-    s2Tgl.value = `TANGGAL (1 s/d ${daysCount})`;
+    s2Tgl.value = isEn ? `DAY (1 to ${daysCount})` : `TANGGAL (1 s/d ${daysCount})`;
     s2Tgl.font = { name: 'Calibri', size: 8.5, bold: true, color: BLACK };
     s2Tgl.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
     s2Tgl.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -893,12 +908,9 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
     });
 
-    const s2Right = [
-      'TOTAL\nPemakaian',
-      'STOCK\nAKHIR',
-      'Total\nPemakaian\nDepartemen',
-      'Total\nPemakaian\nP3K DEPT.',
-    ];
+    const s2Right = isEn
+      ? ['TOTAL\nUsage', 'CLOSING\nSTOCK', 'Total\nDept\nUsage', 'Total\nFirst-Aid\nDEPT.']
+      : ['TOTAL\nPemakaian', 'STOCK\nAKHIR', 'Total\nPemakaian\nDepartemen', 'Total\nPemakaian\nP3K DEPT.'];
     s2Right.forEach((lbl, i) => {
       const col = 8 + daysCount + i;
       ws.mergeCells(s2h1, col, s2h2, col);
@@ -915,11 +927,12 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
       const rIdx = s2DataStart + idx;
       const excelRow = ws.getRow(rIdx);
       const ev = evaluatePkkExpiry(row.expiredDate, report.period);
+      const expText = formatPkkExpiredLabel(row.expiredDate, lang) !== '-' ? formatPkkExpiredLabel(row.expiredDate, lang) : row.expiredLabel || '-';
       const vals: Array<string | number> = [
         idx + 1,
         row.codeObat,
         row.namaObat,
-        `${row.expiredLabel || formatPkkExpiredLabel(row.expiredDate, 'id')} (${ev.labelId})`,
+        `${expText} (${isEn ? ev.labelEn : ev.labelId})`,
         row.uom,
         row.stockAwal,
         row.received || '',
@@ -959,7 +972,7 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
     appendSignatureBlockToWorksheet(ws, report, sigStartRow, totalCols);
 
     // Sheet 2: Ringkasan Monitoring Expired < 6 Bulan
-    const wsExp = wb.addWorksheet('Monitoring Expired', {
+    const wsExp = wb.addWorksheet(isEn ? 'Expiry Monitor' : 'Monitoring Expired', {
       pageSetup: {
         paperSize: 9 as ExcelJS.PaperSize,
         orientation: 'landscape',
@@ -980,21 +993,16 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
       { width: 36 },
     ];
     wsExp.mergeCells(1, 1, 1, 8);
-    wsExp.getCell(1, 1).value = `MONITORING EXPIRED DATE OBAT PKK (< 6 BULAN) — PERIODE ${report.periodLabel.toUpperCase()}`;
+    wsExp.getCell(1, 1).value = isEn
+      ? `PKK MEDICINE EXPIRY MONITORING (< 6 MONTHS) — PERIOD ${resolvedPeriodLabel.toUpperCase()}`
+      : `MONITORING EXPIRED DATE OBAT PKK (< 6 BULAN) — PERIODE ${resolvedPeriodLabel.toUpperCase()}`;
     wsExp.getCell(1, 1).font = { name: 'Calibri', size: 12, bold: true, color: BLACK };
     wsExp.getCell(1, 1).alignment = { horizontal: 'center', vertical: 'middle' };
     wsExp.getRow(1).height = 22;
 
-    const expHeaders = [
-      'No.',
-      'No ID Obat',
-      'Jenis Obat',
-      'Expired Date',
-      'Status Expired',
-      'Satuan',
-      'Stock Akhir',
-      'Rekomendasi Tindak Lanjut',
-    ];
+    const expHeaders = isEn
+      ? ['No.', 'Med ID', 'Medicine Name', 'Expired Date', 'Expiry Status', 'UOM', 'Closing Stock', 'Recommended Action']
+      : ['No.', 'No ID Obat', 'Jenis Obat', 'Expired Date', 'Status Expired', 'Satuan', 'Stock Akhir', 'Rekomendasi Tindak Lanjut'];
     wsExp.getRow(3).height = 22;
     expHeaders.forEach((h, i) => {
       const c = wsExp.getCell(3, i + 1);
@@ -1007,18 +1015,23 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
     nearExpiredRows.forEach((row, idx) => {
       const rIdx = 4 + idx;
       const ev = evaluatePkkExpiry(row.expiredDate, report.period);
-      const action =
-        ev.level === 'EXPIRED'
-          ? 'SEGERA KARANTINA / MUSNAHKAN (Disposal) — Jangan didistribusikan'
+      const action = isEn
+        ? ev.level === 'EXPIRED'
+          ? 'QUARANTINE / DISPOSE IMMEDIATELY — Do not dispense'
           : ev.level === 'CRITICAL_3M'
-          ? 'PRIORITAS FEFO — Segera habiskan / siapkan order pengganti'
-          : 'PANTAU FEFO (< 6 bulan) — Dahulukan pengeluaran stok ini';
+          ? 'FEFO PRIORITY — Use first / prepare replacement order'
+          : 'MONITOR FEFO (< 6 months) — Prioritize issuing this batch'
+        : ev.level === 'EXPIRED'
+        ? 'SEGERA KARANTINA / MUSNAHKAN (Disposal) — Jangan didistribusikan'
+        : ev.level === 'CRITICAL_3M'
+        ? 'PRIORITAS FEFO — Segera habiskan / siapkan order pengganti'
+        : 'PANTAU FEFO (< 6 bulan) — Dahulukan pengeluaran stok ini';
       const vals = [
         idx + 1,
         row.codeObat,
         row.namaObat,
-        row.expiredLabel || formatPkkExpiredLabel(row.expiredDate, 'id'),
-        ev.labelId,
+        formatPkkExpiredLabel(row.expiredDate, lang) !== '-' ? formatPkkExpiredLabel(row.expiredDate, lang) : row.expiredLabel || '-',
+        isEn ? ev.labelEn : ev.labelId,
         row.uom,
         row.stockAkhir,
         action,
@@ -1059,10 +1072,10 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
   ws.getRow(1).height = 24;
 
   const metaRows: Array<[string, string, string]> = [
-    ['Departemen', ':', report.department],
-    ['Seksi', ':', report.section],
-    ['Periode Bulan', ':', report.periodLabel],
-    ['ID Dokumen', ':', `${report.documentId} (Status: ${report.status})`],
+    [isEn ? 'Department' : 'Departemen', ':', report.department],
+    [isEn ? 'Section' : 'Seksi', ':', report.section],
+    [isEn ? 'Month Period' : 'Periode Bulan', ':', resolvedPeriodLabel],
+    [isEn ? 'Document ID' : 'ID Dokumen', ':', `${report.documentId} (Status: ${report.status})`],
   ];
   metaRows.forEach(([label, sep, val], idx) => {
     const r = 3 + idx;
@@ -1079,21 +1092,9 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
   const headerRowIdx = 8;
 
   if (isCheckTable) {
-    const headers = [
-      'No.',
-      'Kategori',
-      'No.',
-      'Code Item',
-      'Item_Name',
-      'UOM',
-      'Stok Awal',
-      'Terima',
-      'Pakai',
-      'Stock Akhir',
-      'Minimum Stok',
-      'Lokasi Simpan',
-      'Keterangan',
-    ];
+    const headers = isEn
+      ? ['No.', 'Category', 'No.', 'Code Item', 'Item_Name', 'UOM', 'Opening Stock', 'Receive', 'Usage', 'Closing Stock', 'Min. Stock', 'Location', 'Remarks']
+      : ['No.', 'Kategori', 'No.', 'Code Item', 'Item_Name', 'UOM', 'Stok Awal', 'Terima', 'Pakai', 'Stock Akhir', 'Minimum Stok', 'Lokasi Simpan', 'Keterangan'];
     const colWidths = [5, 22, 5, 11, 34, 7, 10, 9, 9, 11, 11, 20, 24];
     ws.columns = colWidths.map((w) => ({ width: w }));
 
@@ -1133,7 +1134,7 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
       }
 
       const isCritical = row.stockAkhir <= row.minStock;
-      const resolvedRemark = resolveCheckRowRemark(row);
+      const resolvedRemark = resolveCheckRowRemark(row, lang);
       const excelRow = ws.getRow(rIdx);
       const values: Array<string | number> = [
         catNo,
@@ -1200,17 +1201,9 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
     const sigStartRow = Math.max(headerRowIdx + 2, dataEndRow + 2);
     appendSignatureBlockToWorksheet(ws, report, sigStartRow, totalCols);
   } else {
-    const headers = [
-      'No.',
-      'Kategori',
-      'Part_Id',
-      'Item name',
-      'QTY',
-      'UOM',
-      'Lokasi Simpan',
-      'Kondisi',
-      'Keterangan',
-    ];
+    const headers = isEn
+      ? ['No.', 'Category', 'Part_Id', 'Item name', 'QTY', 'UOM', 'Location', 'Condition', 'Remarks']
+      : ['No.', 'Kategori', 'Part_Id', 'Item name', 'QTY', 'UOM', 'Lokasi Simpan', 'Kondisi', 'Keterangan'];
     const colWidths = [5, 22, 16, 36, 9, 8, 22, 12, 28];
     ws.columns = colWidths.map((w) => ({ width: w }));
 
@@ -1251,7 +1244,7 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
         row.qty,
         row.uom,
         row.location,
-        row.condition === 'BAGUS' ? 'Bagus' : 'Rusak',
+        row.condition === 'BAGUS' ? (isEn ? 'Good' : 'Bagus') : isEn ? 'Damaged' : 'Rusak',
         row.notes || '',
       ];
       values.forEach((v, cIdx) => {
@@ -1294,6 +1287,7 @@ export async function exportReportToExcel(report: MonthlyReport): Promise<void> 
 // ============================================================================
 
 export async function exportRollingForecastToExcel(rf: RollingForecastData): Promise<void> {
+  const isEn = getStoredLanguage() === 'en';
   const wb = new ExcelJS.Workbook();
   wb.creator = 'HR SupplyHub - PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory';
   wb.created = new Date();
@@ -1343,9 +1337,9 @@ export async function exportRollingForecastToExcel(rf: RollingForecastData): Pro
   wsRf.getRow(3).height = 8;
 
   const rfMeta: Array<[string, string, string]> = [
-    ['Departemen', ':', rf.department],
-    ['Seksi', ':', rf.section],
-    ['Bulan Aktif Update', ':', rf.activeMonth],
+    [isEn ? 'Department' : 'Departemen', ':', rf.department],
+    [isEn ? 'Section' : 'Seksi', ':', rf.section],
+    [isEn ? 'Active Update Month' : 'Bulan Aktif Update', ':', rf.activeMonth],
   ];
   rfMeta.forEach(([lbl, sep, val], idx) => {
     const r = 4 + idx;
@@ -1369,14 +1363,14 @@ export async function exportRollingForecastToExcel(rf: RollingForecastData): Pro
 
   const fixedHeaders: Array<{ col: number; label: string }> = [
     { col: 1, label: 'No.' },
-    { col: 2, label: 'Jenis' },
+    { col: 2, label: isEn ? 'Category' : 'Jenis' },
     { col: 3, label: 'No.' },
     { col: 4, label: 'Code' },
     { col: 5, label: 'item_description' },
     { col: 6, label: 'UOM' },
     { col: 7, label: 'R/M\nStock' },
-    { col: 20, label: 'Est. Pemakaian per bulan' },
-    { col: 21, label: 'Keterangan' },
+    { col: 20, label: isEn ? 'Est. Monthly Usage' : 'Est. Pemakaian per bulan' },
+    { col: 21, label: isEn ? 'Remarks' : 'Keterangan' },
   ];
 
   fixedHeaders.forEach(({ col, label }) => {
@@ -1588,20 +1582,37 @@ export async function exportItemsToExcel(
   items: SupplyItem[],
   fileName = 'Master_Item_HR_SupplyHub.xlsx'
 ): Promise<void> {
-  const rows = items.map((item, idx) => ({
-    No: idx + 1,
-    Jenis: item.jenis === 'OFFICE_SUPPLIES' ? 'Office Supplies' : 'Overhead Goods',
-    Kategori: item.kategori,
-    'Code Item': item.codeItem,
-    Item_Name: item.itemName,
-    UOM: item.uom,
-    'Stok Saat Ini': item.currentStock,
-    'Minimum Stok': item.minStock,
-    'Lokasi Simpan': item.location,
-    Keterangan: item.notes,
-    Status: item.archived ? 'Arsip' : 'Aktif',
-  }));
-  await exportRowsToExcel(rows, 'Master Item', fileName);
+  const isEn = getStoredLanguage() === 'en';
+  const rows = items.map((item, idx) =>
+    isEn
+      ? {
+          No: idx + 1,
+          Type: item.jenis === 'OFFICE_SUPPLIES' ? 'Office Supplies' : 'Overhead Goods',
+          Category: item.kategori,
+          'Code Item': item.codeItem,
+          Item_Name: item.itemName,
+          UOM: item.uom,
+          'Current Stock': item.currentStock,
+          'Minimum Stock': item.minStock,
+          Location: item.location,
+          Notes: item.notes,
+          Status: item.archived ? 'Archived' : 'Active',
+        }
+      : {
+          No: idx + 1,
+          Jenis: item.jenis === 'OFFICE_SUPPLIES' ? 'Office Supplies' : 'Overhead Goods',
+          Kategori: item.kategori,
+          'Code Item': item.codeItem,
+          Item_Name: item.itemName,
+          UOM: item.uom,
+          'Stok Saat Ini': item.currentStock,
+          'Minimum Stok': item.minStock,
+          'Lokasi Simpan': item.location,
+          Keterangan: item.notes,
+          Status: item.archived ? 'Arsip' : 'Aktif',
+        }
+  );
+  await exportRowsToExcel(rows, isEn ? 'Master Items' : 'Master Item', fileName);
 }
 
 export async function exportRowsToExcel(
@@ -2011,12 +2022,14 @@ export async function exportPkkPurchaseToExcel(
   order: PkkPurchaseRequest,
   options?: { fileName?: string }
 ): Promise<void> {
+  const lang = getStoredLanguage();
+  const isEn = lang === 'en';
   const wb = new ExcelJS.Workbook();
   wb.creator = 'HR SupplyHub — PT Ajinomoto Indonesia';
   wb.created = new Date();
 
-  const periodUpper = (order.periodLabel || order.period).toUpperCase();
-  const ws = wb.addWorksheet('Daftar Pembelian Obat PKK', {
+  const periodUpper = formatPeriodLong(order.period, lang).toUpperCase();
+  const ws = wb.addWorksheet(isEn ? 'PKK Medicine Purchase List' : 'Daftar Pembelian Obat PKK', {
     pageSetup: {
       paperSize: 9, // A4
       orientation: 'landscape',
@@ -2034,26 +2047,32 @@ export async function exportPkkPurchaseToExcel(
 
   ws.mergeCells(1, 1, 1, 7);
   const titleCell = ws.getCell(1, 1);
-  titleCell.value = 'DAFTAR PEMBELIAN OBAT / ALAT MEDIS PKK (PELAYANAN KESEHATAN KERJA)';
+  titleCell.value = isEn
+    ? 'PKK MEDICINE / MEDICAL SUPPLIES PURCHASE LIST (OCCUPATIONAL HEALTH CLINIC)'
+    : 'DAFTAR PEMBELIAN OBAT / ALAT MEDIS PKK (PELAYANAN KESEHATAN KERJA)';
   titleCell.font = { name: 'Times New Roman', size: 12, bold: true };
   titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(1).height = 22;
 
   ws.mergeCells(2, 1, 2, 7);
   const subCell = ws.getCell(2, 1);
-  subCell.value = `PERIODE BULAN ${periodUpper}`;
+  subCell.value = isEn ? `MONTHLY PERIOD ${periodUpper}` : `PERIODE BULAN ${periodUpper}`;
   subCell.font = { name: 'Times New Roman', size: 11, bold: true };
   subCell.alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(2).height = 19;
 
   ws.mergeCells(3, 1, 3, 7);
   const metaCell = ws.getCell(3, 1);
-  metaCell.value = `No. Dokumen: ${order.documentNo}  |  Status: ${order.status}  |  Tanggal: ${order.placeDateText}`;
+  metaCell.value = isEn
+    ? `Doc No: ${order.documentNo}  |  Status: ${order.status}  |  Date: ${order.placeDateText}`
+    : `No. Dokumen: ${order.documentNo}  |  Status: ${order.status}  |  Tanggal: ${order.placeDateText}`;
   metaCell.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF475569' } };
   metaCell.alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(3).height = 16;
 
-  const headers = ['NO', 'NAMA BARANG', 'SATUAN', 'STOK AKHIR', 'REQUEST', 'TOTAL ESTIMASI STOK', 'KETERANGAN'];
+  const headers = isEn
+    ? ['NO', 'ITEM NAME', 'UOM', 'CLOSING STOCK', 'REQUEST', 'TOTAL EST. STOCK', 'REMARKS']
+    : ['NO', 'NAMA BARANG', 'SATUAN', 'STOK AKHIR', 'REQUEST', 'TOTAL ESTIMASI STOK', 'KETERANGAN'];
   const headerRow = ws.getRow(5);
   headerRow.height = 22;
   headers.forEach((h, idx) => {
@@ -2112,7 +2131,10 @@ export async function exportPkkPurchaseToExcel(
   const totalStok = sortedRows.reduce((s, r) => s + (r.stokAkhir || 0), 0);
   const totalReq = sortedRows.reduce((s, r) => s + (r.requestQty || 0), 0);
   const totalEst = sortedRows.reduce((s, r) => s + (r.stokAkhir || 0) + (r.requestQty || 0), 0);
-  ['', `TOTAL (${sortedRows.length} ITEM OBAT / ALKES PKK)`, '', totalStok, totalReq, totalEst, ''].forEach(
+  const totalTitle = isEn
+    ? `TOTAL (${sortedRows.length} PKK MEDICINE / SUPPLY ITEMS)`
+    : `TOTAL (${sortedRows.length} ITEM OBAT / ALKES PKK)`;
+  ['', totalTitle, '', totalStok, totalReq, totalEst, ''].forEach(
     (v, cIdx) => {
       const cell = totalRow.getCell(cIdx + 1);
       cell.value = v;
@@ -2135,9 +2157,9 @@ export async function exportPkkPurchaseToExcel(
   ws.getCell(rCursor, 6).font = { name: 'Times New Roman', size: 10 };
 
   rCursor += 1;
-  ws.getCell(rCursor, 2).value = 'Menyetujui';
+  ws.getCell(rCursor, 2).value = isEn ? 'Approved By' : 'Menyetujui';
   ws.getCell(rCursor, 2).alignment = { horizontal: 'center' };
-  ws.getCell(rCursor, 6).value = 'Mengetahui';
+  ws.getCell(rCursor, 6).value = isEn ? 'Acknowledged By' : 'Mengetahui';
   ws.getCell(rCursor, 6).alignment = { horizontal: 'center' };
 
   rCursor += 4;
@@ -2160,13 +2182,16 @@ export async function exportPkkPurchaseToExcel(
   ws.getCell(rCursor, 7).alignment = { horizontal: 'center' };
 
   // Sheet 2: Lampiran
-  const wsLampiran = wb.addWorksheet('Lampiran Fungsi Obat');
+  const wsLampiran = wb.addWorksheet(isEn ? 'Medicine Function Attachment' : 'Lampiran Fungsi Obat');
   wsLampiran.getColumn(1).width = 6;
   wsLampiran.getColumn(2).width = 30;
   wsLampiran.getColumn(3).width = 14;
   wsLampiran.getColumn(4).width = 90;
   const lh = wsLampiran.getRow(1);
-  ['NO', 'NAMA BARANG', 'SATUAN', 'FUNGSI / INDIKASI KLINIS (LAMPIRAN)'].forEach((h, i) => {
+  (isEn
+    ? ['NO', 'ITEM NAME', 'UOM', 'CLINICAL FUNCTION / INDICATION (ATTACHMENT)']
+    : ['NO', 'NAMA BARANG', 'SATUAN', 'FUNGSI / INDIKASI KLINIS (LAMPIRAN)']
+  ).forEach((h, i) => {
     const c = lh.getCell(i + 1);
     c.value = h;
     c.font = { bold: true };

@@ -4,6 +4,7 @@ import {
   SUPABASE_DOCUMENTS_BUCKET,
   SUPABASE_STORAGE_BUCKET,
 } from '../lib/supabaseClient';
+import { trMsg } from '../context/LanguageContext';
 import type { DocumentCategory } from '../types';
 
 export type MediaFolder = 'items' | 'inventories' | 'signatures' | 'company';
@@ -22,7 +23,8 @@ export async function compressImageFileToDataUrl(file: File, maxDim = 800, quali
   const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.onerror = () =>
+      reject(new Error(trMsg('Gagal membaca file gambar.', 'Failed to read image file.')));
     reader.readAsDataURL(file);
   });
 
@@ -216,7 +218,9 @@ export async function uploadDocumentFile(
 
   if (isSupabaseConfigured && supabase) {
     if (file.size > MAX_CLOUD_DOC_BYTES) {
-      throw new Error('Ukuran dokumen melebihi batas maksimal 15 MB.');
+      throw new Error(
+        trMsg('Ukuran dokumen melebihi batas maksimal 15 MB.', 'Document size exceeds 15 MB limit.')
+      );
     }
     const { error } = await supabase.storage
       .from(SUPABASE_DOCUMENTS_BUCKET)
@@ -255,14 +259,18 @@ export async function uploadDocumentFile(
 
   if (file.size > MAX_LOCAL_DOC_BYTES) {
     throw new Error(
-      'Ukuran berkas terlalu besar untuk penyimpanan lokal browser (maks. 3,5 MB). Hubungkan Supabase untuk kapasitas hingga 15 MB/berkas.'
+      trMsg(
+        'Ukuran berkas terlalu besar untuk penyimpanan lokal browser (maks. 3,5 MB). Hubungkan Supabase untuk kapasitas hingga 15 MB/berkas.',
+        'File size is too large for browser local storage (max 3.5 MB). Connect Supabase for up to 15 MB per file.'
+      )
     );
   }
 
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('Gagal membaca berkas dokumen.'));
+    reader.onerror = () =>
+      reject(new Error(trMsg('Gagal membaca berkas dokumen.', 'Failed to read document file.')));
     reader.readAsDataURL(file);
   });
 

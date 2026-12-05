@@ -736,7 +736,7 @@ export const PublicRequestPage: React.FC = () => {
                       { id: 'ALL', label: tr('Semua', 'All') },
                       { id: 'OFFICE_SUPPLIES', label: 'Office Supplies' },
                       { id: 'OVERHEAD_GOODS', label: 'Overhead Goods' },
-                      { id: 'OBAT_PKK', label: 'Obat PKK' },
+                      { id: 'OBAT_PKK', label: tr('Obat PKK', 'PKK Medicines') },
                     ] as const
                   ).map((opt) => (
                     <button
@@ -816,7 +816,7 @@ export const PublicRequestPage: React.FC = () => {
                                   ? 'Office Supplies'
                                   : it.jenis === 'OVERHEAD_GOODS'
                                   ? 'Overhead Goods'
-                                  : 'Obat PKK'}
+                                  : tr('Obat PKK', 'PKK Medicines')}
                               </span>
                               <span>·</span>
                               <span>{it.kategori}</span>
@@ -994,7 +994,7 @@ export const PublicRequestPage: React.FC = () => {
                           ? 'Office Supplies'
                           : line.jenis === 'OVERHEAD_GOODS'
                           ? 'Overhead Goods'
-                          : 'Obat PKK'}{' '}
+                          : tr('Obat PKK', 'PKK Medicines')}{' '}
                         · {tr('Maks', 'Max')} {line.maxStock} {line.uom}
                       </div>
                     </div>

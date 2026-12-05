@@ -1145,7 +1145,7 @@ export const RequestsPage: React.FC = () => {
                                 {it.itemName}
                                 <span className="text-neutral-400 text-[11px] ml-1.5">
                                   ({live?.jenis === 'OBAT_PKK' || it.jenis === 'OBAT_PKK'
-                                    ? 'Obat PKK'
+                                    ? tr('Obat PKK', 'PKK Medicines')
                                     : live?.jenis === 'OVERHEAD_GOODS' || it.jenis === 'OVERHEAD_GOODS'
                                     ? 'Overhead Goods'
                                     : 'Office Supplies'})

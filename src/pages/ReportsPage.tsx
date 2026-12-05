@@ -301,16 +301,45 @@ export const ReportsPage: React.FC = () => {
 
   const instructions = useMemo(() => {
     if (!report) return store.settings.instructionsCheck;
-    if (report.jenis === 'INVENTARIS_OVERHEAD') return store.settings.instructionsInventory;
+    if (report.jenis === 'INVENTARIS_OVERHEAD') {
+      if (language === 'en') {
+        return store.settings.instructionsInventory.map((line) =>
+          line.startsWith('Pengisian kondisi aset dilakukan rutin')
+            ? 'Asset condition checks are conducted routinely once per month based on physical inspection.'
+            : line.startsWith('Jika terdapat aset berstatus Rusak')
+            ? 'If an asset is marked Damaged, attach supporting details in Remarks for disposal or replacement follow-up.'
+            : line
+        );
+      }
+      return store.settings.instructionsInventory;
+    }
     if (report.jenis === 'OBAT_PKK') {
       return [
-        'Pengisian pemakaian harian (tanggal 1 s/d akhir bulan) wajib dilakukan sesuai kartu kontrol / transaksi klinik PKK & permintaan departemen.',
-        'Obat yang telah Expired atau akan Expired < 6 bulan secara otomatis tampil pada tabel monitoring bawah dan wajib ditindaklanjuti (FEFO / karantina disposal).',
-        'Laporan Obat PKK disahkan secara berjenjang oleh Stock Keeper (Nakes PKK), Dilaporkan Oleh (GL Adm. & Opr.), dan Mengetahui (SM Adm. & Opr.).',
+        tr(
+          'Pengisian pemakaian harian (tanggal 1 s/d akhir bulan) wajib dilakukan sesuai kartu kontrol / transaksi klinik PKK & permintaan departemen.',
+          'Daily usage entries (date 1 through end of month) must be recorded per PKK clinic control cards / transactions & department requests.'
+        ),
+        tr(
+          'Obat yang telah Expired atau akan Expired < 6 bulan secara otomatis tampil pada tabel monitoring bawah dan wajib ditindaklanjuti (FEFO / karantina disposal).',
+          'Medicines that are expired or expiring within < 6 months automatically appear in the monitoring table below and require follow-up (FEFO / quarantine disposal).'
+        ),
+        tr(
+          'Laporan Obat PKK disahkan secara berjenjang oleh Stock Keeper (Nakes PKK), Dilaporkan Oleh (GL Adm. & Opr.), dan Mengetahui (SM Adm. & Opr.).',
+          'PKK Medicine reports are approved hierarchically by Stock Keeper (PKK Paramedic), Reported By (GL Adm. & Opr.), and Acknowledged By (SM Adm. & Opr.).'
+        ),
       ];
     }
+    if (language === 'en') {
+      return store.settings.instructionsCheck.map((line) =>
+        line.startsWith('Pengecekan fisik dilakukan')
+          ? 'Physical checks are performed at the end of every month before closing.'
+          : line.startsWith('Jika stok akhir')
+          ? 'If closing stock is ≤ minimum stock, request replenishment immediately via Purchasing / GA.'
+          : line
+      );
+    }
     return store.settings.instructionsCheck;
-  }, [report, store.settings]);
+  }, [language, report, store.settings, tr]);
 
   const attachedDocuments = useMemo(() => {
     if (!report) return [];
@@ -328,7 +357,7 @@ export const ReportsPage: React.FC = () => {
   const getJenisLabel = (jenis: ReportType) => {
     if (jenis === 'OFFICE_SUPPLIES') return 'Office Supplies';
     if (jenis === 'OVERHEAD_GOODS') return 'Overhead Goods';
-    if (jenis === 'OBAT_PKK') return 'Obat PKK';
+    if (jenis === 'OBAT_PKK') return tr('Obat PKK', 'PKK Medicines');
     return tr('Inventaris Overhead', 'Overhead Inventory');
   };
 
@@ -784,14 +813,14 @@ export const ReportsPage: React.FC = () => {
     let safe = 0;
     let manual = 0;
     rows.forEach((row) => {
-      const r = resolveCheckRowRemark(row);
+      const r = resolveCheckRowRemark(row, language);
       if (r.isManual) manual += 1;
       if (r.auto.level === 'CRITICAL') critical += 1;
       else if (r.auto.level === 'WARNING' || r.auto.level === 'WATCH') warning += 1;
       else safe += 1;
     });
     return { total: rows.length, critical, warning, safe, manual };
-  }, [report]);
+  }, [language, report]);
 
   const canReplaceActiveWithParsed = useMemo(() => {
     if (!report || report.locked || !importParsed) return false;
@@ -1124,7 +1153,7 @@ export const ReportsPage: React.FC = () => {
                                 </span>
                                 <span className="text-neutral-400">·</span>
                                 <span className="font-mono-num text-[11px] text-neutral-500">
-                                  {sig.signed}/{sig.total} TTD
+                                  {sig.signed}/{sig.total} {tr('TTD', 'Signed')}
                                 </span>
                               </div>
                             </td>
@@ -2246,10 +2275,18 @@ export const ReportsPage: React.FC = () => {
                 </div>
                 <div className="font-mono-num text-[11px] text-neutral-700 dark:text-neutral-300 space-y-0.5">
                   <div>
-                    1. <strong>Target Stok Ideal</strong> = max(2 × Minimum Stok, Minimum Stok + Pakai Bulan Ini)
+                    1. <strong>{tr('Target Stok Ideal', 'Ideal Stock Target')}</strong> ={' '}
+                    {tr(
+                      'max(2 × Minimum Stok, Minimum Stok + Pakai Bulan Ini)',
+                      'max(2 × Min. Stock, Min. Stock + Current Month Usage)'
+                    )}
                   </div>
                   <div>
-                    2. <strong>Rekomendasi Order</strong> = max(1, Target Stok Ideal − max(0, Stock Akhir))
+                    2. <strong>{tr('Rekomendasi Order', 'Recommended Order')}</strong> ={' '}
+                    {tr(
+                      'max(1, Target Stok Ideal − max(0, Stock Akhir))',
+                      'max(1, Ideal Stock Target − max(0, Closing Stock))'
+                    )}
                   </div>
                 </div>
               </div>

@@ -1547,7 +1547,7 @@ export const PkkMedicinePage: React.FC = () => {
                 >
                   {activeMedicines.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.codeObat} — {m.namaObat} (Stok: {m.currentStock} {m.uom} · ED:{' '}
+                      {m.codeObat} — {m.namaObat} ({tr('Stok', 'Stock')}: {m.currentStock} {m.uom} · ED:{' '}
                       {formatPkkExpiredLabel(m.expiredDate, language)})
                     </option>
                   ))}

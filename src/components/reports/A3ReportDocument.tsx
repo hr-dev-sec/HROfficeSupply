@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Check, Pencil, PenTool, RotateCcw, X } from 'lucide-react';
+import { useLanguage } from '../../context/LanguageContext';
 import type {
   MonthlyReport,
   ReportCheckRow,
@@ -8,7 +9,7 @@ import type {
   ReportPkkRow,
   SignatureSlot,
 } from '../../types';
-import { formatDateTimeIndo } from '../../utils/format';
+import { formatDateTimeIndo, formatPeriodLong, formatPeriodShort } from '../../utils/format';
 import {
   evaluatePkkExpiry,
   formatPkkExpiredLabel,
@@ -68,12 +69,17 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
   onEditPlaceDate,
   onClickSignSlot,
 }) => {
+  const { language, tr } = useLanguage();
   const [quickEditItemId, setQuickEditItemId] = useState<string | null>(null);
   const [quickEditDraft, setQuickEditDraft] = useState<string>('');
   const [quickEditInvId, setQuickEditInvId] = useState<string | null>(null);
   const [quickEditInvDraft, setQuickEditInvDraft] = useState<string>('');
 
   const isPkkReport = report.jenis === 'OBAT_PKK';
+  const displayPeriodLabel =
+    isPkkReport || report.jenis === 'INVENTARIS_OVERHEAD'
+      ? formatPeriodLong(report.period, language)
+      : formatPeriodShort(report.period, language);
 
   const pkkDayNumbers = useMemo(() => {
     const count = getDaysInPeriod(report.period);
@@ -175,7 +181,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
         <div className="flex items-center gap-3">
           <img
             src={logoUrl}
-            alt="Logo PT Ajinomoto Indonesia"
+            alt={tr('Logo PT Ajinomoto Indonesia', 'PT Ajinomoto Indonesia Logo')}
             referrerPolicy="no-referrer"
             className="h-10 w-auto object-contain"
           />
@@ -192,7 +198,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
           </h2>
           {isPkkReport && (
             <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-700 mt-0.5">
-              BULAN {report.periodLabel.toUpperCase()}
+              {tr('BULAN', 'MONTH')} {displayPeriodLabel.toUpperCase()}
             </div>
           )}
         </div>
@@ -204,15 +210,15 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
 
       {/* Metadata Kop */}
       <div className="grid grid-cols-[130px_12px_1fr] gap-y-0.5 text-[11px] font-medium text-black mb-3">
-        <div>Departemen</div>
+        <div>{tr('Departemen', 'Department')}</div>
         <div>:</div>
         <div>{report.department}</div>
-        <div>Seksi</div>
+        <div>{tr('Seksi', 'Section')}</div>
         <div>:</div>
         <div>{report.section}</div>
-        <div>Periode Bulan</div>
+        <div>{tr('Periode Bulan', 'Month Period')}</div>
         <div>:</div>
-        <div className="font-semibold">{report.periodLabel}</div>
+        <div className="font-semibold">{displayPeriodLabel}</div>
       </div>
 
       {/* Tabel Utama */}
@@ -222,59 +228,59 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
           <div className="grid grid-cols-6 gap-2.5 text-[10.5px]">
             <div className="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2">
               <div className="text-[9.5px] font-semibold uppercase tracking-wide text-neutral-500">
-                Total Item Obat PKK
+                {tr('Total Item Obat PKK', 'Total PKK Medicines')}
               </div>
               <div className="text-[15px] font-extrabold font-mono-num text-black mt-0.5">
-                {pkkSummary.totalItems} <span className="text-[10px] font-medium text-neutral-500">jenis</span>
+                {pkkSummary.totalItems} <span className="text-[10px] font-medium text-neutral-500">{tr('jenis', 'types')}</span>
               </div>
             </div>
             <div className="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2">
               <div className="text-[9.5px] font-semibold uppercase tracking-wide text-neutral-500">
-                Stock Awal / Received
+                {tr('Stock Awal / Received', 'Opening / Received')}
               </div>
               <div className="text-[15px] font-extrabold font-mono-num text-black mt-0.5">
-                {pkkSummary.totalStockAwal.toLocaleString('id-ID')}{' '}
+                {pkkSummary.totalStockAwal.toLocaleString(language === 'en' ? 'en-US' : 'id-ID')}{' '}
                 <span className="text-[10px] font-semibold text-emerald-700">
-                  +{pkkSummary.totalReceived.toLocaleString('id-ID')}
+                  +{pkkSummary.totalReceived.toLocaleString(language === 'en' ? 'en-US' : 'id-ID')}
                 </span>
               </div>
             </div>
             <div className="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2">
               <div className="text-[9.5px] font-semibold uppercase tracking-wide text-neutral-500">
-                Total Pemakaian PKK
+                {tr('Total Pemakaian PKK', 'Total PKK Usage')}
               </div>
               <div className="text-[15px] font-extrabold font-mono-num text-[#B91C1C] mt-0.5">
-                {pkkSummary.totalPemakaianPkk.toLocaleString('id-ID')}
+                {pkkSummary.totalPemakaianPkk.toLocaleString(language === 'en' ? 'en-US' : 'id-ID')}
               </div>
             </div>
             <div className="rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2">
               <div className="text-[9.5px] font-semibold uppercase tracking-wide text-neutral-500">
-                Pemakaian Dept / Stock Akhir
+                {tr('Pemakaian Dept / Stock Akhir', 'Dept Usage / Closing Stock')}
               </div>
               <div className="text-[15px] font-extrabold font-mono-num text-black mt-0.5">
-                {pkkSummary.totalPemakaianDept.toLocaleString('id-ID')}{' '}
+                {pkkSummary.totalPemakaianDept.toLocaleString(language === 'en' ? 'en-US' : 'id-ID')}{' '}
                 <span className="text-[10px] font-medium text-neutral-500">
-                  / {pkkSummary.totalStockAkhir.toLocaleString('id-ID')}
+                  / {pkkSummary.totalStockAkhir.toLocaleString(language === 'en' ? 'en-US' : 'id-ID')}
                 </span>
               </div>
             </div>
             <div className="rounded-lg border border-red-300 bg-red-50/80 px-3 py-2">
               <div className="text-[9.5px] font-semibold uppercase tracking-wide text-red-700">
-                Obat Sudah Expired
+                {tr('Obat Sudah Expired', 'Expired Medicines')}
               </div>
               <div className="text-[15px] font-extrabold font-mono-num text-[#B91C1C] mt-0.5">
                 {pkkSummary.expiredCount}{' '}
-                <span className="text-[10px] font-medium text-red-700">item</span>
+                <span className="text-[10px] font-medium text-red-700">{tr('item', 'items')}</span>
               </div>
             </div>
             <div className="rounded-lg border border-amber-300 bg-amber-50/80 px-3 py-2">
               <div className="text-[9.5px] font-semibold uppercase tracking-wide text-amber-800">
-                Akan Expired &lt; 6 Bulan
+                {tr('Akan Expired < 6 Bulan', 'Expiring < 6 Months')}
               </div>
               <div className="text-[15px] font-extrabold font-mono-num text-[#92400E] mt-0.5">
                 {pkkSummary.critical3mCount + pkkSummary.warning6mCount}{' '}
                 <span className="text-[10px] font-medium text-amber-800">
-                  (Total Pantauan: {pkkSummary.nearExpiredTotal})
+                  ({tr('Total Pantauan:', 'Total Monitored:')} {pkkSummary.nearExpiredTotal})
                 </span>
               </div>
             </div>
@@ -286,23 +292,26 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
               <thead>
                 <tr className="bg-[#F3F4F6] text-black font-bold text-center">
                   <th rowSpan={2} className="border border-black px-1 py-1 w-7">NO</th>
-                  <th rowSpan={2} className="border border-black px-1.5 py-1 w-16">NO ID<br />OBAT</th>
-                  <th rowSpan={2} className="border border-black px-1.5 py-1 min-w-[165px] text-left">JENIS OBAT</th>
+                  <th rowSpan={2} className="border border-black px-1.5 py-1 w-16">{tr('NO ID', 'MED')}<br />{tr('OBAT', 'ID')}</th>
+                  <th rowSpan={2} className="border border-black px-1.5 py-1 min-w-[165px] text-left">{tr('JENIS OBAT', 'MEDICINE NAME')}</th>
                   <th rowSpan={2} className="border border-black px-1.5 py-1 w-24">EXPIRED<br />DATE</th>
-                  <th rowSpan={2} className="border border-black px-1 py-1 w-12">SATUAN<br />(Order)</th>
-                  <th rowSpan={2} className="border border-black px-1 py-1 w-11">STOCK<br />AWAL</th>
+                  <th rowSpan={2} className="border border-black px-1 py-1 w-12">{tr('SATUAN', 'UOM')}<br />(Order)</th>
+                  <th rowSpan={2} className="border border-black px-1 py-1 w-11">{tr('STOCK', 'OPENING')}<br />{tr('AWAL', 'STOCK')}</th>
                   <th rowSpan={2} className="border border-black px-1 py-1 w-11">RECEIVED</th>
                   <th colSpan={pkkDayNumbers.length} className="border border-black px-1 py-0.5 bg-[#E5E7EB]">
-                    PEMAKAIAN HARIAN PKK — TANGGAL (1 s/d {pkkDayNumbers.length})
+                    {tr(
+                      `PEMAKAIAN HARIAN PKK — TANGGAL (1 s/d ${pkkDayNumbers.length})`,
+                      `DAILY PKK USAGE — DATE (1 to ${pkkDayNumbers.length})`
+                    )}
                   </th>
                   <th rowSpan={2} className="border border-black px-1 py-1 w-12 bg-[#FEF2F2]">
-                    TOTAL<br />Pemakaian<br />PKK
+                    TOTAL<br />{tr('Pemakaian', 'PKK')}<br />{tr('PKK', 'Usage')}
                   </th>
                   <th rowSpan={2} className="border border-black px-1 py-1 w-12 bg-[#EFF6FF]">
-                    STOCK<br />AKHIR
+                    {tr('STOCK', 'CLOSING')}<br />{tr('AKHIR', 'STOCK')}
                   </th>
                   <th rowSpan={2} className="border border-black px-1 py-1 w-12">
-                    Total<br />Pemakaian<br />Dept
+                    Total<br />{tr('Pemakaian', 'Dept')}<br />{tr('Dept', 'Usage')}
                   </th>
                   <th rowSpan={2} className="border border-black px-1 py-1 w-12 bg-[#F3F4F6]">
                     Total
@@ -348,9 +357,9 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                       </td>
                       <td
                         className={`border border-black px-1 py-0.5 text-center whitespace-nowrap ${expCellClass}`}
-                        title={ev.labelId}
+                        title={language === 'en' ? ev.labelEn : ev.labelId}
                       >
-                        {row.expiredLabel || formatPkkExpiredLabel(row.expiredDate, 'id')}
+                        {formatPkkExpiredLabel(row.expiredDate, language) || row.expiredLabel || '-'}
                       </td>
                       <td className="border border-black px-1 py-0.5 text-center whitespace-nowrap">
                         {row.uom}
@@ -459,7 +468,10 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
               <tfoot>
                 <tr className="bg-[#F3F4F6] font-bold text-black">
                   <td colSpan={5} className="border border-black px-2 py-1 text-right uppercase">
-                    TOTAL KESELURUHAN ({pkkSummary.totalItems} ITEM OBAT)
+                    {tr(
+                      `TOTAL KESELURUHAN (${pkkSummary.totalItems} ITEM OBAT)`,
+                      `GRAND TOTAL (${pkkSummary.totalItems} MEDICINES)`
+                    )}
                   </td>
                   <td className="border border-black px-1 py-1 text-center tabular-nums">
                     {pkkSummary.totalStockAwal}
@@ -471,7 +483,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                     colSpan={pkkDayNumbers.length}
                     className="border border-black px-1 py-1 text-center text-[8.5px] text-neutral-600"
                   >
-                    Rekap Pemakaian Harian Periode {report.periodLabel}
+                    {tr('Rekap Pemakaian Harian Periode', 'Daily Usage Summary Period')} {displayPeriodLabel}
                   </td>
                   <td className="border border-black px-1 py-1 text-center tabular-nums text-[#B91C1C]">
                     {pkkSummary.totalPemakaianPkk}
@@ -496,11 +508,17 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
               <div className="flex items-center gap-2">
                 <span className="inline-block w-2.5 h-2.5 rounded-sm bg-[#B91C1C]" />
                 <h3 className="text-[12px] font-extrabold uppercase tracking-wide text-black">
-                  Obat Yang Akan Expired Date &lt; 6 Bulan (Termasuk Expired)
+                  {tr(
+                    'Obat Yang Akan Expired Date < 6 Bulan (Termasuk Expired)',
+                    'Medicines Expiring < 6 Months (Including Expired)'
+                  )}
                 </h3>
               </div>
               <span className="text-[10px] font-semibold text-[#92400E]">
-                Total Terdeteksi: {pkkNearExpiredRows.length} item obat
+                {tr(
+                  `Total Terdeteksi: ${pkkNearExpiredRows.length} item obat`,
+                  `Total Detected: ${pkkNearExpiredRows.length} medicines`
+                )}
               </span>
             </div>
 
@@ -509,26 +527,26 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                 <thead>
                   <tr className="bg-[#FEF2F2] text-black font-bold text-center">
                     <th rowSpan={2} className="border border-black px-1 py-1 w-7">NO</th>
-                    <th rowSpan={2} className="border border-black px-1.5 py-1 w-16">NO ID<br />OBAT</th>
-                    <th rowSpan={2} className="border border-black px-1.5 py-1 min-w-[165px] text-left">JENIS OBAT</th>
+                    <th rowSpan={2} className="border border-black px-1.5 py-1 w-16">{tr('NO ID', 'MED')}<br />{tr('OBAT', 'ID')}</th>
+                    <th rowSpan={2} className="border border-black px-1.5 py-1 min-w-[165px] text-left">{tr('JENIS OBAT', 'MEDICINE NAME')}</th>
                     <th rowSpan={2} className="border border-black px-1.5 py-1 w-24">EXPIRED<br />DATE</th>
-                    <th rowSpan={2} className="border border-black px-1 py-1 w-12">SATUAN</th>
-                    <th rowSpan={2} className="border border-black px-1 py-1 w-11">STOCK<br />AWAL</th>
+                    <th rowSpan={2} className="border border-black px-1 py-1 w-12">{tr('SATUAN', 'UOM')}</th>
+                    <th rowSpan={2} className="border border-black px-1 py-1 w-11">{tr('STOCK', 'OPENING')}<br />{tr('AWAL', 'STOCK')}</th>
                     <th rowSpan={2} className="border border-black px-1 py-1 w-11">RECEIVED</th>
                     <th colSpan={pkkDayNumbers.length} className="border border-black px-1 py-0.5 bg-[#FEE2E2]">
-                      TANGGAL (1 s/d {pkkDayNumbers.length})
+                      {tr(`TANGGAL (1 s/d ${pkkDayNumbers.length})`, `DATE (1 to ${pkkDayNumbers.length})`)}
                     </th>
                     <th rowSpan={2} className="border border-black px-1 py-1 w-12">
-                      TOTAL<br />Pemakaian
+                      TOTAL<br />{tr('Pemakaian', 'Usage')}
                     </th>
                     <th rowSpan={2} className="border border-black px-1 py-1 w-12">
-                      STOCK<br />AKHIR
+                      {tr('STOCK', 'CLOSING')}<br />{tr('AKHIR', 'STOCK')}
                     </th>
                     <th rowSpan={2} className="border border-black px-1 py-1 w-14">
-                      Total<br />Pemakaian<br />Departemen
+                      Total<br />{tr('Pemakaian', 'Department')}<br />{tr('Departemen', 'Usage')}
                     </th>
                     <th rowSpan={2} className="border border-black px-1 py-1 w-14">
-                      Total<br />Pemakaian<br />P3K DEPT.
+                      Total<br />{tr('Pemakaian', 'First Aid')}<br />P3K DEPT.
                     </th>
                   </tr>
                   <tr className="bg-[#FEF2F2] text-black font-bold text-center">
@@ -546,7 +564,10 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                         colSpan={11 + pkkDayNumbers.length}
                         className="border border-black px-3 py-3 text-center text-emerald-700 font-semibold bg-emerald-50/40"
                       >
-                        Tidak ada obat yang sudah expired atau mendekati expired &lt; 6 bulan pada periode {report.periodLabel}.
+                        {tr(
+                          `Tidak ada obat yang sudah expired atau mendekati expired < 6 bulan pada periode ${displayPeriodLabel}.`,
+                          `No expired or near-expiry (< 6 months) medicines in period ${displayPeriodLabel}.`
+                        )}
                       </td>
                     </tr>
                   ) : (
@@ -574,8 +595,10 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                                 : 'bg-amber-100 text-[#92400E]'
                             }`}
                           >
-                            <div>{row.expiredLabel || formatPkkExpiredLabel(row.expiredDate, 'id')}</div>
-                            <div className="text-[7.5px] font-normal">{ev.labelId}</div>
+                            <div>{formatPkkExpiredLabel(row.expiredDate, language) || row.expiredLabel || '-'}</div>
+                            <div className="text-[7.5px] font-normal">
+                              {language === 'en' ? ev.labelEn : ev.labelId}
+                            </div>
                           </td>
                           <td className="border border-black px-1 py-0.5 text-center whitespace-nowrap">
                             {row.uom}
@@ -638,37 +661,37 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
             <thead>
               <tr className="bg-[#F3F4F6] text-black font-bold text-center">
                 <th className="border border-black px-1.5 py-1.5 w-8">No.</th>
-                <th className="border border-black px-2 py-1.5 w-36">Kategori</th>
+                <th className="border border-black px-2 py-1.5 w-36">{tr('Kategori', 'Category')}</th>
                 <th className="border border-black px-1.5 py-1.5 w-8">No.</th>
-                <th className="border border-black px-1.5 py-1.5 w-16">Code Item</th>
-                <th className="border border-black px-2 py-1.5 min-w-[200px] text-left">Item_Name</th>
+                <th className="border border-black px-1.5 py-1.5 w-16">{tr('Code Item', 'Item Code')}</th>
+                <th className="border border-black px-2 py-1.5 min-w-[200px] text-left">{tr('Item_Name', 'Item Name')}</th>
                 <th className="border border-black px-1.5 py-1.5 w-12">UOM</th>
                 <th className="border border-black px-1.5 py-1.5 w-14">
-                  Stok
+                  {tr('Stok', 'Opening')}
                   <br />
-                  Awal
+                  {tr('Awal', 'Stock')}
                 </th>
-                <th className="border border-black px-1.5 py-1.5 w-14">Terima</th>
-                <th className="border border-black px-1.5 py-1.5 w-14">Pakai</th>
+                <th className="border border-black px-1.5 py-1.5 w-14">{tr('Terima', 'Receive')}</th>
+                <th className="border border-black px-1.5 py-1.5 w-14">{tr('Pakai', 'Usage')}</th>
                 <th className="border border-black px-1.5 py-1.5 w-14">
-                  Stock
+                  {tr('Stock', 'Closing')}
                   <br />
-                  Akhir
+                  {tr('Akhir', 'Stock')}
                 </th>
                 <th className="border border-black px-1.5 py-1.5 w-14">
-                  Minimum
+                  {tr('Minimum', 'Min.')}
                   <br />
-                  Stok
+                  {tr('Stok', 'Stock')}
                 </th>
-                <th className="border border-black px-2 py-1.5 w-32">Lokasi Simpan</th>
-                <th className="border border-black px-2 py-1.5 min-w-[165px]">Keterangan</th>
+                <th className="border border-black px-2 py-1.5 w-32">{tr('Lokasi Simpan', 'Location')}</th>
+                <th className="border border-black px-2 py-1.5 min-w-[165px]">{tr('Keterangan', 'Remarks')}</th>
               </tr>
             </thead>
             <tbody>
               {groupedCheckRows.map((grp) =>
                 grp.rows.map((row, rIdx) => {
                   const isCritical = row.stockAkhir <= row.minStock;
-                  const resolved = resolveCheckRowRemark(row);
+                  const resolved = resolveCheckRowRemark(row, language);
                   const remarkColorClass = resolved.isManual
                     ? 'text-[#111827]'
                     : resolved.auto.level === 'CRITICAL'
@@ -773,8 +796,14 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                         className="border border-black px-2 py-1 text-left group/note"
                         title={
                           resolved.isManual
-                            ? `Keterangan diedit manual oleh Admin · Rekomendasi otomatis: ${resolved.auto.text}`
-                            : `Otomatis (Target ideal: ${resolved.auto.targetIdealStock} ${row.uom}) · Klik untuk edit jika perlu`
+                            ? tr(
+                                `Keterangan diedit manual oleh Admin · Rekomendasi otomatis: ${resolved.auto.text}`,
+                                `Remark edited manually by Admin · Auto recommendation: ${resolved.auto.text}`
+                              )
+                            : tr(
+                                `Otomatis (Target ideal: ${resolved.auto.targetIdealStock} ${row.uom}) · Klik untuk edit jika perlu`,
+                                `Auto (Ideal target: ${resolved.auto.targetIdealStock} ${row.uom}) · Click to edit if needed`
+                              )
                         }
                       >
                         {editable && !report.locked && onEditCheckRow ? (
@@ -804,7 +833,10 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                                     notesManual: false,
                                   })
                                 }
-                                title={`Kembalikan ke otomatis: ${resolved.auto.text}`}
+                                title={tr(
+                                  `Kembalikan ke otomatis: ${resolved.auto.text}`,
+                                  `Revert to auto: ${resolved.auto.text}`
+                                )}
                                 className="no-print shrink-0 p-0.5 rounded text-neutral-500 hover:text-black hover:bg-neutral-200 cursor-pointer"
                               >
                                 <RotateCcw className="w-3 h-3" />
@@ -842,7 +874,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                                 });
                                 setQuickEditItemId(null);
                               }}
-                              title="Simpan Keterangan"
+                              title={tr('Simpan Keterangan', 'Save Remark')}
                               className="p-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
                             >
                               <Check className="w-3 h-3" />
@@ -857,7 +889,10 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                                   });
                                   setQuickEditItemId(null);
                                 }}
-                                title={`Kembalikan ke otomatis: ${resolved.auto.text}`}
+                                title={tr(
+                                  `Kembalikan ke otomatis: ${resolved.auto.text}`,
+                                  `Revert to auto: ${resolved.auto.text}`
+                                )}
                                 className="p-0.5 rounded border border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-100 cursor-pointer"
                               >
                                 <RotateCcw className="w-3 h-3" />
@@ -866,7 +901,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                             <button
                               type="button"
                               onClick={() => setQuickEditItemId(null)}
-                              title="Batal"
+                              title={tr('Batal', 'Cancel')}
                               className="p-0.5 rounded border border-neutral-300 bg-white text-neutral-600 hover:bg-neutral-100 cursor-pointer"
                             >
                               <X className="w-3 h-3" />
@@ -900,7 +935,10 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                                         notesManual: false,
                                       })
                                     }
-                                    title={`Kembalikan ke otomatis (${resolved.auto.text})`}
+                                    title={tr(
+                                      `Kembalikan ke otomatis (${resolved.auto.text})`,
+                                      `Revert to auto (${resolved.auto.text})`
+                                    )}
                                     className="p-0.5 rounded text-neutral-500 hover:text-black hover:bg-neutral-200 cursor-pointer"
                                   >
                                     <RotateCcw className="w-2.5 h-2.5" />
@@ -912,7 +950,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                                     setQuickEditItemId(row.itemId);
                                     setQuickEditDraft(resolved.text);
                                   }}
-                                  title="Edit Keterangan"
+                                  title={tr('Edit Keterangan', 'Edit Remark')}
                                   className="p-0.5 rounded text-neutral-500 hover:text-black hover:bg-neutral-200 cursor-pointer"
                                 >
                                   <Pencil className="w-2.5 h-2.5" />
@@ -943,18 +981,18 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
             <thead>
               <tr className="bg-[#F3F4F6] text-black font-bold text-center">
                 <th rowSpan={2} className="border border-black px-2 py-1.5 w-10">No.</th>
-                <th rowSpan={2} className="border border-black px-2 py-1.5 w-28">Kategori</th>
+                <th rowSpan={2} className="border border-black px-2 py-1.5 w-28">{tr('Kategori', 'Category')}</th>
                 <th rowSpan={2} className="border border-black px-2 py-1.5 w-24">Part_Id</th>
-                <th rowSpan={2} className="border border-black px-2 py-1.5 text-left">Item name</th>
+                <th rowSpan={2} className="border border-black px-2 py-1.5 text-left">{tr('Item name', 'Item Name')}</th>
                 <th rowSpan={2} className="border border-black px-2 py-1.5 w-14">QTY</th>
                 <th rowSpan={2} className="border border-black px-2 py-1.5 w-14">UOM</th>
-                <th rowSpan={2} className="border border-black px-2 py-1.5 w-40">Lokasi Simpan</th>
-                <th colSpan={2} className="border border-black px-2 py-1">Kondisi</th>
-                <th rowSpan={2} className="border border-black px-2 py-1.5 min-w-[165px]">Keterangan</th>
+                <th rowSpan={2} className="border border-black px-2 py-1.5 w-40">{tr('Lokasi Simpan', 'Location')}</th>
+                <th colSpan={2} className="border border-black px-2 py-1">{tr('Kondisi', 'Condition')}</th>
+                <th rowSpan={2} className="border border-black px-2 py-1.5 min-w-[165px]">{tr('Keterangan', 'Remarks')}</th>
               </tr>
               <tr className="bg-[#F3F4F6] text-black font-bold text-center">
-                <th className="border border-black px-2 py-1 w-16">Bagus</th>
-                <th className="border border-black px-2 py-1 w-16">Rusak</th>
+                <th className="border border-black px-2 py-1 w-16">{tr('Bagus', 'Good')}</th>
+                <th className="border border-black px-2 py-1 w-16">{tr('Rusak', 'Damaged')}</th>
               </tr>
             </thead>
             <tbody>
@@ -1019,7 +1057,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                           onClick={() =>
                             onEditInventoryRow(row.inventoryId, { condition: 'BAGUS' })
                           }
-                          title="Tandai kondisi Bagus"
+                          title={tr('Tandai kondisi Bagus', 'Mark as Good condition')}
                           className={`inline-flex items-center justify-center w-4 h-4 border border-black cursor-pointer transition ${
                             row.condition === 'BAGUS'
                               ? 'bg-black text-white'
@@ -1045,7 +1083,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                           onClick={() =>
                             onEditInventoryRow(row.inventoryId, { condition: 'RUSAK' })
                           }
-                          title="Tandai kondisi Rusak"
+                          title={tr('Tandai kondisi Rusak', 'Mark as Damaged condition')}
                           className={`inline-flex items-center justify-center w-4 h-4 border border-black cursor-pointer transition ${
                             row.condition === 'RUSAK'
                               ? 'bg-red-700 text-white'
@@ -1069,7 +1107,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                         <input
                           type="text"
                           value={row.notes}
-                          placeholder="Tambahkan keterangan bulanan..."
+                          placeholder={tr('Tambahkan keterangan bulanan...', 'Add monthly remarks...')}
                           onChange={(e) =>
                             onEditInventoryRow(row.inventoryId, { notes: e.target.value })
                           }
@@ -1103,7 +1141,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                               });
                               setQuickEditInvId(null);
                             }}
-                            title="Simpan Keterangan"
+                            title={tr('Simpan Keterangan', 'Save Remark')}
                             className="p-0.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
                           >
                             <Check className="w-3 h-3" />
@@ -1111,7 +1149,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                           <button
                             type="button"
                             onClick={() => setQuickEditInvId(null)}
-                            title="Batal"
+                            title={tr('Batal', 'Cancel')}
                             className="p-0.5 rounded border border-neutral-300 bg-white text-neutral-600 hover:bg-neutral-100 cursor-pointer"
                           >
                             <X className="w-3 h-3" />
@@ -1136,7 +1174,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                           >
                             {row.notes || (
                               <span className="no-print text-neutral-400 italic text-[10px]">
-                                {canQuickEditNotes && !report.locked ? 'Klik untuk catat...' : ''}
+                                {canQuickEditNotes && !report.locked ? tr('Klik untuk catat...', 'Click to add note...') : ''}
                               </span>
                             )}
                           </span>
@@ -1147,7 +1185,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                                 setQuickEditInvId(row.inventoryId);
                                 setQuickEditInvDraft(row.notes || '');
                               }}
-                              title="Edit Keterangan"
+                              title={tr('Edit Keterangan', 'Edit Remark')}
                               className="no-print opacity-0 group-hover/invnote:opacity-100 transition p-0.5 rounded text-neutral-500 hover:text-black hover:bg-neutral-200 cursor-pointer shrink-0"
                             >
                               <Pencil className="w-2.5 h-2.5" />
@@ -1162,7 +1200,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
             </tbody>
           </table>
           <p className="text-[10px] text-neutral-700 mt-1.5">
-            Ketentuan kode Part_Id: <strong>ELC</strong> = Electronic · <strong>ATK</strong> = Alat Tulis Kantor · <strong>MCH</strong> = Merchandise
+            {tr('Ketentuan kode Part_Id:', 'Part_Id code rules:')} <strong>ELC</strong> = Electronic · <strong>ATK</strong> = {tr('Alat Tulis Kantor', 'Office Stationery')} · <strong>MCH</strong> = Merchandise
           </p>
         </div>
       )}
@@ -1207,7 +1245,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                           {slot.status === 'SIGNED' && slot.signatureImageUrl ? (
                             <img
                               src={slot.signatureImageUrl}
-                              alt={`Tanda tangan ${slot.name}`}
+                              alt={tr(`Tanda tangan ${slot.name}`, `Signature of ${slot.name}`)}
                               className="max-h-14 max-w-[140px] object-contain"
                             />
                           ) : canUserSign ? (
@@ -1217,11 +1255,11 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                               className="no-print inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#E60012] text-[#E60012] hover:bg-[#E60012] hover:text-white text-[11px] font-semibold transition-colors"
                             >
                               <PenTool className="w-3.5 h-3.5" />
-                              Tanda Tangani
+                              {tr('Tanda Tangani', 'Sign Now')}
                             </button>
                           ) : (
                             <span className="text-[10px] italic text-neutral-400">
-                              (Menunggu TTD)
+                              ({tr('Menunggu TTD', 'Pending')})
                             </span>
                           )}
                         </div>
@@ -1232,7 +1270,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
                           <div className="font-semibold text-[10.5px]">{slot.jabatan}</div>
                           {slot.signedAt && (
                             <div className="text-[9px] text-neutral-500 mt-0.5 font-mono-num">
-                              {formatDateTimeIndo(slot.signedAt)}
+                              {formatDateTimeIndo(slot.signedAt, language)}
                             </div>
                           )}
                         </div>
@@ -1248,7 +1286,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
       {/* Petunjuk */}
       <div className="a3-footer-block mt-7 pt-3 border-t border-neutral-200 flex flex-col sm:flex-row sm:items-end justify-between gap-6">
         <div className="text-[10.5px] text-black leading-relaxed">
-          <div className="font-semibold mb-1">Petunjuk :</div>
+          <div className="font-semibold mb-1">{tr('Petunjuk :', 'Instructions :')}</div>
           <ol className="list-decimal pl-5 space-y-0.5">
             {instructions.map((text, idx) => (
               <li key={idx}>{text}</li>
@@ -1260,7 +1298,7 @@ export const A3ReportDocument: React.FC<A3ReportDocumentProps> = ({
         <div className="flex items-center gap-3 border border-neutral-300 rounded-lg p-2.5 bg-neutral-50 shrink-0">
           <QRCodeSVG value={verifyUrl} size={62} level="M" />
           <div className="text-[9.5px] leading-snug text-neutral-700 font-mono-num">
-            <div className="font-bold text-black">VERIFIKASI DOKUMEN</div>
+            <div className="font-bold text-black">{tr('VERIFIKASI DOKUMEN', 'DOCUMENT VERIFICATION')}</div>
             <div>ID: {report.documentId}</div>
             <div>Hash: {report.docHash}</div>
             <div>Status: {report.status}</div>

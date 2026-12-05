@@ -140,7 +140,7 @@ export const SignaturesPage: React.FC = () => {
   const getJenisLabel = (jenis: ReportType) => {
     if (jenis === 'OFFICE_SUPPLIES') return 'Office Supplies';
     if (jenis === 'OVERHEAD_GOODS') return 'Overhead Goods';
-    if (jenis === 'OBAT_PKK') return 'Obat PKK';
+    if (jenis === 'OBAT_PKK') return tr('Obat PKK', 'PKK Medicines');
     return tr('Inventaris Overhead', 'Overhead Inventory');
   };
 

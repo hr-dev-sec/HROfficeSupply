@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { useLanguage } from '../../context/LanguageContext';
 import { FORECAST_MONTH_KEYS, type RollingForecastData, type RollingForecastRow } from '../../types';
 
 interface RollingForecastDocumentProps {
@@ -30,6 +31,7 @@ export const RollingForecastDocument: React.FC<RollingForecastDocumentProps> = (
   data,
   logoUrl = '/logo-ajinomoto.png',
 }) => {
+  const { tr } = useLanguage();
   const pages = useMemo(() => {
     const groups = groupByJenis(data.rows);
     // Split naturally into ~2 balanced pages (same split point as PDF: Jenis 1..28 on Page 1, 29+ on Page 2)
@@ -69,12 +71,12 @@ export const RollingForecastDocument: React.FC<RollingForecastDocumentProps> = (
             </div>
             <div className="flex items-center gap-3">
               <div className="text-right text-[10px] text-neutral-500 font-mono-num">
-                <div>Hal. {pageIdx + 1} / {pages.length}</div>
-                <div>Update: {data.activeMonth}</div>
+                <div>{tr('Hal.', 'Page')} {pageIdx + 1} / {pages.length}</div>
+                <div>{tr('Update:', 'Updated:')} {data.activeMonth}</div>
               </div>
               <img
                 src={logoUrl}
-                alt="Logo PT Ajinomoto Indonesia"
+                alt={tr('Logo PT Ajinomoto Indonesia', 'PT Ajinomoto Indonesia Logo')}
                 referrerPolicy="no-referrer"
                 className="h-9 w-auto object-contain"
               />
@@ -83,10 +85,10 @@ export const RollingForecastDocument: React.FC<RollingForecastDocumentProps> = (
 
           {/* Metadata Departemen & Seksi */}
           <div className="grid grid-cols-[110px_12px_1fr] gap-y-0.5 text-[11px] font-medium text-black mb-3">
-            <div>Departemen</div>
+            <div>{tr('Departemen', 'Department')}</div>
             <div>:</div>
             <div className="font-semibold">{data.department}</div>
-            <div>Seksi</div>
+            <div>{tr('Seksi', 'Section')}</div>
             <div>:</div>
             <div className="font-semibold">{data.section}</div>
           </div>
@@ -100,7 +102,7 @@ export const RollingForecastDocument: React.FC<RollingForecastDocumentProps> = (
                     No.
                   </th>
                   <th rowSpan={2} className="border border-black px-1.5 py-1 w-32">
-                    Jenis
+                    {tr('Jenis', 'Category')}
                   </th>
                   <th rowSpan={2} className="border border-black px-1 py-1 w-7">
                     No.
@@ -126,10 +128,10 @@ export const RollingForecastDocument: React.FC<RollingForecastDocumentProps> = (
                     RF {data.fiscalYearLabel}
                   </th>
                   <th rowSpan={2} className="border border-black px-1.5 py-1 w-36">
-                    Est. Pemakaian per bulan
+                    {tr('Est. Pemakaian per bulan', 'Est. Monthly Usage')}
                   </th>
                   <th rowSpan={2} className="border border-black px-1.5 py-1 min-w-[155px]">
-                    Keterangan
+                    {tr('Keterangan', 'Remarks')}
                   </th>
                 </tr>
                 <tr className="bg-[#F3F4F6] text-black font-bold text-center">

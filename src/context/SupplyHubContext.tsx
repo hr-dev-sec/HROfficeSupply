@@ -82,7 +82,7 @@ import {
   normalizeMedicineKey,
   resolvePkkFunctionDescription,
 } from '../utils/pkkOrderRecommendation';
-import { useLanguage } from './LanguageContext';
+import { getStoredLanguage, useLanguage } from './LanguageContext';
 import { useToast } from './ToastContext';
 
 export function isSuperAdminJobTitle(jabatan?: string | null): boolean {
@@ -779,7 +779,7 @@ function syncInventoriesToDraftReports(
 
     const prevById = new Map((rep.inventoryRows || []).map((row) => [row.inventoryId, row]));
     const nextRows = inventories.map((inv) =>
-      buildInventoryReportRow(inv, rep.period, prevById.get(inv.id))
+      buildInventoryReportRow(inv, rep.period, prevById.get(inv.id), getStoredLanguage())
     );
     const unchanged =
       (rep.inventoryRows || []).length === nextRows.length &&
@@ -1020,7 +1020,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (!supplyHubRepository.pushFullStoreToRemote || !isSupabaseConnected) {
       return {
         ok: false,
-        error: 'Koneksi Supabase belum aktif. Isi VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY pada environment.',
+        error: trRef.current(
+          'Koneksi Supabase belum aktif. Isi VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY pada environment.',
+          'Supabase connection is not active. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your environment.'
+        ),
       };
     }
     // Tunggu antrean penulisan delta yang sedang berjalan selesai lebih dulu
@@ -1041,7 +1044,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setSyncStatus((prev) => ({
         ...prev,
         state: 'error',
-        lastError: result.error || 'Sync failed',
+        lastError: result.error || trRef.current('Sinkronisasi gagal', 'Sync failed'),
       }));
     }
     return result;
@@ -1052,7 +1055,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (!fn || !isSupabaseConnected) {
       return {
         ok: false,
-        error: 'Koneksi Supabase belum aktif. Isi VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY pada environment.',
+        error: trRef.current(
+          'Koneksi Supabase belum aktif. Isi VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY pada environment.',
+          'Supabase connection is not active. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in your environment.'
+        ),
       };
     }
     await syncChainRef.current;
@@ -1072,7 +1078,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setSyncStatus((prev) => ({
         ...prev,
         state: 'error',
-        lastError: result.error || 'Mirror sync failed',
+        lastError: result.error || trRef.current('Mirror sync gagal', 'Mirror sync failed'),
       }));
     }
     return result;
@@ -1086,7 +1092,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         projectHost: '',
         latencyMs: 0,
         canWrite: false,
-        writeError: 'VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY belum dikonfigurasi.',
+        writeError: trRef.current(
+          'VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY belum dikonfigurasi.',
+          'VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY is not configured.'
+        ),
         tables: [],
         buckets: [],
         summary: { tablesOk: 0, tablesTotal: 22, bucketsOk: 0, bucketsTotal: 2 },
@@ -1200,21 +1209,39 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const normUsername = user.username.trim().toLowerCase();
       const normEmail = user.email.trim().toLowerCase();
       if (!normUsername || !user.name.trim()) {
-        return { ok: false, error: 'Nama lengkap dan username wajib diisi.' };
+        return {
+          ok: false,
+          error: trRef.current(
+            'Nama lengkap dan username wajib diisi.',
+            'Full name and username are required.'
+          ),
+        };
       }
 
       const duplicateUsername = store.users.find(
         (u) => u.id !== user.id && u.username.toLowerCase() === normUsername
       );
       if (duplicateUsername) {
-        return { ok: false, error: `Username "${user.username}" sudah digunakan oleh ${duplicateUsername.name}.` };
+        return {
+          ok: false,
+          error: trRef.current(
+            `Username "${user.username}" sudah digunakan oleh ${duplicateUsername.name}.`,
+            `Username "${user.username}" is already used by ${duplicateUsername.name}.`
+          ),
+        };
       }
 
       const duplicateEmail = store.users.find(
         (u) => u.id !== user.id && u.email.toLowerCase() === normEmail
       );
       if (duplicateEmail) {
-        return { ok: false, error: `Email "${user.email}" sudah digunakan oleh ${duplicateEmail.name}.` };
+        return {
+          ok: false,
+          error: trRef.current(
+            `Email "${user.email}" sudah digunakan oleh ${duplicateEmail.name}.`,
+            `Email "${user.email}" is already used by ${duplicateEmail.name}.`
+          ),
+        };
       }
 
       const existing = store.users.find((u) => u.id === user.id);
@@ -1225,7 +1252,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (otherActiveSuperAdmins.length === 0) {
           return {
             ok: false,
-            error: 'Minimal harus ada 1 akun Super Admin yang aktif di sistem.',
+            error: trRef.current(
+              'Minimal harus ada 1 akun Super Admin yang aktif di sistem.',
+              'At least 1 active Super Admin account must remain in the system.'
+            ),
           };
         }
       }
@@ -1316,18 +1346,47 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       actor: User
     ): { ok: boolean; updatedTemplates: number; updatedReports: number; error?: string } => {
       if (fromUserId === toUserId) {
-        return { ok: false, updatedTemplates: 0, updatedReports: 0, error: 'Akun asal dan akun pengganti harus berbeda.' };
+        return {
+          ok: false,
+          updatedTemplates: 0,
+          updatedReports: 0,
+          error: trRef.current(
+            'Akun asal dan akun pengganti harus berbeda.',
+            'Source and replacement accounts must be different.'
+          ),
+        };
       }
       const fromUser = store.users.find((u) => u.id === fromUserId);
       const toUser = store.users.find((u) => u.id === toUserId);
       if (!fromUser || !toUser) {
-        return { ok: false, updatedTemplates: 0, updatedReports: 0, error: 'Akun tidak ditemukan.' };
+        return {
+          ok: false,
+          updatedTemplates: 0,
+          updatedReports: 0,
+          error: trRef.current('Akun tidak ditemukan.', 'Account not found.'),
+        };
       }
       if (!toUser.active) {
-        return { ok: false, updatedTemplates: 0, updatedReports: 0, error: 'Akun pengganti harus berstatus Aktif.' };
+        return {
+          ok: false,
+          updatedTemplates: 0,
+          updatedReports: 0,
+          error: trRef.current(
+            'Akun pengganti harus berstatus Aktif.',
+            'Replacement account must be Active.'
+          ),
+        };
       }
       if (deactivateOutgoing && fromUser.id === actor.id) {
-        return { ok: false, updatedTemplates: 0, updatedReports: 0, error: 'Tidak dapat menonaktifkan akun yang sedang Anda gunakan.' };
+        return {
+          ok: false,
+          updatedTemplates: 0,
+          updatedReports: 0,
+          error: trRef.current(
+            'Tidak dapat menonaktifkan akun yang sedang Anda gunakan.',
+            'Cannot deactivate your currently signed-in account.'
+          ),
+        };
       }
 
       let updatedTemplates = 0;
@@ -1414,18 +1473,30 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const deleteUser = useCallback(
     (userId: string, actor: User): { ok: boolean; error?: string } => {
       if (userId === actor.id) {
-        return { ok: false, error: 'Anda tidak dapat menghapus akun yang sedang digunakan untuk login.' };
+        return {
+          ok: false,
+          error: trRef.current(
+            'Anda tidak dapat menghapus akun yang sedang digunakan untuk login.',
+            'You cannot delete the account currently signed in.'
+          ),
+        };
       }
       const target = store.users.find((u) => u.id === userId);
       if (!target) {
-        return { ok: false, error: 'Akun tidak ditemukan.' };
+        return { ok: false, error: trRef.current('Akun tidak ditemukan.', 'Account not found.') };
       }
       if (target.role === 'SUPER_ADMIN') {
         const remainingSuper = store.users.filter(
           (u) => u.id !== userId && u.role === 'SUPER_ADMIN' && u.active
         );
         if (remainingSuper.length === 0) {
-          return { ok: false, error: 'Tidak dapat menghapus satu-satunya akun Super Admin aktif.' };
+          return {
+            ok: false,
+            error: trRef.current(
+              'Tidak dapat menghapus satu-satunya akun Super Admin aktif.',
+              'Cannot delete the only active Super Admin account.'
+            ),
+          };
         }
       }
       const usedInTemplate = store.templates.some((t) =>
@@ -1434,8 +1505,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (usedInTemplate) {
         return {
           ok: false,
-          error:
+          error: trRef.current(
             'Akun masih terdaftar pada Template Tanda Tangan. Gunakan fitur "Serah Terima Jabatan" terlebih dahulu atau nonaktifkan akun.',
+            'Account is still assigned to Signature Templates. Use "Handover Position" first or deactivate the account.'
+          ),
         };
       }
 
@@ -1690,7 +1763,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               ...(patch.location !== undefined ? { location: patch.location } : {}),
             };
             if (!row.notesManual && isLegacyOrEmptyRemark(row.notes)) {
-              updatedRow.notes = computeAutoCheckRowRemark(updatedRow).text;
+              updatedRow.notes = computeAutoCheckRowRemark(updatedRow, getStoredLanguage()).text;
               updatedRow.notesManual = false;
             }
             return updatedRow;
@@ -1813,22 +1886,37 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       entries: Array<{ itemId: string; type: 'TERIMA' | 'PAKAI'; qty: number; date: string; note: string }>,
       actor: User
     ): { ok: boolean; error?: string } => {
-      if (entries.length === 0) return { ok: false, error: 'Belum ada item yang dipilih.' };
+      if (entries.length === 0) {
+        return { ok: false, error: trRef.current('Belum ada item yang dipilih.', 'No items selected.') };
+      }
 
       // Simulate net stock per item to validate PAKAI doesn't exceed stock
       const stockMap = new Map<string, number>();
       store.items.forEach((i) => stockMap.set(i.id, i.currentStock));
 
       for (const e of entries) {
-        if (e.qty <= 0) return { ok: false, error: 'Jumlah transaksi harus lebih dari 0.' };
+        if (e.qty <= 0) {
+          return {
+            ok: false,
+            error: trRef.current(
+              'Jumlah transaksi harus lebih dari 0.',
+              'Transaction quantity must be greater than 0.'
+            ),
+          };
+        }
         const curr = stockMap.get(e.itemId) ?? 0;
         const item = store.items.find((i) => i.id === e.itemId);
-        if (!item) return { ok: false, error: 'Item tidak ditemukan.' };
+        if (!item) {
+          return { ok: false, error: trRef.current('Item tidak ditemukan.', 'Item not found.') };
+        }
         if (e.type === 'PAKAI') {
           if (curr < e.qty) {
             return {
               ok: false,
-              error: `Stok "${item.itemName}" tidak mencukupi (tersedia ${curr} ${item.uom}, diminta ${e.qty} ${item.uom}).`,
+              error: trRef.current(
+                `Stok "${item.itemName}" tidak mencukupi (tersedia ${curr} ${item.uom}, diminta ${e.qty} ${item.uom}).`,
+                `Insufficient stock for "${item.itemName}" (available ${curr} ${item.uom}, requested ${e.qty} ${item.uom}).`
+              ),
             };
           }
           stockMap.set(e.itemId, curr - e.qty);
@@ -1876,8 +1964,11 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           ) {
             criticalNotifs.push({
               id: `notif-crit-${Date.now()}-${item.id}`,
-              title: 'Stok Mencapai Batas Minimum',
-              message: `${item.itemName} tersisa ${item.currentStock} ${item.uom} (Min: ${item.minStock}).`,
+              title: trRef.current('Stok Mencapai Batas Minimum', 'Stock Reached Minimum Level'),
+              message: trRef.current(
+                `${item.itemName} tersisa ${item.currentStock} ${item.uom} (Min: ${item.minStock}).`,
+                `${item.itemName} has ${item.currentStock} ${item.uom} remaining (Min: ${item.minStock}).`
+              ),
               type: 'STOK_KRITIS',
               targetRoles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER'],
               linkTo: '/app/requests',
@@ -1961,7 +2052,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           stockAkhir,
         };
         if (!row.notesManual) {
-          updatedRow.notes = computeAutoCheckRowRemark(updatedRow).text;
+          updatedRow.notes = computeAutoCheckRowRemark(updatedRow, getStoredLanguage()).text;
         }
         return updatedRow;
       });
@@ -1982,14 +2073,28 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       actor: User
     ): { ok: boolean; error?: string } => {
       const existing = storeRef.current.transactions.find((t) => t.id === txId);
-      if (!existing) return { ok: false, error: 'Catatan transaksi tidak ditemukan.' };
+      if (!existing) {
+        return {
+          ok: false,
+          error: trRef.current('Catatan transaksi tidak ditemukan.', 'Transaction record not found.'),
+        };
+      }
 
       const cleanQty = Math.round(Number(updates.qty) || 0);
       if (updates.type !== 'OPNAME_ADJ' && cleanQty <= 0) {
-        return { ok: false, error: 'Jumlah transaksi harus lebih dari 0.' };
+        return {
+          ok: false,
+          error: trRef.current(
+            'Jumlah transaksi harus lebih dari 0.',
+            'Transaction quantity must be greater than 0.'
+          ),
+        };
       }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(updates.date)) {
-        return { ok: false, error: 'Format tanggal tidak valid.' };
+        return {
+          ok: false,
+          error: trRef.current('Format tanggal tidak valid.', 'Invalid date format.'),
+        };
       }
 
       const item = storeRef.current.items.find((i) => i.id === existing.itemId);
@@ -2000,7 +2105,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (item && item.currentStock + stockDiff < 0) {
         return {
           ok: false,
-          error: `Perubahan membuat stok "${item.itemName}" menjadi negatif (stok saat ini ${item.currentStock} ${item.uom}).`,
+          error: trRef.current(
+            `Perubahan membuat stok "${item.itemName}" menjadi negatif (stok saat ini ${item.currentStock} ${item.uom}).`,
+            `Change would make "${item.itemName}" stock negative (current stock ${item.currentStock} ${item.uom}).`
+          ),
         };
       }
 
@@ -2062,14 +2170,22 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const deleteStockTransaction = useCallback(
     (txId: string, actor: User): { ok: boolean; error?: string } => {
       const existing = storeRef.current.transactions.find((t) => t.id === txId);
-      if (!existing) return { ok: false, error: 'Catatan transaksi tidak ditemukan.' };
+      if (!existing) {
+        return {
+          ok: false,
+          error: trRef.current('Catatan transaksi tidak ditemukan.', 'Transaction record not found.'),
+        };
+      }
 
       const oldDelta = getStockTxSignedDelta(existing.type, existing.qty);
       const item = storeRef.current.items.find((i) => i.id === existing.itemId);
       if (item && item.currentStock - oldDelta < 0) {
         return {
           ok: false,
-          error: `Tidak dapat menghapus transaksi masuk ini karena stok "${item.itemName}" saat ini (${item.currentStock} ${item.uom}) lebih kecil dari jumlah yang akan dibatalkan (${existing.qty} ${item.uom}).`,
+          error: trRef.current(
+            `Tidak dapat menghapus transaksi masuk ini karena stok "${item.itemName}" saat ini (${item.currentStock} ${item.uom}) lebih kecil dari jumlah yang akan dibatalkan (${existing.qty} ${item.uom}).`,
+            `Cannot delete this incoming transaction because current stock for "${item.itemName}" (${item.currentStock} ${item.uom}) is less than the reversal amount (${existing.qty} ${item.uom}).`
+          ),
         };
       }
 
@@ -2245,7 +2361,12 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const deletePkkMedicine = useCallback(
     (id: string, actor: User): { ok: boolean; error?: string } => {
       const target = (storeRef.current.pkkMedicines || []).find((m) => m.id === id);
-      if (!target) return { ok: false, error: 'Data obat PKK tidak ditemukan.' };
+      if (!target) {
+        return {
+          ok: false,
+          error: trRef.current('Data obat PKK tidak ditemukan.', 'PKK medicine record not found.'),
+        };
+      }
       commit((prev) => ({
         ...prev,
         pkkMedicines: (prev.pkkMedicines || []).filter((m) => m.id !== id),
@@ -2285,9 +2406,22 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       meds.forEach((m) => stockMap.set(m.id, m.currentStock));
 
       for (const e of entries) {
-        if (e.qty <= 0) return { ok: false, error: 'Jumlah transaksi obat harus lebih dari 0.' };
+        if (e.qty <= 0) {
+          return {
+            ok: false,
+            error: trRef.current(
+              'Jumlah transaksi obat harus lebih dari 0.',
+              'Medicine transaction quantity must be greater than 0.'
+            ),
+          };
+        }
         const med = meds.find((m) => m.id === e.medicineId);
-        if (!med) return { ok: false, error: 'Data obat PKK tidak ditemukan.' };
+        if (!med) {
+          return {
+            ok: false,
+            error: trRef.current('Data obat PKK tidak ditemukan.', 'PKK medicine record not found.'),
+          };
+        }
         const curr = stockMap.get(e.medicineId) ?? 0;
         const isOutgoing =
           e.type === 'PAKAI_PKK' ||
@@ -2298,7 +2432,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           if (curr < e.qty) {
             return {
               ok: false,
-              error: `Stok obat "${med.namaObat}" tidak mencukupi (tersedia ${curr} ${med.uom}, diminta ${e.qty} ${med.uom}).`,
+              error: trRef.current(
+                `Stok obat "${med.namaObat}" tidak mencukupi (tersedia ${curr} ${med.uom}, diminta ${e.qty} ${med.uom}).`,
+                `Insufficient stock for medicine "${med.namaObat}" (available ${curr} ${med.uom}, requested ${e.qty} ${med.uom}).`
+              ),
             };
           }
           stockMap.set(e.medicineId, curr - e.qty);
@@ -2417,8 +2554,11 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           if (oldMed && oldMed.currentStock > med.minStock && med.currentStock <= med.minStock) {
             criticalNotifs.push({
               id: `notif-pkk-crit-${Date.now()}-${med.id}`,
-              title: 'Stok Obat PKK Mencapai Minimum',
-              message: `${med.codeObat} ${med.namaObat} tersisa ${med.currentStock} ${med.uom} (Min: ${med.minStock}).`,
+              title: trRef.current('Stok Obat PKK Mencapai Minimum', 'PKK Medicine Stock Reached Minimum'),
+              message: trRef.current(
+                `${med.codeObat} ${med.namaObat} tersisa ${med.currentStock} ${med.uom} (Min: ${med.minStock}).`,
+                `${med.codeObat} ${med.namaObat} has ${med.currentStock} ${med.uom} remaining (Min: ${med.minStock}).`
+              ),
               type: 'STOK_KRITIS',
               targetRoles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER'],
               linkTo: '/app/pkk-medicines',
@@ -2514,14 +2654,31 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       actor: User
     ): { ok: boolean; error?: string } => {
       const existing = (storeRef.current.pkkTransactions || []).find((t) => t.id === txId);
-      if (!existing) return { ok: false, error: 'Catatan transaksi obat PKK tidak ditemukan.' };
+      if (!existing) {
+        return {
+          ok: false,
+          error: trRef.current(
+            'Catatan transaksi obat PKK tidak ditemukan.',
+            'PKK medicine transaction record not found.'
+          ),
+        };
+      }
 
       const cleanQty = Math.round(Number(updates.qty) || 0);
       if (updates.type !== 'OPNAME_ADJ' && cleanQty <= 0) {
-        return { ok: false, error: 'Jumlah transaksi obat harus lebih dari 0.' };
+        return {
+          ok: false,
+          error: trRef.current(
+            'Jumlah transaksi obat harus lebih dari 0.',
+            'Medicine transaction quantity must be greater than 0.'
+          ),
+        };
       }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(updates.date)) {
-        return { ok: false, error: 'Format tanggal tidak valid.' };
+        return {
+          ok: false,
+          error: trRef.current('Format tanggal tidak valid.', 'Invalid date format.'),
+        };
       }
 
       const med = (storeRef.current.pkkMedicines || []).find((m) => m.id === existing.medicineId);
@@ -2532,7 +2689,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (med && med.currentStock + stockDiff < 0) {
         return {
           ok: false,
-          error: `Perubahan membuat stok obat "${med.namaObat}" menjadi negatif (tersedia ${med.currentStock} ${med.uom}).`,
+          error: trRef.current(
+            `Perubahan membuat stok obat "${med.namaObat}" menjadi negatif (tersedia ${med.currentStock} ${med.uom}).`,
+            `Change would make medicine "${med.namaObat}" stock negative (available ${med.currentStock} ${med.uom}).`
+          ),
         };
       }
 
@@ -2595,14 +2755,25 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const deletePkkTransaction = useCallback(
     (txId: string, actor: User): { ok: boolean; error?: string } => {
       const existing = (storeRef.current.pkkTransactions || []).find((t) => t.id === txId);
-      if (!existing) return { ok: false, error: 'Catatan transaksi obat PKK tidak ditemukan.' };
+      if (!existing) {
+        return {
+          ok: false,
+          error: trRef.current(
+            'Catatan transaksi obat PKK tidak ditemukan.',
+            'PKK medicine transaction record not found.'
+          ),
+        };
+      }
 
       const oldDelta = getPkkTxSignedDelta(existing.type, existing.qty);
       const med = (storeRef.current.pkkMedicines || []).find((m) => m.id === existing.medicineId);
       if (med && med.currentStock - oldDelta < 0) {
         return {
           ok: false,
-          error: `Tidak dapat menghapus transaksi masuk ini karena stok "${med.namaObat}" saat ini (${med.currentStock} ${med.uom}) lebih kecil dari jumlah yang akan dibatalkan (${existing.qty} ${med.uom}).`,
+          error: trRef.current(
+            `Tidak dapat menghapus transaksi masuk ini karena stok "${med.namaObat}" saat ini (${med.currentStock} ${med.uom}) lebih kecil dari jumlah yang akan dibatalkan (${existing.qty} ${med.uom}).`,
+            `Cannot delete this incoming transaction because current stock for "${med.namaObat}" (${med.currentStock} ${med.uom}) is smaller than the quantity to reverse (${existing.qty} ${med.uom}).`
+          ),
         };
       }
 
@@ -2674,8 +2845,14 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           ? [
               {
                 id: `notif-opn-${Date.now()}`,
-                title: 'Stock Opname Menunggu Persetujuan SM',
-                message: `Stock Opname ${jenis === 'OFFICE_SUPPLIES' ? 'Office Supplies' : 'Overhead Goods'} periode ${formatPeriodLong(period)} diajukan oleh ${actor.name}.`,
+                title: trRef.current(
+                  'Stock Opname Menunggu Persetujuan SM',
+                  'Stock Opname Awaiting SM Approval'
+                ),
+                message: trRef.current(
+                  `Stock Opname ${jenis === 'OFFICE_SUPPLIES' ? 'Office Supplies' : 'Overhead Goods'} periode ${formatPeriodLong(period, 'id')} diajukan oleh ${actor.name}.`,
+                  `Stock Opname for ${jenis === 'OFFICE_SUPPLIES' ? 'Office Supplies' : 'Overhead Goods'} (${formatPeriodLong(period, 'en')}) was submitted by ${actor.name}.`
+                ),
                 type: 'OPNAME',
                 targetRoles: ['SECTION_MANAGER', 'SUPER_ADMIN'],
                 linkTo: '/app/opname',
@@ -2815,7 +2992,9 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       let pkkRows: ReportPkkRow[] | undefined;
 
       if (jenis === 'INVENTARIS_OVERHEAD') {
-        inventoryRows = store.inventories.map((inv) => buildInventoryReportRow(inv, period));
+        inventoryRows = store.inventories.map((inv) =>
+          buildInventoryReportRow(inv, period, undefined, getStoredLanguage())
+        );
       } else if (jenis === 'OBAT_PKK') {
         const activeMeds = (store.pkkMedicines || []).filter((m) => !m.archived);
         const prevPkkReport =
@@ -2854,7 +3033,9 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             notes: item.notes,
           };
           const hasCustomMasterNote = !isLegacyOrEmptyRemark(item.notes);
-          draftRow.notes = hasCustomMasterNote ? item.notes : computeAutoCheckRowRemark(draftRow).text;
+          draftRow.notes = hasCustomMasterNote
+            ? item.notes
+            : computeAutoCheckRowRemark(draftRow, getStoredLanguage()).text;
           draftRow.notesManual = hasCustomMasterNote;
           return draftRow;
         });
@@ -3009,12 +3190,12 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             merged.stockAkhir = merged.stokAwal + merged.terima - merged.pakai;
             if (patch.notesManual === false) {
               merged.notesManual = false;
-              merged.notes = computeAutoCheckRowRemark(merged).text;
+              merged.notes = computeAutoCheckRowRemark(merged, getStoredLanguage()).text;
             } else if (patch.notes !== undefined) {
               merged.notes = patch.notes;
               merged.notesManual = true;
             } else if (!merged.notesManual && isLegacyOrEmptyRemark(merged.notes)) {
-              merged.notes = computeAutoCheckRowRemark(merged).text;
+              merged.notes = computeAutoCheckRowRemark(merged, getStoredLanguage()).text;
               merged.notesManual = false;
             }
             return merged;
@@ -3381,7 +3562,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         } else {
           // ROLLOVER_NEXT: pull latest Master Overhead Inventory + mutations recorded in targetPeriod
           inventoryRows = store.inventories.map((inv) =>
-            buildInventoryReportRow(inv, targetPeriod)
+            buildInventoryReportRow(inv, targetPeriod, undefined, getStoredLanguage())
           );
         }
       } else if (src.jenis === 'OBAT_PKK') {
@@ -3395,7 +3576,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               namaObat: master ? master.namaObat : row.namaObat,
               uom: master ? master.uom : row.uom,
               expiredDate: ed,
-              expiredLabel: formatPkkExpiredLabel(ed, 'id'),
+              expiredLabel: formatPkkExpiredLabel(ed, getStoredLanguage()),
               dailyUsage: { ...(row.dailyUsage || {}) },
               isNearExpiredSection: isPkkNearOrExpired(ed, targetPeriod),
             });
@@ -3428,7 +3609,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             location: master ? master.location : row.location,
           };
           if (!row.notesManual && isLegacyOrEmptyRemark(row.notes)) {
-            nextRow.notes = computeAutoCheckRowRemark(nextRow).text;
+            nextRow.notes = computeAutoCheckRowRemark(nextRow, getStoredLanguage()).text;
             nextRow.notesManual = false;
           }
           return nextRow;
@@ -3460,7 +3641,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             pakai,
             stockAkhir: stokAwal + terima - pakai,
           };
-          nextRow.notes = computeAutoCheckRowRemark(nextRow).text;
+          nextRow.notes = computeAutoCheckRowRemark(nextRow, getStoredLanguage()).text;
           nextRow.notesManual = false;
           return nextRow;
         });
@@ -3555,11 +3736,16 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const deleteMonthlyReport = useCallback(
     (reportId: string, actor: User): { ok: boolean; error?: string } => {
       const target = store.reports.find((r) => r.id === reportId);
-      if (!target) return { ok: false, error: 'Laporan tidak ditemukan.' };
+      if (!target) {
+        return { ok: false, error: trRef.current('Laporan tidak ditemukan.', 'Report not found.') };
+      }
       if (target.locked && actor.role !== 'SUPER_ADMIN') {
         return {
           ok: false,
-          error: 'Laporan Final terkunci hanya dapat dihapus oleh Super Admin.',
+          error: trRef.current(
+            'Laporan Final terkunci hanya dapat dihapus oleh Super Admin.',
+            'Locked Final reports can only be deleted by Super Admin.'
+          ),
         };
       }
 
@@ -3593,13 +3779,23 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       actor: User
     ): { ok: boolean; updatedCount: number; addedCount: number; error?: string } => {
       const rep = store.reports.find((r) => r.id === reportId);
-      if (!rep) return { ok: false, updatedCount: 0, addedCount: 0, error: 'Laporan tidak ditemukan.' };
+      if (!rep) {
+        return {
+          ok: false,
+          updatedCount: 0,
+          addedCount: 0,
+          error: trRef.current('Laporan tidak ditemukan.', 'Report not found.'),
+        };
+      }
       if (rep.locked) {
         return {
           ok: false,
           updatedCount: 0,
           addedCount: 0,
-          error: 'Laporan sudah Final & terkunci, tidak dapat diubah.',
+          error: trRef.current(
+            'Laporan sudah Final & terkunci, tidak dapat diubah.',
+            'Report is already Final & locked and cannot be modified.'
+          ),
         };
       }
 
@@ -3611,7 +3807,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const prevById = new Map((rep.inventoryRows || []).map((row) => [row.inventoryId, row]));
         const nextInvRows: ReportInventoryRow[] = store.inventories.map((inv) => {
           const prevRow = prevById.get(inv.id);
-          const built = buildInventoryReportRow(inv, rep.period, prevRow);
+          const built = buildInventoryReportRow(inv, rep.period, prevRow, getStoredLanguage());
           if (!prevRow) {
             addedCount += 1;
           } else if (
@@ -3796,7 +3992,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           location: master.location,
         };
         if (!row.notesManual && isLegacyOrEmptyRemark(row.notes)) {
-          const autoText = computeAutoCheckRowRemark(updatedRow).text;
+          const autoText = computeAutoCheckRowRemark(updatedRow, getStoredLanguage()).text;
           if (updatedRow.notes !== autoText) {
             updatedRow.notes = autoText;
             updatedRow.notesManual = false;
@@ -3824,7 +4020,9 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             notes: master.notes,
           };
           const hasCustomMasterNote = !isLegacyOrEmptyRemark(master.notes);
-          draftRow.notes = hasCustomMasterNote ? master.notes : computeAutoCheckRowRemark(draftRow).text;
+          draftRow.notes = hasCustomMasterNote
+            ? master.notes
+            : computeAutoCheckRowRemark(draftRow, getStoredLanguage()).text;
           draftRow.notesManual = hasCustomMasterNote;
           nextRows.push(draftRow);
         }
@@ -3879,22 +4077,30 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     ): { ok: boolean; updatedCount: number; error?: string } => {
       const rep = store.reports.find((r) => r.id === reportId);
       if (!rep || !rep.checkRows) {
-        return { ok: false, updatedCount: 0, error: 'Laporan stok tidak ditemukan.' };
+        return {
+          ok: false,
+          updatedCount: 0,
+          error: trRef.current('Laporan stok tidak ditemukan.', 'Stock report not found.'),
+        };
       }
       if (rep.locked) {
         return {
           ok: false,
           updatedCount: 0,
-          error: 'Laporan Final terkunci tidak dapat diubah.',
+          error: trRef.current(
+            'Laporan Final terkunci tidak dapat diubah.',
+            'Locked Final reports cannot be modified.'
+          ),
         };
       }
 
       const now = new Date().toISOString();
+      const lang = getStoredLanguage();
       let updatedCount = 0;
       const nextRows: ReportCheckRow[] = rep.checkRows.map((row) => {
         const isManual = row.notesManual === true || (!isLegacyOrEmptyRemark(row.notes) && row.notesManual !== false);
         if (isManual && !resetManualOverrides) return row;
-        const nextText = computeAutoCheckRowRemark(row).text;
+        const nextText = computeAutoCheckRowRemark(row, lang).text;
         if (row.notes !== nextText || row.notesManual !== false) {
           updatedCount += 1;
         }
@@ -3983,11 +4189,16 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       if (mode === 'REPLACE_ACTIVE') {
         const rep = store.reports.find((r) => r.id === targetReportId);
-        if (!rep) return { ok: false, error: 'Laporan target tidak ditemukan.' };
+        if (!rep) {
+          return { ok: false, error: trRef.current('Laporan target tidak ditemukan.', 'Target report not found.') };
+        }
         if (rep.locked) {
           return {
             ok: false,
-            error: 'Laporan Final yang terkunci tidak dapat ditimpa. Pilih opsi "Buat sebagai Laporan Draft Baru".',
+            error: trRef.current(
+              'Laporan Final yang terkunci tidak dapat ditimpa. Pilih opsi "Buat sebagai Laporan Draft Baru".',
+              'Locked Final reports cannot be overwritten. Choose "Create as New Draft Report".'
+            ),
           };
         }
         const hasAnySignature = rep.signatureGroups.some((g) =>
@@ -4256,17 +4467,32 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       actor: User
     ): { ok: boolean; error?: string; becameFinal?: boolean } => {
       const report = store.reports.find((r) => r.id === reportId);
-      if (!report) return { ok: false, error: 'Laporan tidak ditemukan.' };
-      if (report.locked) return { ok: false, error: 'Laporan sudah Final dan terkunci.' };
+      if (!report) {
+        return { ok: false, error: trRef.current('Laporan tidak ditemukan.', 'Report not found.') };
+      }
+      if (report.locked) {
+        return {
+          ok: false,
+          error: trRef.current('Laporan sudah Final dan terkunci.', 'Report is already Final and locked.'),
+        };
+      }
 
       const group = report.signatureGroups.find((g) => g.id === groupId);
       const slot = group?.slots.find((s) => s.id === slotId);
-      if (!group || !slot) return { ok: false, error: 'Slot tanda tangan tidak ditemukan.' };
+      if (!group || !slot) {
+        return {
+          ok: false,
+          error: trRef.current('Slot tanda tangan tidak ditemukan.', 'Signature slot not found.'),
+        };
+      }
 
       if (actor.role !== 'SUPER_ADMIN' && slot.allowedUserId !== actor.id) {
         return {
           ok: false,
-          error: `Slot ini dikhususkan untuk ${slot.name} (${slot.jabatan}).`,
+          error: trRef.current(
+            `Slot ini dikhususkan untuk ${slot.name} (${slot.jabatan}).`,
+            `This slot is designated for ${slot.name} (${slot.jabatan}).`
+          ),
         };
       }
 
@@ -4277,10 +4503,22 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const dicDone = !dicGroup || dicGroup.slots.every((s) => s.status === 'SIGNED');
 
       if (group.stage === 'DICHECK' && !dilDone) {
-        return { ok: false, error: 'Tahap "Dilaporkan oleh" harus ditandatangani terlebih dahulu.' };
+        return {
+          ok: false,
+          error: trRef.current(
+            'Tahap "Dilaporkan oleh" harus ditandatangani terlebih dahulu.',
+            'The "Reported by" stage must be signed first.'
+          ),
+        };
       }
       if (group.stage === 'MENGETAHUI' && (!dilDone || !dicDone)) {
-        return { ok: false, error: 'Seluruh slot pada tahap "Dicheck oleh" harus selesai terlebih dahulu.' };
+        return {
+          ok: false,
+          error: trRef.current(
+            'Seluruh slot pada tahap "Dicheck oleh" harus selesai terlebih dahulu.',
+            'All slots in the "Checked by" stage must be completed first.'
+          ),
+        };
       }
 
       const now = new Date().toISOString();
@@ -4337,8 +4575,11 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (updatedReport.status === 'FINAL') {
           newNotifs.push({
             id: `notif-fin-${Date.now()}`,
-            title: 'Laporan Resmi Final & Siap Diarsipkan',
-            message: `${updatedReport.documentId} (${updatedReport.periodLabel}) telah lengkap ditandatangani hingga kewenangan akhir. Admin / Super Admin kini dapat memindahkannya ke Arsip Dokumen.`,
+            title: trRef.current('Laporan Resmi Final & Siap Diarsipkan', 'Official Report Finalized & Ready to Archive'),
+            message: trRef.current(
+              `${updatedReport.documentId} (${updatedReport.periodLabel}) telah lengkap ditandatangani hingga kewenangan akhir. Admin / Super Admin kini dapat memindahkannya ke Arsip Dokumen.`,
+              `${updatedReport.documentId} (${updatedReport.periodLabel}) is fully signed through the final authority. Admin / Super Admin can now move it to Document Archive.`
+            ),
             type: 'LAPORAN',
             targetRoles: ['STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER', 'SUPER_ADMIN'],
             linkTo: '/app/reports',
@@ -4354,8 +4595,14 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             .forEach((s) => {
               newNotifs.push({
                 id: `notif-next-${Date.now()}-${s.id}`,
-                title: `Menunggu Tanda Tangan (${nextGroup.label.replace(',', '')})`,
-                message: `${updatedReport.title} periode ${updatedReport.periodLabel} siap ditandatangani.`,
+                title: trRef.current(
+                  `Menunggu Tanda Tangan (${nextGroup.label.replace(',', '')})`,
+                  `Awaiting Signature (${nextGroup.label.replace(',', '')})`
+                ),
+                message: trRef.current(
+                  `${updatedReport.title} periode ${updatedReport.periodLabel} siap ditandatangani.`,
+                  `${updatedReport.title} (${updatedReport.periodLabel}) is ready for your signature.`
+                ),
                 type: 'TANDA_TANGAN',
                 targetUserId: s.allowedUserId,
                 linkTo: '/app/signatures',
@@ -4431,8 +4678,11 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           notifications: [
             {
               id: `notif-rej-${Date.now()}`,
-              title: 'Laporan Dikembalikan ke Draft',
-              message: `${rep.documentId} ditolak oleh ${actor.name}: "${note || 'Perlu revisi'}"`,
+              title: trRef.current('Laporan Dikembalikan ke Draft', 'Report Returned to Draft'),
+              message: trRef.current(
+                `${rep.documentId} ditolak oleh ${actor.name}: "${note || 'Perlu revisi'}"`,
+                `${rep.documentId} was rejected by ${actor.name}: "${note || 'Needs revision'}"`
+              ),
               type: 'LAPORAN',
               targetRoles: ['STAFF', 'SUPER_ADMIN'],
               linkTo: '/app/reports',
@@ -4625,8 +4875,11 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       const newNotifs: AppNotification[] = pendingSlots.map((p, i) => ({
         id: `notif-rem-${Date.now()}-${i}`,
-        title: 'Pengingat Tanda Tangan Laporan',
-        message: `${actor.name} mengingatkan Anda untuk menandatangani ${rep.title} (${rep.periodLabel}).`,
+        title: trRef.current('Pengingat Tanda Tangan Laporan', 'Report Signature Reminder'),
+        message: trRef.current(
+          `${actor.name} mengingatkan Anda untuk menandatangani ${rep.title} (${rep.periodLabel}).`,
+          `${actor.name} reminds you to sign ${rep.title} (${rep.periodLabel}).`
+        ),
         type: 'PENGINGAT',
         targetUserId: p.slot.allowedUserId,
         linkTo: '/app/signatures',
@@ -4838,13 +5091,26 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       actor: User
     ): { ok: boolean; error?: string } => {
       const targetInv = storeRef.current.inventories.find((i) => i.id === inventoryId);
-      if (!targetInv) return { ok: false, error: 'Aset inventaris tidak ditemukan.' };
+      if (!targetInv) {
+        return {
+          ok: false,
+          error: trRef.current('Aset inventaris tidak ditemukan.', 'Inventory asset not found.'),
+        };
+      }
       const existingMut = targetInv.mutations.find((m) => m.id === mutationId);
-      if (!existingMut) return { ok: false, error: 'Riwayat mutasi tidak ditemukan.' };
+      if (!existingMut) {
+        return {
+          ok: false,
+          error: trRef.current('Riwayat mutasi tidak ditemukan.', 'Mutation history record not found.'),
+        };
+      }
 
       const cleanQty = updates.type === 'KONDISI' ? 0 : Math.max(1, Math.round(Number(updates.qty) || 0));
       if (!/^\d{4}-\d{2}-\d{2}$/.test(updates.date)) {
-        return { ok: false, error: 'Format tanggal tidak valid.' };
+        return {
+          ok: false,
+          error: trRef.current('Format tanggal tidak valid.', 'Invalid date format.'),
+        };
       }
 
       const oldDelta = getInvMutationDelta(existingMut.type, existingMut.qty);
@@ -4853,7 +5119,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (targetInv.qty + qtyDiff < 0) {
         return {
           ok: false,
-          error: `Perubahan membuat QTY aset "${targetInv.itemName}" menjadi negatif (QTY saat ini ${targetInv.qty}).`,
+          error: trRef.current(
+            `Perubahan membuat QTY aset "${targetInv.itemName}" menjadi negatif (QTY saat ini ${targetInv.qty}).`,
+            `Change would make "${targetInv.itemName}" asset QTY negative (current QTY ${targetInv.qty}).`
+          ),
         };
       }
 
@@ -4908,15 +5177,28 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const deleteInventoryMutation = useCallback(
     (inventoryId: string, mutationId: string, actor: User): { ok: boolean; error?: string } => {
       const targetInv = storeRef.current.inventories.find((i) => i.id === inventoryId);
-      if (!targetInv) return { ok: false, error: 'Aset inventaris tidak ditemukan.' };
+      if (!targetInv) {
+        return {
+          ok: false,
+          error: trRef.current('Aset inventaris tidak ditemukan.', 'Inventory asset not found.'),
+        };
+      }
       const existingMut = targetInv.mutations.find((m) => m.id === mutationId);
-      if (!existingMut) return { ok: false, error: 'Riwayat mutasi tidak ditemukan.' };
+      if (!existingMut) {
+        return {
+          ok: false,
+          error: trRef.current('Riwayat mutasi tidak ditemukan.', 'Mutation history record not found.'),
+        };
+      }
 
       const oldDelta = getInvMutationDelta(existingMut.type, existingMut.qty);
       if (targetInv.qty - oldDelta < 0) {
         return {
           ok: false,
-          error: `Tidak dapat menghapus mutasi masuk ini karena QTY aset "${targetInv.itemName}" saat ini (${targetInv.qty}) lebih kecil dari mutasi yang akan dibatalkan (${existingMut.qty}).`,
+          error: trRef.current(
+            `Tidak dapat menghapus mutasi masuk ini karena QTY aset "${targetInv.itemName}" saat ini (${targetInv.qty}) lebih kecil dari mutasi yang akan dibatalkan (${existingMut.qty}).`,
+            `Cannot delete this incoming mutation because "${targetInv.itemName}" current QTY (${targetInv.qty}) is smaller than the mutation to reverse (${existingMut.qty}).`
+          ),
         };
       }
 
@@ -4960,7 +5242,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     (inventoryId: string, actor: User): { ok: boolean; error?: string } => {
       const target = store.inventories.find((i) => i.id === inventoryId);
       if (!target) {
-        return { ok: false, error: 'Aset inventaris tidak ditemukan.' };
+        return {
+          ok: false,
+          error: trRef.current('Aset inventaris tidak ditemukan.', 'Inventory asset not found.'),
+        };
       }
       const now = new Date().toISOString();
       commit((prev) => {
@@ -5005,7 +5290,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const cleanName = emp.name.trim();
       const cleanNik = emp.nik.trim().toUpperCase();
       if (!cleanName) {
-        return { ok: false, error: 'Nama karyawan wajib diisi.' };
+        return {
+          ok: false,
+          error: trRef.current('Nama karyawan wajib diisi.', 'Employee name is required.'),
+        };
       }
 
       const currentEmployees = storeRef.current.employees || [];
@@ -5016,7 +5304,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         if (dupNik) {
           return {
             ok: false,
-            error: `NIK "${cleanNik}" sudah terdaftar atas nama ${dupNik.name}.`,
+            error: trRef.current(
+              `NIK "${cleanNik}" sudah terdaftar atas nama ${dupNik.name}.`,
+              `Employee ID "${cleanNik}" is already registered to ${dupNik.name}.`
+            ),
           };
         }
       }
@@ -5265,8 +5556,14 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         notifications: [
           {
             id: `notif-req-${Date.now()}`,
-            title: 'Pengambilan Barang Menunggu Approval',
-            message: `${created.requesterName} (${created.requesterSection}) mengajukan ${created.items.length} jenis barang (${totalUnits} unit).`,
+            title: trRef.current(
+              'Pengambilan Barang Menunggu Approval',
+              'Supply Request Awaiting Approval'
+            ),
+            message: trRef.current(
+              `${created.requesterName} (${created.requesterSection}) mengajukan ${created.items.length} jenis barang (${totalUnits} unit).`,
+              `${created.requesterName} (${created.requesterSection}) requested ${created.items.length} item type(s) (${totalUnits} units).`
+            ),
             type: 'LAPORAN',
             targetRoles: ['STAFF', 'SECTION_MANAGER', 'SUPER_ADMIN'],
             linkTo: '/app/requests',
@@ -5302,8 +5599,15 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       rejectionNote?: string
     ): { ok: boolean; error?: string } => {
       const req = store.itemRequests.find((r) => r.id === reqId);
-      if (!req) return { ok: false, error: 'Permintaan tidak ditemukan.' };
-      if (req.status !== 'MENUNGGU') return { ok: false, error: 'Permintaan sudah diproses.' };
+      if (!req) {
+        return { ok: false, error: trRef.current('Permintaan tidak ditemukan.', 'Request not found.') };
+      }
+      if (req.status !== 'MENUNGGU') {
+        return {
+          ok: false,
+          error: trRef.current('Permintaan sudah diproses.', 'Request has already been processed.'),
+        };
+      }
 
       if (approve) {
         const pkkMedIds = new Set((store.pkkMedicines || []).map((m) => m.id));
@@ -5319,12 +5623,23 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           const checkMap = new Map(store.items.map((i) => [i.id, i.currentStock]));
           for (const it of supplyLines) {
             const item = store.items.find((i) => i.id === it.itemId);
-            if (!item) return { ok: false, error: `Barang "${it.itemName}" tidak ditemukan di Master Item.` };
+            if (!item) {
+              return {
+                ok: false,
+                error: trRef.current(
+                  `Barang "${it.itemName}" tidak ditemukan di Master Item.`,
+                  `Item "${it.itemName}" not found in Master Items.`
+                ),
+              };
+            }
             const avail = checkMap.get(it.itemId) ?? 0;
             if (avail < it.qty) {
               return {
                 ok: false,
-                error: `Stok "${item.itemName}" tidak mencukupi (tersedia ${avail} ${item.uom}, diminta ${it.qty} ${item.uom}).`,
+                error: trRef.current(
+                  `Stok "${item.itemName}" tidak mencukupi (tersedia ${avail} ${item.uom}, diminta ${it.qty} ${item.uom}).`,
+                  `Insufficient stock for "${item.itemName}" (available ${avail} ${item.uom}, requested ${it.qty} ${item.uom}).`
+                ),
               };
             }
             checkMap.set(it.itemId, avail - it.qty);
@@ -5335,12 +5650,23 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           const checkPkkMap = new Map((store.pkkMedicines || []).map((m) => [m.id, m.currentStock]));
           for (const it of pkkLines) {
             const med = (store.pkkMedicines || []).find((m) => m.id === it.itemId);
-            if (!med) return { ok: false, error: `Obat PKK "${it.itemName}" tidak ditemukan di Master Obat PKK.` };
+            if (!med) {
+              return {
+                ok: false,
+                error: trRef.current(
+                  `Obat PKK "${it.itemName}" tidak ditemukan di Master Obat PKK.`,
+                  `PKK medicine "${it.itemName}" not found in PKK Medicine Master.`
+                ),
+              };
+            }
             const avail = checkPkkMap.get(it.itemId) ?? 0;
             if (avail < it.qty) {
               return {
                 ok: false,
-                error: `Stok obat "${med.namaObat}" tidak mencukupi (tersedia ${avail} ${med.uom}, diminta ${it.qty} ${med.uom}).`,
+                error: trRef.current(
+                  `Stok obat "${med.namaObat}" tidak mencukupi (tersedia ${avail} ${med.uom}, diminta ${it.qty} ${med.uom}).`,
+                  `Insufficient stock for medicine "${med.namaObat}" (available ${avail} ${med.uom}, requested ${it.qty} ${med.uom}).`
+                ),
               };
             }
             checkPkkMap.set(it.itemId, avail - it.qty);
@@ -5430,13 +5756,19 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       actor: User
     ): { ok: boolean; error?: string } => {
       const target = storeRef.current.itemRequests.find((r) => r.id === reqId);
-      if (!target) return { ok: false, error: 'Data permintaan tidak ditemukan.' };
+      if (!target) {
+        return { ok: false, error: trRef.current('Data permintaan tidak ditemukan.', 'Request record not found.') };
+      }
 
       const cleanName = patch.requesterName.trim();
       const cleanSection = patch.requesterSection.trim();
       const cleanDate = patch.requestDate.trim() || target.requestDate;
-      if (!cleanName) return { ok: false, error: 'Nama pemohon wajib diisi.' };
-      if (!cleanSection) return { ok: false, error: 'Seksi HR wajib dipilih.' };
+      if (!cleanName) {
+        return { ok: false, error: trRef.current('Nama pemohon wajib diisi.', 'Requester name is required.') };
+      }
+      if (!cleanSection) {
+        return { ok: false, error: trRef.current('Seksi HR wajib dipilih.', 'HR section is required.') };
+      }
 
       const isApproved = target.status === 'DISETUJUI';
       let nextItems = target.items;
@@ -5445,7 +5777,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           .map((it) => ({ ...it, qty: Math.max(1, Math.round(Number(it.qty) || 1)) }))
           .filter((it) => it.itemId && it.itemName);
         if (sanitized.length === 0) {
-          return { ok: false, error: 'Minimal harus ada 1 barang pada permintaan.' };
+          return {
+            ok: false,
+            error: trRef.current('Minimal harus ada 1 barang pada permintaan.', 'Request must include at least 1 item.'),
+          };
         }
         nextItems = sanitized;
       }
@@ -5499,7 +5834,9 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const deleteItemRequest = useCallback(
     (reqId: string, actor: User): { ok: boolean; error?: string } => {
       const target = storeRef.current.itemRequests.find((r) => r.id === reqId);
-      if (!target) return { ok: false, error: 'Data permintaan tidak ditemukan.' };
+      if (!target) {
+        return { ok: false, error: trRef.current('Data permintaan tidak ditemukan.', 'Request record not found.') };
+      }
 
       commit((prev) => ({
         ...prev,
@@ -5554,7 +5891,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           ok: false,
           updatedEmployees: 0,
           updatedRequests: 0,
-          error: 'Minimal harus ada 1 Seksi Departemen HR.',
+          error: trRef.current(
+            'Minimal harus ada 1 Seksi Departemen HR.',
+            'At least 1 HR Department Section is required.'
+          ),
         };
       }
       if (cleanJobTitles.length === 0) {
@@ -5562,7 +5902,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           ok: false,
           updatedEmployees: 0,
           updatedRequests: 0,
-          error: 'Minimal harus ada 1 Jabatan / Posisi.',
+          error: trRef.current(
+            'Minimal harus ada 1 Jabatan / Posisi.',
+            'At least 1 Job Title / Position is required.'
+          ),
         };
       }
 
@@ -5977,8 +6320,14 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         notifications: [
           {
             id: `notif-rf-${Date.now()}`,
-            title: `Rolling Forecast GA (${month}) Tervalidasi`,
-            message: `${actor.name} memvalidasi ${filled.length} item (${totalUnits} unit) untuk GA Dept. Siap dipindahkan ke Arsip Dokumen oleh Admin / Super Admin.`,
+            title: trRef.current(
+              `Rolling Forecast GA (${month}) Tervalidasi`,
+              `GA Rolling Forecast (${month}) Validated`
+            ),
+            message: trRef.current(
+              `${actor.name} memvalidasi ${filled.length} item (${totalUnits} unit) untuk GA Dept. Siap dipindahkan ke Arsip Dokumen oleh Admin / Super Admin.`,
+              `${actor.name} validated ${filled.length} item(s) (${totalUnits} units) for GA Dept. Ready for Admin / Super Admin to move to Document Archive.`
+            ),
             type: 'LAPORAN',
             targetRoles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
             linkTo: '/app/forecast',
@@ -6114,15 +6463,23 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
         return {
           ok: false,
-          error: 'Hanya Admin dan Super Admin yang berwenang memindahkan laporan ke Arsip Dokumen.',
+          error: trRef.current(
+            'Hanya Admin dan Super Admin yang berwenang memindahkan laporan ke Arsip Dokumen.',
+            'Only Admin and Super Admin are authorized to move reports to Document Archive.'
+          ),
         };
       }
       const rep = store.reports.find((r) => r.id === reportId);
-      if (!rep) return { ok: false, error: 'Laporan tidak ditemukan.' };
+      if (!rep) {
+        return { ok: false, error: trRef.current('Laporan tidak ditemukan.', 'Report not found.') };
+      }
       if (rep.status !== 'FINAL' && !rep.locked) {
         return {
           ok: false,
-          error: 'Laporan harus selesai ditandatangani hingga tahap akhir (FINAL) sebelum dipindahkan ke Arsip Dokumen.',
+          error: trRef.current(
+            'Laporan harus selesai ditandatangani hingga tahap akhir (FINAL) sebelum dipindahkan ke Arsip Dokumen.',
+            'Report must be fully signed through the final authority (FINAL) before moving to Document Archive.'
+          ),
         };
       }
 
@@ -6181,7 +6538,13 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       } catch (err) {
         return {
           ok: false,
-          error: err instanceof Error ? err.message : 'Gagal memindahkan laporan ke Arsip Dokumen.',
+          error:
+            err instanceof Error
+              ? err.message
+              : trRef.current(
+                  'Gagal memindahkan laporan ke Arsip Dokumen.',
+                  'Failed to move report to Document Archive.'
+                ),
         };
       }
     },
@@ -6197,7 +6560,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
         return {
           ok: false,
-          error: 'Hanya Admin dan Super Admin yang berwenang memindahkan Rolling Forecast ke Arsip Dokumen.',
+          error: trRef.current(
+            'Hanya Admin dan Super Admin yang berwenang memindahkan Rolling Forecast ke Arsip Dokumen.',
+            'Only Admin and Super Admin are authorized to move Rolling Forecast to Document Archive.'
+          ),
         };
       }
 
@@ -6205,7 +6571,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!latestSub) {
         return {
           ok: false,
-          error: `Rolling Forecast bulan ${month} belum disimpan/divalidasi. Lakukan "Simpan & Validasi GA" terlebih dahulu.`,
+          error: trRef.current(
+            `Rolling Forecast bulan ${month} belum disimpan/divalidasi. Lakukan "Simpan & Validasi GA" terlebih dahulu.`,
+            `Rolling Forecast for ${month} has not been saved/validated yet. Please run "Save & Validate GA" first.`
+          ),
         };
       }
 
@@ -6273,7 +6642,13 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       } catch (err) {
         return {
           ok: false,
-          error: err instanceof Error ? err.message : 'Gagal memindahkan Rolling Forecast ke Arsip Dokumen.',
+          error:
+            err instanceof Error
+              ? err.message
+              : trRef.current(
+                  'Gagal memindahkan Rolling Forecast ke Arsip Dokumen.',
+                  'Failed to move Rolling Forecast to Document Archive.'
+                ),
         };
       }
     },
@@ -6517,7 +6892,8 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           store.pkkMedicines || [],
           store.pkkTransactions || [],
           [],
-          period
+          period,
+          getStoredLanguage()
         );
         initialRows = recs.slice(0, 20).map((rec, idx) => ({
           id: `pkk-po-row-${periodYMCompact}-${String(idx + 1).padStart(2, '0')}-${Date.now()}`,
@@ -6584,12 +6960,29 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const deletePkkPurchasePeriod = useCallback(
     (orderId: string, actor: User): { ok: boolean; error?: string } => {
       if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
-        return { ok: false, error: 'Hanya Admin & Super Admin yang dapat menghapus periode request.' };
+        return {
+          ok: false,
+          error: trRef.current(
+            'Hanya Admin & Super Admin yang dapat menghapus periode request.',
+            'Only Admin & Super Admin can delete a request period.'
+          ),
+        };
       }
       const target = (store.pkkPurchaseRequests || []).find((o) => o.id === orderId);
-      if (!target) return { ok: false, error: 'Dokumen request tidak ditemukan.' };
+      if (!target) {
+        return {
+          ok: false,
+          error: trRef.current('Dokumen request tidak ditemukan.', 'Purchase request document not found.'),
+        };
+      }
       if ((store.pkkPurchaseRequests || []).length <= 1) {
-        return { ok: false, error: 'Minimal harus ada satu dokumen periode Request Obat PKK.' };
+        return {
+          ok: false,
+          error: trRef.current(
+            'Minimal harus ada satu dokumen periode Request Obat PKK.',
+            'At least one PKK Medicine Request period document must remain.'
+          ),
+        };
       }
 
       commit((prev) => ({
@@ -6672,10 +7065,18 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       actor: User
     ): { ok: boolean; error?: string } => {
       if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
-        return { ok: false, error: 'Hanya Admin & Super Admin yang dapat mengubah item request.' };
+        return {
+          ok: false,
+          error: trRef.current(
+            'Hanya Admin & Super Admin yang dapat mengubah item request.',
+            'Only Admin & Super Admin can modify request items.'
+          ),
+        };
       }
       const cleanName = rowInput.namaBarang.trim();
-      if (!cleanName) return { ok: false, error: 'Nama barang wajib diisi.' };
+      if (!cleanName) {
+        return { ok: false, error: trRef.current('Nama barang wajib diisi.', 'Item name is required.') };
+      }
 
       const stokAkhir = Math.max(0, Math.round(Number(rowInput.stokAkhir) || 0));
       const requestQty = Math.max(0, Math.round(Number(rowInput.requestQty) || 0));
@@ -6701,9 +7102,12 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                     stokAkhir,
                     requestQty,
                     totalEstimasiStok: stokAkhir + requestQty,
-                    keterangan: rowInput.keterangan.trim() || 'Untuk stok bulanan obat PKK',
+                    keterangan:
+                      rowInput.keterangan.trim() ||
+                      trRef.current('Untuk stok bulanan obat PKK', 'For monthly PKK medicine stock'),
                     lampiranFungsi:
-                      rowInput.lampiranFungsi.trim() || resolvePkkFunctionDescription(cleanName),
+                      rowInput.lampiranFungsi.trim() ||
+                      resolvePkkFunctionDescription(cleanName, getStoredLanguage()),
                     recommendationReason: rowInput.recommendationReason ?? r.recommendationReason,
                   }
                 : r
@@ -6719,9 +7123,12 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               stokAkhir,
               requestQty,
               totalEstimasiStok: stokAkhir + requestQty,
-              keterangan: rowInput.keterangan.trim() || 'Untuk stok bulanan obat PKK',
+              keterangan:
+                rowInput.keterangan.trim() ||
+                trRef.current('Untuk stok bulanan obat PKK', 'For monthly PKK medicine stock'),
               lampiranFungsi:
-                rowInput.lampiranFungsi.trim() || resolvePkkFunctionDescription(cleanName),
+                rowInput.lampiranFungsi.trim() ||
+                resolvePkkFunctionDescription(cleanName, getStoredLanguage()),
               recommendationReason: rowInput.recommendationReason || 'MANUAL',
             };
             updatedRows = [...o.rows, newRow];
@@ -6910,8 +7317,11 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 stokAkhir,
                 requestQty: reqQty,
                 totalEstimasiStok: stokAkhir + reqQty,
-                keterangan: p.keterangan || 'Untuk stok bulanan obat PKK',
-                lampiranFungsi: p.lampiranFungsi || resolvePkkFunctionDescription(p.namaBarang),
+                keterangan:
+                  p.keterangan ||
+                  trRef.current('Untuk stok bulanan obat PKK', 'For monthly PKK medicine stock'),
+                lampiranFungsi:
+                  p.lampiranFungsi || resolvePkkFunctionDescription(p.namaBarang, getStoredLanguage()),
                 recommendationReason: p.reason,
               });
             }
@@ -6951,11 +7361,22 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
         return {
           ok: false,
-          error: 'Hanya Admin & Super Admin yang berwenang memvalidasi Request Pembelian Obat PKK.',
+          error: trRef.current(
+            'Hanya Admin & Super Admin yang berwenang memvalidasi Request Pembelian Obat PKK.',
+            'Only Admin & Super Admin are authorized to validate PKK Medicine Purchase Requests.'
+          ),
         };
       }
       const target = (store.pkkPurchaseRequests || []).find((o) => o.id === orderId);
-      if (!target) return { ok: false, error: 'Dokumen Request Obat PKK tidak ditemukan.' };
+      if (!target) {
+        return {
+          ok: false,
+          error: trRef.current(
+            'Dokumen Request Obat PKK tidak ditemukan.',
+            'PKK Medicine Request document not found.'
+          ),
+        };
+      }
       const now = new Date().toISOString();
       const totalUnits = target.rows.reduce((s, r) => s + (r.requestQty || 0), 0);
 
@@ -6978,8 +7399,14 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             ? [
                 {
                   id: `notif-pkk-po-${Date.now()}`,
-                  title: `Request Obat PKK (${target.periodLabel}) ${status}`,
-                  message: `${actor.name} memvalidasi ${target.documentNo} (${target.rows.length} item · ${totalUnits} total unit request). Siap dipindahkan ke Arsip Dokumen oleh Admin / Super Admin.`,
+                  title: trRef.current(
+                    `Request Obat PKK (${target.periodLabel}) ${status}`,
+                    `PKK Medicine Request (${target.periodLabel}) ${status}`
+                  ),
+                  message: trRef.current(
+                    `${actor.name} memvalidasi ${target.documentNo} (${target.rows.length} item · ${totalUnits} total unit request). Siap dipindahkan ke Arsip Dokumen oleh Admin / Super Admin.`,
+                    `${actor.name} validated ${target.documentNo} (${target.rows.length} items · ${totalUnits} requested units). Ready for Admin / Super Admin to move to Document Archive.`
+                  ),
                   type: 'LAPORAN',
                   targetRoles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
                   linkTo: '/app/pkk-orders',
@@ -7017,11 +7444,22 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
         return {
           ok: false,
-          error: 'Hanya Admin dan Super Admin yang berwenang memindahkan Request Obat PKK ke Arsip Dokumen.',
+          error: trRef.current(
+            'Hanya Admin dan Super Admin yang berwenang memindahkan Request Obat PKK ke Arsip Dokumen.',
+            'Only Admin and Super Admin are authorized to move PKK Medicine Requests to Document Archive.'
+          ),
         };
       }
       const order = (store.pkkPurchaseRequests || []).find((o) => o.id === orderId);
-      if (!order) return { ok: false, error: 'Dokumen Request Obat PKK tidak ditemukan.' };
+      if (!order) {
+        return {
+          ok: false,
+          error: trRef.current(
+            'Dokumen Request Obat PKK tidak ditemukan.',
+            'PKK Medicine Request document not found.'
+          ),
+        };
+      }
 
       try {
         const meta = buildPkkPurchaseArchiveMeta(order);
@@ -7080,7 +7518,10 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           error:
             err instanceof Error
               ? err.message
-              : 'Gagal memindahkan Request Obat PKK ke Arsip Dokumen.',
+              : trRef.current(
+                  'Gagal memindahkan Request Obat PKK ke Arsip Dokumen.',
+                  'Failed to move PKK Medicine Request to Document Archive.'
+                ),
         };
       }
     },

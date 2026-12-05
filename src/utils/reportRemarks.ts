@@ -48,7 +48,7 @@ export const AUTO_REMARK_SCHEME_RULES: AutoRemarkSchemeRule[] = [
     conditionId: 'Stock Akhir <= 0',
     conditionEn: 'Closing Stock <= 0',
     resultTemplateId: 'Stok habis · Order ±[Rekomendasi] [UOM]',
-    resultTemplateEn: 'Stok habis · Order ±[Recommended] [UOM]',
+    resultTemplateEn: 'Out of stock · Order ±[Recommended] [UOM]',
   },
   {
     code: 'BELOW_MIN',
@@ -56,7 +56,7 @@ export const AUTO_REMARK_SCHEME_RULES: AutoRemarkSchemeRule[] = [
     conditionId: '0 < Stock Akhir < Minimum Stok',
     conditionEn: '0 < Closing Stock < Minimum Stock',
     resultTemplateId: 'Di bawah min. (-[Selisih]) · Order ±[Rekomendasi] [UOM]',
-    resultTemplateEn: 'Di bawah min. (-[Shortfall]) · Order ±[Recommended] [UOM]',
+    resultTemplateEn: 'Below min. (-[Shortfall]) · Order ±[Recommended] [UOM]',
   },
   {
     code: 'AT_MIN',
@@ -64,7 +64,7 @@ export const AUTO_REMARK_SCHEME_RULES: AutoRemarkSchemeRule[] = [
     conditionId: 'Minimum Stok > 0 dan Stock Akhir = Minimum Stok',
     conditionEn: 'Minimum Stock > 0 and Closing Stock = Minimum Stock',
     resultTemplateId: 'Batas min. · Siapkan order ±[Rekomendasi] [UOM]',
-    resultTemplateEn: 'Batas min. · Siapkan order ±[Recommended] [UOM]',
+    resultTemplateEn: 'At min. limit · Prep order ±[Recommended] [UOM]',
   },
   {
     code: 'HIGH_USAGE',
@@ -72,7 +72,7 @@ export const AUTO_REMARK_SCHEME_RULES: AutoRemarkSchemeRule[] = [
     conditionId: 'Stock Akhir > Min. Stok, namun Stock Akhir < Pakai bulan ini',
     conditionEn: 'Closing Stock > Min. Stock, but Closing Stock < Monthly Usage',
     resultTemplateId: 'Pemakaian tinggi · Pantau (<1 bln)',
-    resultTemplateEn: 'Pemakaian tinggi · Pantau (<1 bln)',
+    resultTemplateEn: 'High usage · Monitor (<1 mo)',
   },
   {
     code: 'NEAR_MIN',
@@ -80,7 +80,7 @@ export const AUTO_REMARK_SCHEME_RULES: AutoRemarkSchemeRule[] = [
     conditionId: 'Stock Akhir > Min. Stok dan <= 125% Minimum Stok',
     conditionEn: 'Closing Stock > Min. Stock and <= 125% of Minimum Stock',
     resultTemplateId: 'Mendekati min. · Pantau stok',
-    resultTemplateEn: 'Mendekati min. · Pantau stok',
+    resultTemplateEn: 'Approaching min. · Monitor stock',
   },
   {
     code: 'SAFE',
@@ -90,7 +90,7 @@ export const AUTO_REMARK_SCHEME_RULES: AutoRemarkSchemeRule[] = [
     resultTemplateId:
       'Stok aman (otomatis mendeteksi "Slow moving" jika >= 4× Min. & Pakai = 0, atau "Baru restock" jika Terima > 0 & Pakai = 0)',
     resultTemplateEn:
-      'Stok aman (auto-flags "Slow moving" if >= 4× Min. & Usage = 0, or "Baru restock" if Receive > 0 & Usage = 0)',
+      'Stock safe (auto-flags "Slow moving" if >= 4× Min. & Usage = 0, or "Restocked" if Receive > 0 & Usage = 0)',
   },
 ];
 
@@ -104,12 +104,14 @@ const LEGACY_AUTO_PHRASES = new Set([
   'perlu pengisian ulang stok',
   'perlu restock',
   'order ulang',
+  'stock safe',
+  'out of stock',
 ]);
 
 export function isLegacyOrEmptyRemark(notes?: string): boolean {
   const normalized = (notes || '').trim().toLowerCase();
   if (LEGACY_AUTO_PHRASES.has(normalized)) return true;
-  // Also recognize remarks previously produced by this auto engine
+  // Also recognize remarks previously produced by this auto engine (ID & EN)
   if (
     normalized.startsWith('stok habis · order') ||
     normalized.startsWith('stok habis (0') ||
@@ -118,7 +120,15 @@ export function isLegacyOrEmptyRemark(notes?: string): boolean {
     normalized.startsWith('pemakaian tinggi · pantau') ||
     normalized.startsWith('mendekati min. · pantau') ||
     normalized.startsWith('stok aman · slow moving') ||
-    normalized.startsWith('stok aman · baru restock')
+    normalized.startsWith('stok aman · baru restock') ||
+    normalized.startsWith('out of stock · order') ||
+    normalized.startsWith('out of stock (0') ||
+    normalized.startsWith('below min. (-') ||
+    normalized.startsWith('at min. limit · prep order') ||
+    normalized.startsWith('high usage · monitor') ||
+    normalized.startsWith('approaching min. · monitor') ||
+    normalized.startsWith('stock safe · slow moving') ||
+    normalized.startsWith('stock safe · restocked')
   ) {
     return true;
   }
@@ -133,7 +143,8 @@ export function isLegacyOrEmptyRemark(notes?: string): boolean {
  *   Rekomendasi Order = max(1, Target Stok Ideal - max(0, Stock Akhir))
  */
 export function computeAutoCheckRowRemark(
-  row: Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'stockAkhir' | 'minStock' | 'uom'>
+  row: Pick<ReportCheckRow, 'stokAwal' | 'terima' | 'pakai' | 'stockAkhir' | 'minStock' | 'uom'>,
+  lang: 'id' | 'en' = 'id'
 ): AutoRemarkResult {
   const akhir = Number.isFinite(row.stockAkhir) ? row.stockAkhir : 0;
   const min = Math.max(0, Number.isFinite(row.minStock) ? row.minStock : 0);
@@ -153,7 +164,10 @@ export function computeAutoCheckRowRemark(
   if (akhir <= 0) {
     if (min > 0 || pakai > 0) {
       return {
-        text: `Stok habis · Order ±${recommendedOrderQty}${uomSuffix}`,
+        text:
+          lang === 'en'
+            ? `Out of stock · Order ±${recommendedOrderQty}${uomSuffix}`
+            : `Stok habis · Order ±${recommendedOrderQty}${uomSuffix}`,
         level: 'CRITICAL',
         ruleCode: 'OUT_OF_STOCK',
         recommendedOrderQty,
@@ -162,7 +176,7 @@ export function computeAutoCheckRowRemark(
       };
     }
     return {
-      text: `Stok habis (0${uomSuffix})`,
+      text: lang === 'en' ? `Out of stock (0${uomSuffix})` : `Stok habis (0${uomSuffix})`,
       level: 'CRITICAL',
       ruleCode: 'OUT_OF_STOCK',
       recommendedOrderQty: 0,
@@ -174,7 +188,10 @@ export function computeAutoCheckRowRemark(
   // 2. Below minimum stock
   if (min > 0 && akhir < min) {
     return {
-      text: `Di bawah min. (-${shortfall}) · Order ±${recommendedOrderQty}${uomSuffix}`,
+      text:
+        lang === 'en'
+          ? `Below min. (-${shortfall}) · Order ±${recommendedOrderQty}${uomSuffix}`
+          : `Di bawah min. (-${shortfall}) · Order ±${recommendedOrderQty}${uomSuffix}`,
       level: 'CRITICAL',
       ruleCode: 'BELOW_MIN',
       recommendedOrderQty,
@@ -186,7 +203,10 @@ export function computeAutoCheckRowRemark(
   // 3. Exactly at minimum stock threshold
   if (min > 0 && akhir === min) {
     return {
-      text: `Batas min. · Siapkan order ±${recommendedOrderQty}${uomSuffix}`,
+      text:
+        lang === 'en'
+          ? `At min. limit · Prep order ±${recommendedOrderQty}${uomSuffix}`
+          : `Batas min. · Siapkan order ±${recommendedOrderQty}${uomSuffix}`,
       level: 'WARNING',
       ruleCode: 'AT_MIN',
       recommendedOrderQty,
@@ -198,7 +218,8 @@ export function computeAutoCheckRowRemark(
   // 4. High consumption: closing stock won't cover next month's usage rate
   if (pakai > 0 && akhir < pakai) {
     return {
-      text: 'Pemakaian tinggi · Pantau (<1 bln)',
+      text:
+        lang === 'en' ? 'High usage · Monitor (<1 mo)' : 'Pemakaian tinggi · Pantau (<1 bln)',
       level: 'WATCH',
       ruleCode: 'HIGH_USAGE',
       recommendedOrderQty: Math.max(1, targetIdealStock - akhir),
@@ -210,7 +231,8 @@ export function computeAutoCheckRowRemark(
   // 5. Near minimum buffer (within +25% of minimum stock)
   if (min > 0 && akhir <= Math.ceil(min * 1.25)) {
     return {
-      text: 'Mendekati min. · Pantau stok',
+      text:
+        lang === 'en' ? 'Approaching min. · Monitor stock' : 'Mendekati min. · Pantau stok',
       level: 'WATCH',
       ruleCode: 'NEAR_MIN',
       recommendedOrderQty: Math.max(0, targetIdealStock - akhir),
@@ -222,7 +244,7 @@ export function computeAutoCheckRowRemark(
   // 6. Safe stock — refine with movement insight
   if (min > 0 && akhir >= min * 4 && pakai === 0) {
     return {
-      text: 'Stok aman · Slow moving',
+      text: lang === 'en' ? 'Stock safe · Slow moving' : 'Stok aman · Slow moving',
       level: 'SAFE',
       ruleCode: 'SLOW_MOVING',
       recommendedOrderQty: 0,
@@ -233,7 +255,8 @@ export function computeAutoCheckRowRemark(
 
   if (terima > 0 && pakai === 0) {
     return {
-      text: `Stok aman · Baru restock (+${terima})`,
+      text:
+        lang === 'en' ? `Stock safe · Restocked (+${terima})` : `Stok aman · Baru restock (+${terima})`,
       level: 'SAFE',
       ruleCode: 'RESTOCKED',
       recommendedOrderQty: 0,
@@ -243,7 +266,7 @@ export function computeAutoCheckRowRemark(
   }
 
   return {
-    text: 'Stok aman',
+    text: lang === 'en' ? 'Stock safe' : 'Stok aman',
     level: 'SAFE',
     ruleCode: 'SAFE',
     recommendedOrderQty: 0,
@@ -261,9 +284,10 @@ export function resolveCheckRowRemark(
   row: Pick<
     ReportCheckRow,
     'stokAwal' | 'terima' | 'pakai' | 'stockAkhir' | 'minStock' | 'uom' | 'notes' | 'notesManual'
-  >
+  >,
+  lang: 'id' | 'en' = 'id'
 ): ResolvedCheckRowRemark {
-  const auto = computeAutoCheckRowRemark(row);
+  const auto = computeAutoCheckRowRemark(row, lang);
 
   if (row.notesManual === true) {
     return { text: row.notes, isManual: true, auto };
@@ -311,7 +335,11 @@ function isAutoInventoryRemark(notes?: string): boolean {
     low.startsWith('mutasi ') ||
     low.startsWith('kondisi rusak') ||
     low.startsWith('stok kosong') ||
-    low.startsWith('update kondisi')
+    low.startsWith('update kondisi') ||
+    low.startsWith('mutation ') ||
+    low.startsWith('damaged condition') ||
+    low.startsWith('empty stock') ||
+    low.startsWith('condition updated')
   );
 }
 
@@ -323,25 +351,34 @@ function isAutoInventoryRemark(notes?: string): boolean {
 export function buildInventoryReportRow(
   inv: OverheadInventoryItem,
   period: string,
-  existingRow?: ReportInventoryRow
+  existingRow?: ReportInventoryRow,
+  lang: 'id' | 'en' = 'id'
 ): ReportInventoryRow {
   const mut = summarizeInventoryPeriodMutations(inv, period);
-  const periodShort = formatPeriodShort(period, 'id');
+  const periodShort = formatPeriodShort(period, lang);
 
   const autoParts: string[] = [];
   if (mut.inQty > 0 || mut.outQty > 0) {
     const flow: string[] = [];
     if (mut.inQty > 0) flow.push(`+${mut.inQty}`);
     if (mut.outQty > 0) flow.push(`-${mut.outQty}`);
-    autoParts.push(`Mutasi ${periodShort}: ${flow.join(' / ')}`);
+    autoParts.push(
+      lang === 'en' ? `Mutation ${periodShort}: ${flow.join(' / ')}` : `Mutasi ${periodShort}: ${flow.join(' / ')}`
+    );
   } else if (mut.conditionUpdates > 0) {
-    autoParts.push(`Update kondisi (${periodShort})`);
+    autoParts.push(
+      lang === 'en' ? `Condition updated (${periodShort})` : `Update kondisi (${periodShort})`
+    );
   }
 
   if (inv.condition === 'RUSAK') {
-    autoParts.push('Kondisi rusak · Perlu tindak lanjut');
+    autoParts.push(
+      lang === 'en' ? 'Damaged condition · Follow-up needed' : 'Kondisi rusak · Perlu tindak lanjut'
+    );
   } else if (inv.qty === 0) {
-    autoParts.push('Stok kosong / sudah terdistribusi');
+    autoParts.push(
+      lang === 'en' ? 'Empty stock / already distributed' : 'Stok kosong / sudah terdistribusi'
+    );
   }
 
   const autoNote = autoParts.join(' · ');

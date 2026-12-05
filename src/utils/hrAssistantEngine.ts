@@ -715,7 +715,7 @@ export function runLocalHrAssistant(
       const firstPending = pendingReports[0];
       const pendingLines = pendingReports.map((r) => {
         const slots = r.signatureGroups.flatMap((g) => g.slots.filter((s) => s.status === 'PENDING'));
-        return `- **${r.title} (${r.periodLabel})** [${r.status}] → Menunggu: ${slots.map((s) => `${s.name} (${s.jabatan})`).join(', ')}`;
+        return `- **${r.title} (${r.periodLabel})** [${r.status}] → ${t('Menunggu', 'Pending')}: ${slots.map((s) => `${s.name} (${s.jabatan})`).join(', ')}`;
       });
       return {
         reply:
@@ -1080,7 +1080,7 @@ export function runLocalHrAssistant(
           return {
             label: `${r.title} (${r.periodLabel})`,
             value: signedCount,
-            secondary: `${r.status} · ${signedCount}/${totalSlots} TTD · ${r.documentId}`,
+            secondary: `${r.status} · ${signedCount}/${totalSlots} ${t('TTD', 'Signed')} · ${r.documentId}`,
           };
         }),
       },

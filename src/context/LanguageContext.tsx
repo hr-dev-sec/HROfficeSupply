@@ -10,14 +10,26 @@ interface LanguageContextValue {
 }
 
 const LanguageContext = createContext<LanguageContextValue | undefined>(undefined);
-const LANG_KEY = 'hr_supplyhub_language';
+export const LANG_KEY = 'hr_supplyhub_language';
+
+export function getStoredLanguage(): AppLanguage {
+  try {
+    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      const saved = localStorage.getItem(LANG_KEY);
+      if (saved === 'id' || saved === 'en') return saved;
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return 'id';
+}
+
+export function trMsg(idText: string, enText: string): string {
+  return getStoredLanguage() === 'en' ? enText : idText;
+}
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [language, setLanguageState] = useState<AppLanguage>(() => {
-    const saved = localStorage.getItem(LANG_KEY);
-    if (saved === 'id' || saved === 'en') return saved;
-    return 'id';
-  });
+  const [language, setLanguageState] = useState<AppLanguage>(() => getStoredLanguage());
 
   useEffect(() => {
     document.documentElement.lang = language;

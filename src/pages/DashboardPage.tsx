@@ -446,7 +446,7 @@ export const DashboardPage: React.FC = () => {
                 { id: 'OFFICE_SUPPLIES', label: 'Office Supplies' },
                 { id: 'OVERHEAD_GOODS', label: 'Overhead Goods' },
                 { id: 'INVENTARIS_OVERHEAD', label: tr('Inventaris', 'Inventory') },
-                { id: 'OBAT_PKK', label: 'Obat PKK' },
+                { id: 'OBAT_PKK', label: tr('Obat PKK', 'PKK Medicines') },
               ] as Array<{ id: ReportType; label: string }>
             ).map((tab) => (
               <button
@@ -936,9 +936,11 @@ export const DashboardPage: React.FC = () => {
                   style={dynamicStyle}
                   className={`p-3 rounded-xl border transition-colors ${bgClass}`}
                 >
-                  <div className="text-[11px] font-bold">{cell.cabinet}</div>
+                  <div className="text-[11px] font-bold">
+                    {language === 'en' ? cell.cabinet.replace('Lemari', 'Locker') : cell.cabinet}
+                  </div>
                   <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
-                    {cell.row}
+                    {language === 'en' ? cell.row.replace('Baris', 'Row') : cell.row}
                   </div>
                   <div className="mt-2 font-mono-num text-base font-extrabold">
                     {heatmapMode === 'CRITICAL' ? cell.critCount : cell.totalItems}

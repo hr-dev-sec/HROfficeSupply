@@ -524,7 +524,7 @@ export const SettingsPage: React.FC = () => {
             {user.savedSignatureDataUrl ? (
               <img
                 src={user.savedSignatureDataUrl}
-                alt="Tanda tangan tersimpan"
+                alt={tr('Tanda tangan tersimpan', 'Saved signature')}
                 className="max-h-16 mx-auto object-contain"
               />
             ) : (
@@ -1145,7 +1145,7 @@ export const SettingsPage: React.FC = () => {
                   : tr('Uji Koneksi Database', 'Test Connection')}
               </div>
               <div className="text-[11px] text-neutral-500 mt-0.5 truncate">
-                {tr('Cek 21 tabel, 2 bucket & izin tulis', 'Check 21 tables, 2 buckets & write RLS')}
+                {tr('Cek 22 tabel, 2 bucket & izin tulis', 'Check 22 tables, 2 buckets & write RLS')}
               </div>
             </div>
           </button>
