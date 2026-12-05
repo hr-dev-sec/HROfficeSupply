@@ -15,6 +15,10 @@ import type {
   PartPrefix,
   PkkMedicineItem,
   PkkMedicineTransaction,
+  PkkPurchaseOrderRow,
+  PkkPurchaseRequest,
+  PkkPurchaseStatus,
+  PkkRecommendationReason,
   PkkTransactionType,
   ReportCheckRow,
   ReportInventoryRow,
@@ -44,14 +48,17 @@ import {
 } from '../services/mediaStorageService';
 import {
   buildFinalReportArchiveMeta,
+  buildPkkPurchaseArchiveMeta,
   buildRollingForecastArchiveMeta,
   forecastMonthKeyToPeriod,
   generateFinalReportPdfFile,
+  generatePkkPurchasePdfFile,
   generateRollingForecastPdfFile,
 } from '../utils/autoArchivePdf';
 import {
   computeDocHash,
   createDemoSignatureSvg,
+  formatDateIndo,
   formatPeriodLong,
   formatPeriodShort,
   getNextPeriod,
@@ -64,11 +71,17 @@ import {
 } from '../utils/reportRemarks';
 import {
   buildPkkReportRow,
+  evaluatePkkExpiry,
   formatPkkExpiredLabel,
   isPkkNearOrExpired,
   normalizePkkExpiredDate,
   recalculatePkkReportRow,
 } from '../utils/pkkExpiry';
+import {
+  buildPkkOrderRecommendations,
+  normalizeMedicineKey,
+  resolvePkkFunctionDescription,
+} from '../utils/pkkOrderRecommendation';
 import { useLanguage } from './LanguageContext';
 import { useToast } from './ToastContext';
 
@@ -565,6 +578,74 @@ interface SupplyHubContextValue {
     note: string,
     actor: User
   ) => RollingForecastSubmission;
+  // Request / Daftar Pembelian Obat PKK
+  createPkkPurchasePeriod: (
+    period: string,
+    actor: User,
+    options?: { copyFromOrderId?: string; prefillRecommendations?: boolean }
+  ) => PkkPurchaseRequest;
+  deletePkkPurchasePeriod: (orderId: string, actor: User) => { ok: boolean; error?: string };
+  updatePkkPurchaseMeta: (
+    orderId: string,
+    patch: Partial<
+      Pick<
+        PkkPurchaseRequest,
+        | 'documentNo'
+        | 'placeDateText'
+        | 'approverName'
+        | 'approverTitle'
+        | 'doctorName'
+        | 'doctorTitle'
+        | 'paramedicName'
+        | 'paramedicTitle'
+        | 'note'
+      >
+    >,
+    actor: User
+  ) => void;
+  upsertPkkPurchaseRow: (
+    orderId: string,
+    rowInput: {
+      id?: string;
+      medicineId?: string;
+      codeObat?: string;
+      namaBarang: string;
+      satuan: string;
+      stokAkhir: number;
+      requestQty: number;
+      keterangan: string;
+      lampiranFungsi: string;
+      recommendationReason?: PkkRecommendationReason;
+    },
+    actor: User
+  ) => { ok: boolean; error?: string };
+  deletePkkPurchaseRow: (orderId: string, rowId: string, actor: User) => void;
+  syncPkkPurchaseStockFromMaster: (orderId: string, actor: User) => number;
+  applyPkkOrderRecommendations: (
+    orderId: string,
+    picks: Array<{
+      medicineId: string;
+      codeObat: string;
+      namaBarang: string;
+      satuan: string;
+      stokAkhir: number;
+      requestQty: number;
+      keterangan: string;
+      lampiranFungsi: string;
+      reason: PkkRecommendationReason;
+    }>,
+    actor: User
+  ) => number;
+  validatePkkPurchaseOrder: (
+    orderId: string,
+    status: PkkPurchaseStatus,
+    note: string,
+    actor: User
+  ) => { ok: boolean; error?: string };
+  archivePkkPurchaseToDocuments: (
+    orderId: string,
+    actor: User
+  ) => Promise<{ ok: boolean; doc?: SystemDocument; error?: string }>;
   // Arsip & Upload Dokumen Terintegrasi Database
   addDocument: (
     doc: Omit<SystemDocument, 'uploadedByUserId' | 'uploadedByName' | 'uploadedAt' | 'updatedAt'>,
@@ -6365,6 +6446,647 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }));
   }, [commit]);
 
+  // ============================================================================
+  // Request / Daftar Pembelian Obat PKK
+  // ============================================================================
+
+  const createPkkPurchasePeriod = useCallback(
+    (
+      period: string,
+      actor: User,
+      options?: { copyFromOrderId?: string; prefillRecommendations?: boolean }
+    ): PkkPurchaseRequest => {
+      const now = new Date().toISOString();
+      const existingSamePeriod = (store.pkkPurchaseRequests || []).find((o) => o.period === period);
+      if (existingSamePeriod) return existingSamePeriod;
+
+      const latestOrder = (store.pkkPurchaseRequests || [])[0];
+      const periodYMCompact = period.replace('-', '');
+      const docNo = `REQ-PKK-${periodYMCompact}-01`;
+      const periodLabel = formatPeriodLong(period, 'id').toUpperCase();
+      const city = store.settings.locationCity || 'Mojokerto';
+      const placeDateText = `${city}, ${formatDateIndo(now, 'id')}`;
+
+      const copySource = options?.copyFromOrderId
+        ? (store.pkkPurchaseRequests || []).find((o) => o.id === options.copyFromOrderId)
+        : undefined;
+
+      // Helper: live safe stock from master obat PKK
+      const computeLiveStockByKey = () => {
+        const stockMap = new Map<string, { stock: number; medicineId: string; codeObat: string }>();
+        for (const med of store.pkkMedicines || []) {
+          if (med.archived) continue;
+          const k = normalizeMedicineKey(med.namaObat, med.uom);
+          const isExpired = evaluatePkkExpiry(med.expiredDate, period).level === 'EXPIRED';
+          const usable = isExpired ? 0 : med.currentStock;
+          const prev = stockMap.get(k);
+          if (!prev) {
+            stockMap.set(k, { stock: usable, medicineId: med.id, codeObat: med.codeObat });
+          } else {
+            stockMap.set(k, {
+              stock: prev.stock + usable,
+              medicineId: prev.stock === 0 && usable > 0 ? med.id : prev.medicineId,
+              codeObat: prev.codeObat,
+            });
+          }
+        }
+        return stockMap;
+      };
+
+      const liveStockMap = computeLiveStockByKey();
+      let initialRows: PkkPurchaseOrderRow[] = [];
+
+      if (copySource) {
+        initialRows = copySource.rows.map((r, idx) => {
+          const live = liveStockMap.get(normalizeMedicineKey(r.namaBarang, r.satuan));
+          const stokAkhir = live ? live.stock : r.stokAkhir;
+          const reqQty = Math.max(0, r.requestQty);
+          return {
+            ...r,
+            id: `pkk-po-row-${periodYMCompact}-${String(idx + 1).padStart(2, '0')}-${Date.now()}`,
+            no: idx + 1,
+            medicineId: live?.medicineId || r.medicineId,
+            codeObat: live?.codeObat || r.codeObat,
+            stokAkhir,
+            requestQty: reqQty,
+            totalEstimasiStok: stokAkhir + reqQty,
+          };
+        });
+      } else if (options?.prefillRecommendations !== false) {
+        const recs = buildPkkOrderRecommendations(
+          store.pkkMedicines || [],
+          store.pkkTransactions || [],
+          [],
+          period
+        );
+        initialRows = recs.slice(0, 20).map((rec, idx) => ({
+          id: `pkk-po-row-${periodYMCompact}-${String(idx + 1).padStart(2, '0')}-${Date.now()}`,
+          no: idx + 1,
+          medicineId: rec.medicineId,
+          codeObat: rec.codeObat,
+          namaBarang: rec.namaBarang,
+          satuan: rec.satuan,
+          stokAkhir: rec.stokAkhir,
+          requestQty: rec.suggestedQty,
+          totalEstimasiStok: rec.stokAkhir + rec.suggestedQty,
+          keterangan: rec.defaultKeterangan,
+          lampiranFungsi: rec.lampiranFungsi,
+          recommendationReason: rec.reason,
+        }));
+      }
+
+      const created: PkkPurchaseRequest = {
+        id: `pkk-po-${period}-${Date.now()}`,
+        documentNo: docNo,
+        period,
+        periodLabel,
+        placeDateText,
+        status: 'DRAFT',
+        approverName: copySource?.approverName || latestOrder?.approverName || 'Mujibur Rokhman',
+        approverTitle: copySource?.approverTitle || latestOrder?.approverTitle || 'Dept. Manager',
+        doctorName: copySource?.doctorName || latestOrder?.doctorName || 'dr. Farah Shania',
+        doctorTitle: copySource?.doctorTitle || latestOrder?.doctorTitle || 'dr. Perusahaan',
+        paramedicName: copySource?.paramedicName || latestOrder?.paramedicName || 'Niswatul K.',
+        paramedicTitle:
+          copySource?.paramedicTitle ||
+          latestOrder?.paramedicTitle ||
+          'Paramedis / GL Administration & Opr.',
+        rows: initialRows,
+        note: `Daftar pembelian & restock obat / alat medis Klinik PKK periode ${formatPeriodLong(period, 'id')}.`,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      commit((prev) => ({
+        ...prev,
+        pkkPurchaseRequests: [created, ...(prev.pkkPurchaseRequests || [])].sort((a, b) =>
+          b.period.localeCompare(a.period)
+        ),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'CREATE',
+            objectType: 'Request Pembelian Obat PKK',
+            objectLabel: `${created.documentNo} (${created.periodLabel})`,
+            newValue: `${created.rows.length} item awal`,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+
+      return created;
+    },
+    [commit, store.pkkMedicines, store.pkkPurchaseRequests, store.pkkTransactions, store.settings.locationCity]
+  );
+
+  const deletePkkPurchasePeriod = useCallback(
+    (orderId: string, actor: User): { ok: boolean; error?: string } => {
+      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
+        return { ok: false, error: 'Hanya Admin & Super Admin yang dapat menghapus periode request.' };
+      }
+      const target = (store.pkkPurchaseRequests || []).find((o) => o.id === orderId);
+      if (!target) return { ok: false, error: 'Dokumen request tidak ditemukan.' };
+      if ((store.pkkPurchaseRequests || []).length <= 1) {
+        return { ok: false, error: 'Minimal harus ada satu dokumen periode Request Obat PKK.' };
+      }
+
+      commit((prev) => ({
+        ...prev,
+        pkkPurchaseRequests: (prev.pkkPurchaseRequests || []).filter((o) => o.id !== orderId),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'DELETE',
+            objectType: 'Request Pembelian Obat PKK',
+            objectLabel: `${target.documentNo} (${target.periodLabel})`,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+      return { ok: true };
+    },
+    [commit, store.pkkPurchaseRequests]
+  );
+
+  const updatePkkPurchaseMeta = useCallback(
+    (
+      orderId: string,
+      patch: Partial<
+        Pick<
+          PkkPurchaseRequest,
+          | 'documentNo'
+          | 'placeDateText'
+          | 'approverName'
+          | 'approverTitle'
+          | 'doctorName'
+          | 'doctorTitle'
+          | 'paramedicName'
+          | 'paramedicTitle'
+          | 'note'
+        >
+      >,
+      actor: User
+    ) => {
+      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') return;
+      const now = new Date().toISOString();
+      commit((prev) => ({
+        ...prev,
+        pkkPurchaseRequests: (prev.pkkPurchaseRequests || []).map((o) =>
+          o.id === orderId ? { ...o, ...patch, updatedAt: now } : o
+        ),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'UPDATE',
+            objectType: 'Metadata Request Obat PKK',
+            objectLabel: patch.documentNo || patch.placeDateText || orderId,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+    },
+    [commit]
+  );
+
+  const upsertPkkPurchaseRow = useCallback(
+    (
+      orderId: string,
+      rowInput: {
+        id?: string;
+        medicineId?: string;
+        codeObat?: string;
+        namaBarang: string;
+        satuan: string;
+        stokAkhir: number;
+        requestQty: number;
+        keterangan: string;
+        lampiranFungsi: string;
+        recommendationReason?: PkkRecommendationReason;
+      },
+      actor: User
+    ): { ok: boolean; error?: string } => {
+      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
+        return { ok: false, error: 'Hanya Admin & Super Admin yang dapat mengubah item request.' };
+      }
+      const cleanName = rowInput.namaBarang.trim();
+      if (!cleanName) return { ok: false, error: 'Nama barang wajib diisi.' };
+
+      const stokAkhir = Math.max(0, Math.round(Number(rowInput.stokAkhir) || 0));
+      const requestQty = Math.max(0, Math.round(Number(rowInput.requestQty) || 0));
+      const cleanUom = rowInput.satuan.trim().toUpperCase() || 'PCS';
+      const now = new Date().toISOString();
+
+      commit((prev) => {
+        const nextOrders = (prev.pkkPurchaseRequests || []).map((o) => {
+          if (o.id !== orderId) return o;
+          const existsIdx = rowInput.id
+            ? o.rows.findIndex((r) => r.id === rowInput.id)
+            : -1;
+          let updatedRows: PkkPurchaseOrderRow[];
+          if (existsIdx >= 0) {
+            updatedRows = o.rows.map((r, i) =>
+              i === existsIdx
+                ? {
+                    ...r,
+                    medicineId: rowInput.medicineId ?? r.medicineId,
+                    codeObat: rowInput.codeObat ?? r.codeObat,
+                    namaBarang: cleanName,
+                    satuan: cleanUom,
+                    stokAkhir,
+                    requestQty,
+                    totalEstimasiStok: stokAkhir + requestQty,
+                    keterangan: rowInput.keterangan.trim() || 'Untuk stok bulanan obat PKK',
+                    lampiranFungsi:
+                      rowInput.lampiranFungsi.trim() || resolvePkkFunctionDescription(cleanName),
+                    recommendationReason: rowInput.recommendationReason ?? r.recommendationReason,
+                  }
+                : r
+            );
+          } else {
+            const newRow: PkkPurchaseOrderRow = {
+              id: `pkk-po-row-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              no: o.rows.length + 1,
+              medicineId: rowInput.medicineId,
+              codeObat: rowInput.codeObat,
+              namaBarang: cleanName,
+              satuan: cleanUom,
+              stokAkhir,
+              requestQty,
+              totalEstimasiStok: stokAkhir + requestQty,
+              keterangan: rowInput.keterangan.trim() || 'Untuk stok bulanan obat PKK',
+              lampiranFungsi:
+                rowInput.lampiranFungsi.trim() || resolvePkkFunctionDescription(cleanName),
+              recommendationReason: rowInput.recommendationReason || 'MANUAL',
+            };
+            updatedRows = [...o.rows, newRow];
+          }
+          const renumbered = updatedRows.map((r, idx) => ({ ...r, no: idx + 1 }));
+          return { ...o, rows: renumbered, updatedAt: now };
+        });
+
+        return {
+          ...prev,
+          pkkPurchaseRequests: nextOrders,
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: rowInput.id ? 'UPDATE' : 'CREATE',
+              objectType: 'Item Request Obat PKK',
+              objectLabel: `${cleanName} (Req ${requestQty} ${cleanUom})`,
+              newValue: `Stok ${stokAkhir} -> Est. ${stokAkhir + requestQty}`,
+            }),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+
+      return { ok: true };
+    },
+    [commit]
+  );
+
+  const deletePkkPurchaseRow = useCallback(
+    (orderId: string, rowId: string, actor: User) => {
+      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') return;
+      const targetOrder = (store.pkkPurchaseRequests || []).find((o) => o.id === orderId);
+      const targetRow = targetOrder?.rows.find((r) => r.id === rowId);
+      const now = new Date().toISOString();
+
+      commit((prev) => ({
+        ...prev,
+        pkkPurchaseRequests: (prev.pkkPurchaseRequests || []).map((o) => {
+          if (o.id !== orderId) return o;
+          const remaining = o.rows
+            .filter((r) => r.id !== rowId)
+            .map((r, idx) => ({ ...r, no: idx + 1 }));
+          return { ...o, rows: remaining, updatedAt: now };
+        }),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'DELETE',
+            objectType: 'Item Request Obat PKK',
+            objectLabel: targetRow ? `${targetRow.namaBarang} (${targetOrder?.documentNo})` : rowId,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+    },
+    [commit, store.pkkPurchaseRequests]
+  );
+
+  const syncPkkPurchaseStockFromMaster = useCallback(
+    (orderId: string, actor: User): number => {
+      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') return 0;
+      const targetOrder = (store.pkkPurchaseRequests || []).find((o) => o.id === orderId);
+      if (!targetOrder) return 0;
+
+      const stockMap = new Map<string, { stock: number; medicineId: string; codeObat: string }>();
+      for (const med of store.pkkMedicines || []) {
+        if (med.archived) continue;
+        const k = normalizeMedicineKey(med.namaObat, med.uom);
+        const isExpired = evaluatePkkExpiry(med.expiredDate, targetOrder.period).level === 'EXPIRED';
+        const usable = isExpired ? 0 : med.currentStock;
+        const prev = stockMap.get(k);
+        if (!prev) {
+          stockMap.set(k, { stock: usable, medicineId: med.id, codeObat: med.codeObat });
+        } else {
+          stockMap.set(k, {
+            stock: prev.stock + usable,
+            medicineId: prev.stock === 0 && usable > 0 ? med.id : prev.medicineId,
+            codeObat: prev.codeObat,
+          });
+        }
+      }
+
+      let updatedCount = 0;
+      const now = new Date().toISOString();
+
+      commit((prev) => ({
+        ...prev,
+        pkkPurchaseRequests: (prev.pkkPurchaseRequests || []).map((o) => {
+          if (o.id !== orderId) return o;
+          const syncedRows = o.rows.map((r) => {
+            const live = stockMap.get(normalizeMedicineKey(r.namaBarang, r.satuan));
+            if (!live) return r;
+            if (live.stock !== r.stokAkhir || live.medicineId !== r.medicineId) {
+              updatedCount += 1;
+            }
+            return {
+              ...r,
+              medicineId: live.medicineId,
+              codeObat: live.codeObat || r.codeObat,
+              stokAkhir: live.stock,
+              totalEstimasiStok: live.stock + r.requestQty,
+            };
+          });
+          return { ...o, rows: syncedRows, updatedAt: now };
+        }),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'UPDATE',
+            objectType: 'Sinkron Stok Request Obat PKK',
+            objectLabel: `${targetOrder.documentNo} (${updatedCount} item disesuaikan)`,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+
+      return updatedCount;
+    },
+    [commit, store.pkkMedicines, store.pkkPurchaseRequests]
+  );
+
+  const applyPkkOrderRecommendations = useCallback(
+    (
+      orderId: string,
+      picks: Array<{
+        medicineId: string;
+        codeObat: string;
+        namaBarang: string;
+        satuan: string;
+        stokAkhir: number;
+        requestQty: number;
+        keterangan: string;
+        lampiranFungsi: string;
+        reason: PkkRecommendationReason;
+      }>,
+      actor: User
+    ): number => {
+      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') return 0;
+      if (picks.length === 0) return 0;
+
+      let touchedCount = 0;
+      const now = new Date().toISOString();
+
+      commit((prev) => ({
+        ...prev,
+        pkkPurchaseRequests: (prev.pkkPurchaseRequests || []).map((o) => {
+          if (o.id !== orderId) return o;
+          const nextRows = [...o.rows];
+          for (const p of picks) {
+            const reqQty = Math.max(1, Math.round(Number(p.requestQty) || 0));
+            const stokAkhir = Math.max(0, Math.round(Number(p.stokAkhir) || 0));
+            const key = normalizeMedicineKey(p.namaBarang, p.satuan);
+            const existingIdx = nextRows.findIndex(
+              (r) =>
+                (p.medicineId && r.medicineId === p.medicineId) ||
+                normalizeMedicineKey(r.namaBarang, r.satuan) === key
+            );
+            if (existingIdx >= 0) {
+              const cur = nextRows[existingIdx];
+              nextRows[existingIdx] = {
+                ...cur,
+                medicineId: p.medicineId || cur.medicineId,
+                codeObat: p.codeObat || cur.codeObat,
+                stokAkhir,
+                requestQty: reqQty,
+                totalEstimasiStok: stokAkhir + reqQty,
+                keterangan: cur.keterangan || p.keterangan,
+                lampiranFungsi: cur.lampiranFungsi || p.lampiranFungsi,
+                recommendationReason: p.reason,
+              };
+            } else {
+              nextRows.push({
+                id: `pkk-po-row-${Date.now()}-${nextRows.length + 1}-${Math.random().toString(36).slice(2, 5)}`,
+                no: nextRows.length + 1,
+                medicineId: p.medicineId,
+                codeObat: p.codeObat,
+                namaBarang: p.namaBarang,
+                satuan: p.satuan,
+                stokAkhir,
+                requestQty: reqQty,
+                totalEstimasiStok: stokAkhir + reqQty,
+                keterangan: p.keterangan || 'Untuk stok bulanan obat PKK',
+                lampiranFungsi: p.lampiranFungsi || resolvePkkFunctionDescription(p.namaBarang),
+                recommendationReason: p.reason,
+              });
+            }
+            touchedCount += 1;
+          }
+          return {
+            ...o,
+            rows: nextRows.map((r, idx) => ({ ...r, no: idx + 1 })),
+            updatedAt: now,
+          };
+        }),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'UPDATE',
+            objectType: 'Terapkan Rekomendasi Obat PKK',
+            objectLabel: `${picks.length} item rekomendasi ditambahkan`,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+
+      return touchedCount;
+    },
+    [commit]
+  );
+
+  const validatePkkPurchaseOrder = useCallback(
+    (
+      orderId: string,
+      status: PkkPurchaseStatus,
+      note: string,
+      actor: User
+    ): { ok: boolean; error?: string } => {
+      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
+        return {
+          ok: false,
+          error: 'Hanya Admin & Super Admin yang berwenang memvalidasi Request Pembelian Obat PKK.',
+        };
+      }
+      const target = (store.pkkPurchaseRequests || []).find((o) => o.id === orderId);
+      if (!target) return { ok: false, error: 'Dokumen Request Obat PKK tidak ditemukan.' };
+      const now = new Date().toISOString();
+      const totalUnits = target.rows.reduce((s, r) => s + (r.requestQty || 0), 0);
+
+      commit((prev) => ({
+        ...prev,
+        pkkPurchaseRequests: (prev.pkkPurchaseRequests || []).map((o) =>
+          o.id === orderId
+            ? {
+                ...o,
+                status,
+                note: note.trim() || o.note,
+                validatedAt: status === 'DRAFT' ? o.validatedAt : now,
+                validatedByName: status === 'DRAFT' ? o.validatedByName : actor.name,
+                updatedAt: now,
+              }
+            : o
+        ),
+        notifications:
+          status !== 'DRAFT'
+            ? [
+                {
+                  id: `notif-pkk-po-${Date.now()}`,
+                  title: `Request Obat PKK (${target.periodLabel}) ${status}`,
+                  message: `${actor.name} memvalidasi ${target.documentNo} (${target.rows.length} item · ${totalUnits} total unit request). Siap dipindahkan ke Arsip Dokumen oleh Admin / Super Admin.`,
+                  type: 'LAPORAN',
+                  targetRoles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
+                  linkTo: '/app/pkk-orders',
+                  read: false,
+                  createdAt: now,
+                },
+                ...prev.notifications,
+              ]
+            : prev.notifications,
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'APPROVE',
+            objectType: 'Validasi Request Obat PKK',
+            objectLabel: `${target.documentNo} (${target.periodLabel})`,
+            oldValue: target.status,
+            newValue: `${status} · ${target.rows.length} item (${totalUnits} unit)`,
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
+
+      return { ok: true };
+    },
+    [commit, store.pkkPurchaseRequests]
+  );
+
+  const archivePkkPurchaseToDocuments = useCallback(
+    async (
+      orderId: string,
+      actor: User
+    ): Promise<{ ok: boolean; doc?: SystemDocument; error?: string }> => {
+      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
+        return {
+          ok: false,
+          error: 'Hanya Admin dan Super Admin yang berwenang memindahkan Request Obat PKK ke Arsip Dokumen.',
+        };
+      }
+      const order = (store.pkkPurchaseRequests || []).find((o) => o.id === orderId);
+      if (!order) return { ok: false, error: 'Dokumen Request Obat PKK tidak ditemukan.' };
+
+      try {
+        const meta = buildPkkPurchaseArchiveMeta(order);
+        const { file } = await generatePkkPurchasePdfFile(order, store.settings);
+        const uploaded = await uploadDocumentFile(file, meta.category, meta.docId);
+        const now = new Date().toISOString();
+        const totalUnits = order.rows.reduce((s, r) => s + (r.requestQty || 0), 0);
+
+        const docRecord: SystemDocument = {
+          id: meta.docId,
+          title: meta.title,
+          category: meta.category,
+          period: meta.period,
+          linkedModule: meta.linkedModule,
+          linkedReportId: order.id,
+          fileName: meta.fileName,
+          fileType: uploaded.fileType,
+          fileSize: uploaded.fileSize,
+          fileUrl: uploaded.fileUrl,
+          storagePath: uploaded.storagePath,
+          notes: `Arsip resmi Daftar Pembelian Obat / Alat Medis PKK (${order.documentNo} · Status: ${order.status}) · ${order.rows.length} item (${totalUnits} unit request) · Pejabat TTD: ${order.approverName}, ${order.doctorName}, ${order.paramedicName}.`,
+          uploadedByUserId: actor.id,
+          uploadedByName: actor.name,
+          uploadedAt: now,
+          updatedAt: now,
+        };
+
+        commit((prev) => {
+          const prevExisting = (prev.documents || []).find((d) => d.id === meta.docId);
+          if (prevExisting?.storagePath && prevExisting.storagePath !== uploaded.storagePath) {
+            void deleteDocumentFromStorage(prevExisting.storagePath);
+          }
+          const others = (prev.documents || []).filter((d) => d.id !== meta.docId);
+          return {
+            ...prev,
+            documents: [docRecord, ...others],
+            auditLogs: [
+              makeAudit({
+                userId: actor.id,
+                userName: actor.name,
+                userRole: actor.role,
+                action: 'ARCHIVE',
+                objectType: 'Pindah ke Arsip Dokumen',
+                objectLabel: `${docRecord.title} (${docRecord.fileName})`,
+                newValue: `${order.documentNo} · ${order.status}`,
+              }),
+              ...prev.auditLogs,
+            ],
+          };
+        });
+
+        return { ok: true, doc: docRecord };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Gagal memindahkan Request Obat PKK ke Arsip Dokumen.',
+        };
+      }
+    },
+    [commit, store.pkkPurchaseRequests, store.settings]
+  );
+
   return (
     <SupplyHubContext.Provider
       value={{
@@ -6441,6 +7163,15 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         copyForecastMonth,
         prefillCriticalForecast,
         submitMonthlyForecast,
+        createPkkPurchasePeriod,
+        deletePkkPurchasePeriod,
+        updatePkkPurchaseMeta,
+        upsertPkkPurchaseRow,
+        deletePkkPurchaseRow,
+        syncPkkPurchaseStockFromMaster,
+        applyPkkOrderRecommendations,
+        validatePkkPurchaseOrder,
+        archivePkkPurchaseToDocuments,
         addDocument,
         updateDocument,
         deleteDocument,

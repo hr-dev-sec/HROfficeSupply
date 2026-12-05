@@ -6,6 +6,7 @@ import {
   type DocumentLinkedModule,
   type ForecastMonthKey,
   type MonthlyReport,
+  type PkkPurchaseRequest,
   type RollingForecastData,
 } from '../types';
 import { formatDateIndo, formatDateTimeIndo, formatPeriodLong } from './format';
@@ -131,6 +132,20 @@ export function buildRollingForecastArchiveMeta(
     category: 'ROLLING_FORECAST_GA',
     linkedModule: 'FORECAST',
     period,
+  };
+}
+
+export function buildPkkPurchaseArchiveMeta(order: PkkPurchaseRequest): AutoArchiveMeta {
+  const periodLong = formatPeriodLong(order.period, 'id'); // e.g. "Desember 2026"
+  const periodSlug = sanitizeFileSegment(periodLong); // e.g. "Desember_2026"
+
+  return {
+    docId: `doc-auto-pkk-order-${order.id}`,
+    title: `Daftar Pembelian Obat & Alat Medis PKK - ${periodLong}`,
+    fileName: `Daftar_Pembelian_Obat_PKK_-_${periodSlug}.pdf`,
+    category: 'REQUEST_OBAT_PKK',
+    linkedModule: 'PKK',
+    period: order.period,
   };
 }
 
@@ -878,6 +893,252 @@ export async function generateRollingForecastPdfFile(
   });
 
   drawFooter();
+
+  const blob = pdf.output('blob');
+  const file = new File([blob], meta.fileName, { type: 'application/pdf' });
+  return { file, meta };
+}
+
+// ============================================================================
+// 3. Official Daftar Pembelian Obat / Alat Medis PKK PDF Generator (A4 Landscape)
+// ============================================================================
+
+export async function generatePkkPurchasePdfFile(
+  order: PkkPurchaseRequest,
+  settings: CompanySettings
+): Promise<{ file: File; meta: AutoArchiveMeta }> {
+  const meta = buildPkkPurchaseArchiveMeta(order);
+  const pdf = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  const pageW = pdf.internal.pageSize.getWidth(); // 297mm
+  const pageH = pdf.internal.pageSize.getHeight(); // 210mm
+  const marginX = 14;
+  const contentW = pageW - marginX * 2; // 269mm
+
+  const logoPng = await rasterizeImageToPngDataUrl(settings.logoUrl || '/logo-ajinomoto.png', 160, 80);
+  const periodLongUpper = (order.periodLabel || formatPeriodLong(order.period, 'id')).toUpperCase();
+  let pageNumber = 1;
+
+  const drawHeader = (isContinuation: boolean) => {
+    if (logoPng && !isContinuation) {
+      const targetH = 8.5;
+      const targetW = Math.min(22, (logoPng.width / logoPng.height) * targetH);
+      pdf.addImage(logoPng.dataUrl, 'PNG', marginX, 7.5, targetW, targetH);
+    }
+
+    pdf.setFont('times', 'bold');
+    pdf.setFontSize(11);
+    pdf.setTextColor(17, 24, 39);
+    pdf.text(
+      'DAFTAR PEMBELIAN OBAT / ALAT MEDIS PKK (PELAYANAN KESEHATAN KERJA)',
+      pageW / 2,
+      11.5,
+      { align: 'center' }
+    );
+    pdf.setFontSize(10.5);
+    pdf.text(
+      `PERIODE BULAN ${periodLongUpper}${isContinuation ? ` (Halaman ${pageNumber})` : ''}`,
+      pageW / 2,
+      16.5,
+      { align: 'center' }
+    );
+
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(7);
+    pdf.setTextColor(110, 118, 129);
+    pdf.text(`${order.documentNo} · ${order.status}`, pageW - marginX, 11, { align: 'right' });
+  };
+
+  const cols: Array<{ label: string; width: number; align: 'left' | 'center' | 'right' }> = [
+    { label: 'NO', width: 11, align: 'center' },
+    { label: 'NAMA BARANG', width: 64, align: 'left' },
+    { label: 'SATUAN', width: 22, align: 'center' },
+    { label: 'STOK AKHIR', width: 24, align: 'center' },
+    { label: 'REQUEST', width: 24, align: 'center' },
+    { label: 'TOTAL ESTIMASI STOK', width: 38, align: 'center' },
+    { label: 'KETERANGAN', width: 86, align: 'left' },
+  ];
+  const totalColW = cols.reduce((s, c) => s + c.width, 0);
+  const scale = contentW / totalColW;
+  const scaledCols = cols.map((c) => ({ ...c, width: c.width * scale }));
+
+  const drawTableHeader = (y: number): number => {
+    const h = 7;
+    pdf.setFillColor(248, 250, 252);
+    pdf.setDrawColor(17, 24, 39);
+    pdf.setLineWidth(0.35);
+    pdf.rect(marginX, y, contentW, h, 'FD');
+    pdf.setFont('times', 'bold');
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(17, 24, 39);
+
+    let x = marginX;
+    scaledCols.forEach((col, i) => {
+      if (i > 0) pdf.line(x, y, x, y + h);
+      const tx =
+        col.align === 'center'
+          ? x + col.width / 2
+          : col.align === 'right'
+          ? x + col.width - 1.5
+          : x + 2;
+      pdf.text(col.label, tx, y + 4.7, { align: col.align });
+      x += col.width;
+    });
+    return y + h;
+  };
+
+  drawHeader(false);
+  let y = drawTableHeader(21.5);
+  const rowH = 5.4;
+  const bottomLimit = pageH - 14;
+  const sortedRows = [...order.rows].sort((a, b) => a.no - b.no);
+
+  sortedRows.forEach((r, idx) => {
+    if (y + rowH > bottomLimit) {
+      pdf.addPage('a4', 'landscape');
+      pageNumber += 1;
+      drawHeader(true);
+      y = drawTableHeader(21.5);
+    }
+
+    pdf.setDrawColor(17, 24, 39);
+    pdf.setLineWidth(0.22);
+    pdf.rect(marginX, y, contentW, rowH, 'S');
+    pdf.setFont('times', 'normal');
+    pdf.setFontSize(8.2);
+    pdf.setTextColor(17, 24, 39);
+
+    const vals = [
+      String(idx + 1),
+      r.namaBarang || '-',
+      r.satuan || 'PCS',
+      String(r.stokAkhir ?? 0),
+      String(r.requestQty ?? 0),
+      String((r.stokAkhir ?? 0) + (r.requestQty ?? 0)),
+      r.keterangan || '-',
+    ];
+
+    let x = marginX;
+    scaledCols.forEach((col, cIdx) => {
+      if (cIdx > 0) pdf.line(x, y, x, y + rowH);
+      const val = truncateText(pdf, vals[cIdx], col.width - 3);
+      if (cIdx === 4 || cIdx === 5) pdf.setFont('times', 'bold');
+      else pdf.setFont('times', 'normal');
+      const tx =
+        col.align === 'center'
+          ? x + col.width / 2
+          : col.align === 'right'
+          ? x + col.width - 1.5
+          : x + 2;
+      pdf.text(val, tx, y + 3.8, { align: col.align });
+      x += col.width;
+    });
+
+    y += rowH;
+  });
+
+  // Signature block (~38mm)
+  if (y + 38 > bottomLimit) {
+    pdf.addPage('a4', 'landscape');
+    pageNumber += 1;
+    drawHeader(true);
+    y = 24;
+  } else {
+    y += 5;
+  }
+
+  const leftCenterX = marginX + 42;
+  const docRightCol1X = pageW - marginX - 92;
+  const docRightCol2X = pageW - marginX - 30;
+  const mengetahuiCenterX = (docRightCol1X + docRightCol2X) / 2;
+
+  pdf.setFont('times', 'normal');
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(17, 24, 39);
+  pdf.text(order.placeDateText || `Mojokerto, ${formatDateIndo(order.updatedAt, 'id')}`, mengetahuiCenterX, y, {
+    align: 'center',
+  });
+
+  y += 4.5;
+  pdf.text('Menyetujui', leftCenterX, y, { align: 'center' });
+  pdf.text('Mengetahui', mengetahuiCenterX, y, { align: 'center' });
+
+  y += 18;
+  const drawSigner = (cx: number, name: string, title: string) => {
+    pdf.setFont('times', 'bold');
+    pdf.setFontSize(8.5);
+    pdf.text(name || '-', cx, y, { align: 'center' });
+    const nw = pdf.getTextWidth(name || '-');
+    pdf.setDrawColor(17, 24, 39);
+    pdf.setLineWidth(0.25);
+    pdf.line(cx - nw / 2, y + 0.8, cx + nw / 2, y + 0.8);
+    pdf.setFont('times', 'normal');
+    pdf.setFontSize(8);
+    pdf.text(title || '-', cx, y + 4.3, { align: 'center' });
+  };
+
+  drawSigner(leftCenterX, order.approverName, order.approverTitle);
+  drawSigner(docRightCol1X, order.doctorName, order.doctorTitle);
+  drawSigner(docRightCol2X, order.paramedicName, order.paramedicTitle);
+
+  // Lampiran section
+  const lampiranItems = sortedRows.filter((r) => (r.lampiranFungsi || '').trim().length > 0);
+  if (lampiranItems.length > 0) {
+    y += 12;
+    if (y + 14 > bottomLimit) {
+      pdf.addPage('a4', 'landscape');
+      pageNumber += 1;
+      drawHeader(true);
+      y = 24;
+    }
+
+    pdf.setFont('times', 'bold');
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(17, 24, 39);
+    pdf.text('Lampiran', marginX, y);
+    y += 5;
+
+    const labelW = 54;
+    const descX = marginX + labelW;
+    const descMaxW = contentW - labelW;
+
+    lampiranItems.forEach((item) => {
+      const wrapped = pdf.splitTextToSize(`: ${item.lampiranFungsi.trim()}`, descMaxW) as string[];
+      const blockH = Math.max(4, wrapped.length * 3.8);
+      if (y + blockH > bottomLimit) {
+        pdf.addPage('a4', 'landscape');
+        pageNumber += 1;
+        drawHeader(true);
+        y = 24;
+      }
+      pdf.setFont('times', 'normal');
+      pdf.setFontSize(8);
+      pdf.text(truncateText(pdf, item.namaBarang, labelW - 2), marginX, y);
+      pdf.text(wrapped, descX, y);
+      y += blockH + 0.6;
+    });
+  }
+
+  // Footer note
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(6.8);
+  pdf.setTextColor(125, 132, 142);
+  pdf.text(
+    `HR SupplyHub · ${settings.companyName} · ${meta.fileName}`,
+    marginX,
+    pageH - 6
+  );
+  pdf.text(
+    `Diperbarui: ${formatDateTimeIndo(order.updatedAt, 'id')}`,
+    pageW - marginX,
+    pageH - 6,
+    { align: 'right' }
+  );
 
   const blob = pdf.output('blob');
   const file = new File([blob], meta.fileName, { type: 'application/pdf' });

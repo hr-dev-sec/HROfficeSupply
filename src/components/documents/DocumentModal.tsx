@@ -55,6 +55,12 @@ export const DOCUMENT_CATEGORY_OPTIONS: Array<{
     defaultModule: 'PKK',
   },
   {
+    value: 'REQUEST_OBAT_PKK',
+    label: 'Daftar Pembelian / Request Obat PKK',
+    labelEn: 'PKK Medicine Purchase Request',
+    defaultModule: 'PKK',
+  },
+  {
     value: 'ROLLING_FORECAST_GA',
     label: 'Rolling Forecast GA Dept.',
     labelEn: 'GA Dept. Rolling Forecast',

@@ -500,6 +500,15 @@ export const PkkMedicinePage: React.FC = () => {
             {tr('Laporan Obat PKK', 'PKK Reports')}
           </button>
 
+          <button
+            type="button"
+            onClick={() => navigate('/app/pkk-orders')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 text-xs font-semibold transition cursor-pointer"
+          >
+            <Pill className="w-3.5 h-3.5" />
+            {tr('Request Obat PKK', 'PKK Order Request')}
+          </button>
+
           {canWrite && (
             <>
               <button

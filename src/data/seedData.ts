@@ -19,6 +19,7 @@ import type {
 } from '../types';
 import { computeDocHash, createDemoSignatureSvg } from '../utils/format';
 import { buildRollingForecastSeed } from './forecastSeed';
+import { buildPkkOrderSeedData } from './pkkOrderSeed';
 import {
   buildPkkSeedData,
   SEED_PKK_SIGNATURE_TEMPLATE,
@@ -1122,6 +1123,7 @@ export function buildSeedStore(): SupplyHubStore {
     transactions,
     pkkMedicines,
     pkkTransactions,
+    pkkPurchaseRequests: buildPkkOrderSeedData(),
     opnames,
     templates,
     reports,

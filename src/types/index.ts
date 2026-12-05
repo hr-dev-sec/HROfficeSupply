@@ -407,11 +407,57 @@ export interface RollingForecastData {
   lastUpdatedBy: string;
 }
 
+export type PkkPurchaseStatus = 'DRAFT' | 'TERVALIDASI' | 'SELESAI';
+
+export type PkkRecommendationReason =
+  | 'ZERO_STOCK'
+  | 'LOW_STOCK'
+  | 'EXPIRY_REPLACEMENT'
+  | 'HIGH_USAGE'
+  | 'MANUAL';
+
+export interface PkkPurchaseOrderRow {
+  id: string;
+  no: number;
+  medicineId?: string;
+  codeObat?: string;
+  namaBarang: string;
+  satuan: string;
+  stokAkhir: number;
+  requestQty: number;
+  totalEstimasiStok: number;
+  keterangan: string;
+  lampiranFungsi: string;
+  recommendationReason?: PkkRecommendationReason;
+}
+
+export interface PkkPurchaseRequest {
+  id: string;
+  documentNo: string;
+  period: string; // Format YYYY-MM (e.g. '2026-12')
+  periodLabel: string; // e.g. 'DESEMBER 2026'
+  placeDateText: string; // e.g. 'Mojokerto, 04 Desember 2026'
+  status: PkkPurchaseStatus;
+  approverName: string;
+  approverTitle: string;
+  doctorName: string;
+  doctorTitle: string;
+  paramedicName: string;
+  paramedicTitle: string;
+  rows: PkkPurchaseOrderRow[];
+  note: string;
+  validatedAt?: string;
+  validatedByName?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type DocumentCategory =
   | 'LAPORAN_OFFICE_SUPPLIES'
   | 'LAPORAN_OVERHEAD_GOODS'
   | 'LAPORAN_INVENTARIS'
   | 'LAPORAN_OBAT_PKK'
+  | 'REQUEST_OBAT_PKK'
   | 'ROLLING_FORECAST_GA'
   | 'STOCK_OPNAME'
   | 'BUKTI_SERAH_TERIMA'
@@ -539,6 +585,7 @@ export interface SupplyHubStore {
   inventories: OverheadInventoryItem[];
   pkkMedicines: PkkMedicineItem[];
   pkkTransactions: PkkMedicineTransaction[];
+  pkkPurchaseRequests: PkkPurchaseRequest[];
   itemRequests: ItemRequest[];
   rollingForecast: RollingForecastData;
   documents: SystemDocument[];

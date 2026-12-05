@@ -1,5 +1,6 @@
 import { buildSeedStore } from '../data/seedData';
 import { buildRollingForecastSeed } from '../data/forecastSeed';
+import { buildPkkOrderSeedData } from '../data/pkkOrderSeed';
 import {
   isSupabaseConfigured,
   supabase,
@@ -28,6 +29,9 @@ import type {
   OverheadInventoryMutation,
   PkkMedicineItem,
   PkkMedicineTransaction,
+  PkkPurchaseOrderRow,
+  PkkPurchaseRequest,
+  PkkPurchaseStatus,
   RollingForecastRow,
   RollingForecastSubmission,
   SignatureTemplate,
@@ -439,6 +443,93 @@ async function deletePkkIdsSafe(table: 'pkk_medicines' | 'pkk_medicine_transacti
   }
 }
 
+const toPkkPurchaseRow = (o: PkkPurchaseRequest) => ({
+  id: o.id,
+  document_no: o.documentNo,
+  period: o.period,
+  period_label: o.periodLabel,
+  place_date_text: o.placeDateText,
+  status: o.status,
+  approver_name: o.approverName,
+  approver_title: o.approverTitle,
+  doctor_name: o.doctorName,
+  doctor_title: o.doctorTitle,
+  paramedic_name: o.paramedicName,
+  paramedic_title: o.paramedicTitle,
+  rows: o.rows,
+  note: o.note,
+  validated_at: o.validatedAt ?? null,
+  validated_by_name: o.validatedByName ?? null,
+  created_at: o.createdAt,
+  updated_at: o.updatedAt,
+});
+
+const fromPkkPurchaseRow = (r: Record<string, unknown>): PkkPurchaseRequest => ({
+  id: String(r.id),
+  documentNo: String(r.document_no ?? ''),
+  period: String(r.period ?? ''),
+  periodLabel: String(r.period_label ?? ''),
+  placeDateText: String(r.place_date_text ?? ''),
+  status: (r.status as PkkPurchaseStatus) || 'DRAFT',
+  approverName: String(r.approver_name ?? 'Mujibur Rokhman'),
+  approverTitle: String(r.approver_title ?? 'Dept. Manager'),
+  doctorName: String(r.doctor_name ?? 'dr. Farah Shania'),
+  doctorTitle: String(r.doctor_title ?? 'dr. Perusahaan'),
+  paramedicName: String(r.paramedic_name ?? 'Niswatul K.'),
+  paramedicTitle: String(r.paramedic_title ?? 'Paramedis / GL Administration & Opr.'),
+  rows: Array.isArray(r.rows) ? (r.rows as PkkPurchaseOrderRow[]) : [],
+  note: String(r.note ?? ''),
+  validatedAt: r.validated_at ? String(r.validated_at) : undefined,
+  validatedByName: r.validated_by_name ? String(r.validated_by_name) : undefined,
+  createdAt: String(r.created_at ?? new Date().toISOString()),
+  updatedAt: String(r.updated_at ?? new Date().toISOString()),
+});
+
+async function savePkkPurchaseMirrorConfig(allOrders: PkkPurchaseRequest[]) {
+  if (!supabase) return;
+  try {
+    await upsertInBatches('master_data_config', [
+      {
+        id: 'pkk_purchase_requests',
+        categories_office: allOrders,
+        categories_overhead: [],
+        uoms: [],
+        locations: [],
+      },
+    ]);
+  } catch (err) {
+    console.warn('Gagal menyimpan cadangan pkk_purchase_requests di master_data_config:', err);
+  }
+}
+
+async function upsertPkkPurchaseSafe(
+  changedOrAll: PkkPurchaseRequest[],
+  fullOrders?: PkkPurchaseRequest[]
+) {
+  if (!supabase) return;
+  try {
+    if (changedOrAll.length > 0) {
+      await upsertInBatches('pkk_purchase_requests', changedOrAll.map(toPkkPurchaseRow));
+    }
+  } catch (err) {
+    console.warn(
+      'Tabel pkk_purchase_requests belum dimigrasi di Supabase (menggunakan cadangan master_data_config; jalankan 05_migration_pkk_purchase_requests.sql):',
+      err
+    );
+    await savePkkPurchaseMirrorConfig(fullOrders ?? changedOrAll);
+  }
+}
+
+async function deletePkkPurchaseIdsSafe(ids: string[], remainingOrders: PkkPurchaseRequest[]) {
+  if (!supabase || ids.length === 0) return;
+  try {
+    await deleteByIds('pkk_purchase_requests', ids);
+  } catch (err) {
+    console.warn('Hapus pkk_purchase_requests dilewati karena tabel belum dimigrasi:', err);
+    await savePkkPurchaseMirrorConfig(remainingOrders);
+  }
+}
+
 const toTemplateRow = (t: SignatureTemplate) => ({
   id: t.id,
   name: t.name,
@@ -807,13 +898,26 @@ async function upsertDocumentsSafe(docs: SystemDocument[], refs?: RefIdSets) {
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     if (msg.includes('system_documents_') || msg.includes('check constraint')) {
-      const legacyDocs = docs.filter(
-        (d) => d.category !== 'LAPORAN_OBAT_PKK' && d.linkedModule !== 'PKK'
+      const remappedDocs = docs.map((d) =>
+        d.category === 'REQUEST_OBAT_PKK'
+          ? { ...d, category: 'LAPORAN_OBAT_PKK' as SystemDocument['category'] }
+          : d
       );
-      if (legacyDocs.length > 0) {
-        await upsertInBatches('system_documents', legacyDocs.map((d) => toDocumentRow(d, refs)));
+      try {
+        await upsertInBatches('system_documents', remappedDocs.map((d) => toDocumentRow(d, refs)));
+        console.warn('Constraint system_documents_category_check belum mendukung REQUEST_OBAT_PKK. Jalankan 05_migration_pkk_purchase_requests.sql.');
+      } catch {
+        const legacyDocs = docs.filter(
+          (d) =>
+            d.category !== 'LAPORAN_OBAT_PKK' &&
+            d.category !== 'REQUEST_OBAT_PKK' &&
+            d.linkedModule !== 'PKK'
+        );
+        if (legacyDocs.length > 0) {
+          await upsertInBatches('system_documents', legacyDocs.map((d) => toDocumentRow(d, refs)));
+        }
+        console.warn('Constraint system_documents belum mendukung kategori PKK. Jalankan 04 & 05 migration SQL.');
       }
-      console.warn('Constraint system_documents belum mendukung LAPORAN_OBAT_PKK / PKK. Jalankan 04_migration_obat_pkk.sql.');
     } else {
       throw err;
     }
@@ -942,11 +1046,12 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
         auditRes,
         pkkMedRes,
         pkkTxRes,
+        pkkPoRes,
       ] = await Promise.all([
         supabase.from('app_users').select('*').order('created_at', { ascending: true }),
         supabase.from('hr_employees').select('*').order('name', { ascending: true }),
         supabase.from('company_settings').select('*').eq('id', 'default').maybeSingle(),
-        supabase.from('master_data_config').select('*').in('id', ['default', 'hr_org_options']),
+        supabase.from('master_data_config').select('*').in('id', ['default', 'hr_org_options', 'pkk_purchase_requests']),
         supabase.from('supply_items').select('*').order('sort_order', { ascending: true }),
         supabase.from('stock_transactions').select('*').order('created_at', { ascending: false }).limit(1000),
         supabase.from('opname_sessions').select('*').order('created_at', { ascending: false }),
@@ -964,6 +1069,7 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
         supabase.from('audit_logs').select('*').order('timestamp', { ascending: false }).limit(500),
         supabase.from('pkk_medicines').select('*').order('sort_order', { ascending: true }),
         supabase.from('pkk_medicine_transactions').select('*').order('created_at', { ascending: false }).limit(1500),
+        supabase.from('pkk_purchase_requests').select('*').order('period', { ascending: false }),
       ]);
 
       if (usersRes.error) {
@@ -1106,6 +1212,20 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
             ...remoteReports,
           ];
 
+      const pkkPoMirrorRow = mdRows.find((r) => String(r.id) === 'pkk_purchase_requests') || null;
+      const mirrorOrders = Array.isArray(pkkPoMirrorRow?.categories_office)
+        ? (pkkPoMirrorRow?.categories_office as PkkPurchaseRequest[])
+        : [];
+
+      const hydratedPkkOrders: PkkPurchaseRequest[] =
+        !pkkPoRes.error && Array.isArray(pkkPoRes.data) && pkkPoRes.data.length > 0
+          ? (pkkPoRes.data as Record<string, unknown>[]).map(fromPkkPurchaseRow)
+          : mirrorOrders.length > 0
+          ? mirrorOrders
+          : localCached.pkkPurchaseRequests && localCached.pkkPurchaseRequests.length > 0
+          ? localCached.pkkPurchaseRequests
+          : buildPkkOrderSeedData();
+
       const hydrated: SupplyHubStore = {
         users: (usersRes.data as Record<string, unknown>[]).map(fromUserRow),
         employees: hydratedEmployees,
@@ -1113,6 +1233,7 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
         transactions: ((txRes.data || []) as Record<string, unknown>[]).map(fromTxRow),
         pkkMedicines: hydratedPkkMedicines,
         pkkTransactions: hydratedPkkTransactions,
+        pkkPurchaseRequests: hydratedPkkOrders,
         opnames: ((opnameRes.data || []) as Record<string, unknown>[]).map((o) => ({
           id: String(o.id),
           period: String(o.period),
@@ -1234,9 +1355,10 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
       await upsertInBatches('supply_items', store.items.map(toItemRow));
       await upsertInBatches('stock_transactions', store.transactions.map((t) => toTxRow(t, refs)));
 
-      // 3B. Master Obat PKK & Transaksi Harian PKK
+      // 3B. Master Obat PKK, Transaksi Harian PKK & Request Pembelian Obat PKK
       await upsertPkkMedicinesSafe(store.pkkMedicines || []);
       await upsertPkkTransactionsSafe(store.pkkTransactions || [], refs);
+      await upsertPkkPurchaseSafe(store.pkkPurchaseRequests || [], store.pkkPurchaseRequests || []);
 
       // 4. Opnames & Opname Lines
       await upsertInBatches('opname_sessions', store.opnames.map((o) => toOpnameSessionRow(o, refs)));
@@ -1313,6 +1435,7 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
       await deleteOrphanIds('overhead_inventories', new Set(rawStore.inventories.map((i) => i.id)));
       await deleteOrphanIds('monthly_reports', new Set(rawStore.reports.map((r) => r.id)));
       await deleteOrphanIds('opname_sessions', new Set(rawStore.opnames.map((o) => o.id)));
+      await deleteOrphanIds('pkk_purchase_requests', new Set((rawStore.pkkPurchaseRequests || []).map((o) => o.id)));
       await deleteOrphanIds('pkk_medicine_transactions', new Set((rawStore.pkkTransactions || []).map((t) => t.id)));
       await deleteOrphanIds('pkk_medicines', new Set((rawStore.pkkMedicines || []).map((m) => m.id)));
       await deleteOrphanIds('stock_transactions', new Set(rawStore.transactions.map((t) => t.id)));
@@ -1455,6 +1578,17 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
         const deletedIds = prevList.filter((t) => !nextIds.has(t.id)).map((t) => t.id);
         await upsertPkkTransactionsSafe(changed, refs);
         await deletePkkIdsSafe('pkk_medicine_transactions', deletedIds);
+      }
+
+      if (prev.pkkPurchaseRequests !== next.pkkPurchaseRequests) {
+        const prevList = prev.pkkPurchaseRequests || [];
+        const nextList = next.pkkPurchaseRequests || [];
+        const prevMap = new Map(prevList.map((o) => [o.id, o]));
+        const nextIds = new Set(nextList.map((o) => o.id));
+        const changed = nextList.filter((o) => prevMap.get(o.id) !== o);
+        const deletedIds = prevList.filter((o) => !nextIds.has(o.id)).map((o) => o.id);
+        await upsertPkkPurchaseSafe(changed, nextList);
+        await deletePkkPurchaseIdsSafe(deletedIds, nextList);
       }
 
       if (prev.opnames !== next.opnames) {

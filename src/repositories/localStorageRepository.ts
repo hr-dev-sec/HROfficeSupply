@@ -1,5 +1,6 @@
 import { buildSeedStore } from '../data/seedData';
 import { buildRollingForecastSeed } from '../data/forecastSeed';
+import { buildPkkOrderSeedData } from '../data/pkkOrderSeed';
 import {
   buildPkkSeedData,
   SEED_PKK_SIGNATURE_TEMPLATE,
@@ -39,6 +40,9 @@ function normalizeStore(parsed: SupplyHubStore): SupplyHubStore {
         next.users = [...next.users, ...missingPkkUsers];
       }
     }
+  }
+  if (!Array.isArray(next.pkkPurchaseRequests)) {
+    next.pkkPurchaseRequests = buildPkkOrderSeedData();
   }
   // Remove legacy PPC user / VIEWER role from cached storage
   if (Array.isArray(next.users)) {

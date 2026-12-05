@@ -3,11 +3,14 @@ import html2canvas from 'html2canvas-pro';
 import { jsPDF } from 'jspdf';
 import {
   FORECAST_MONTH_KEYS,
+  type CompanySettings,
   type MonthlyReport,
   type PkkMedicineTransaction,
+  type PkkPurchaseRequest,
   type RollingForecastData,
   type SupplyItem,
 } from '../types';
+import { buildPkkPurchaseArchiveMeta, generatePkkPurchasePdfFile } from './autoArchivePdf';
 import {
   evaluatePkkExpiry,
   formatPkkExpiredLabel,
@@ -1999,4 +2002,197 @@ export function exportPkkLogbookToPdf(
   const fileName = options?.fileName || `Logbook_Obat_PKK_${safePeriod}.pdf`;
   savePdfAsDownload(pdf, fileName);
 }
+
+// ============================================================================
+// Export Daftar Pembelian Obat / Alat Medis PKK (Excel & PDF)
+// ============================================================================
+
+export async function exportPkkPurchaseToExcel(
+  order: PkkPurchaseRequest,
+  options?: { fileName?: string }
+): Promise<void> {
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'HR SupplyHub — PT Ajinomoto Indonesia';
+  wb.created = new Date();
+
+  const periodUpper = (order.periodLabel || order.period).toUpperCase();
+  const ws = wb.addWorksheet('Daftar Pembelian Obat PKK', {
+    pageSetup: {
+      paperSize: 9, // A4
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 1,
+    },
+    views: [{ showGridLines: true }],
+  });
+
+  const colWidths = [6, 32, 13, 14, 14, 21, 36];
+  colWidths.forEach((w, idx) => {
+    ws.getColumn(idx + 1).width = w;
+  });
+
+  ws.mergeCells(1, 1, 1, 7);
+  const titleCell = ws.getCell(1, 1);
+  titleCell.value = 'DAFTAR PEMBELIAN OBAT / ALAT MEDIS PKK (PELAYANAN KESEHATAN KERJA)';
+  titleCell.font = { name: 'Times New Roman', size: 12, bold: true };
+  titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(1).height = 22;
+
+  ws.mergeCells(2, 1, 2, 7);
+  const subCell = ws.getCell(2, 1);
+  subCell.value = `PERIODE BULAN ${periodUpper}`;
+  subCell.font = { name: 'Times New Roman', size: 11, bold: true };
+  subCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(2).height = 19;
+
+  ws.mergeCells(3, 1, 3, 7);
+  const metaCell = ws.getCell(3, 1);
+  metaCell.value = `No. Dokumen: ${order.documentNo}  |  Status: ${order.status}  |  Tanggal: ${order.placeDateText}`;
+  metaCell.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF475569' } };
+  metaCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(3).height = 16;
+
+  const headers = ['NO', 'NAMA BARANG', 'SATUAN', 'STOK AKHIR', 'REQUEST', 'TOTAL ESTIMASI STOK', 'KETERANGAN'];
+  const headerRow = ws.getRow(5);
+  headerRow.height = 22;
+  headers.forEach((h, idx) => {
+    const c = headerRow.getCell(idx + 1);
+    c.value = h;
+    c.font = { name: 'Times New Roman', size: 10, bold: true, color: { argb: 'FF111827' } };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+    c.alignment = { horizontal: idx === 1 || idx === 6 ? 'left' : 'center', vertical: 'middle' };
+    c.border = {
+      top: { style: 'medium', color: { argb: 'FF111827' } },
+      bottom: { style: 'medium', color: { argb: 'FF111827' } },
+      left: { style: 'thin', color: { argb: 'FF111827' } },
+      right: { style: 'thin', color: { argb: 'FF111827' } },
+    };
+  });
+
+  const sortedRows = [...order.rows].sort((a, b) => a.no - b.no);
+  let rCursor = 6;
+  sortedRows.forEach((item, idx) => {
+    const row = ws.getRow(rCursor);
+    row.height = 19;
+    const totalEst = (item.stokAkhir || 0) + (item.requestQty || 0);
+    const vals: Array<string | number> = [
+      idx + 1,
+      item.namaBarang,
+      item.satuan,
+      item.stokAkhir,
+      item.requestQty,
+      totalEst,
+      item.keterangan || '-',
+    ];
+    vals.forEach((v, cIdx) => {
+      const cell = row.getCell(cIdx + 1);
+      cell.value = v;
+      cell.font = { name: 'Times New Roman', size: 10, bold: cIdx === 4 || cIdx === 5 };
+      cell.alignment = {
+        horizontal: cIdx === 1 || cIdx === 6 ? 'left' : 'center',
+        vertical: 'middle',
+      };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FF111827' } },
+        bottom: { style: 'thin', color: { argb: 'FF111827' } },
+        left: { style: 'thin', color: { argb: 'FF111827' } },
+        right: { style: 'thin', color: { argb: 'FF111827' } },
+      };
+      if (cIdx === 4) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF9C3' } };
+      }
+    });
+    rCursor += 1;
+  });
+
+  // Total Row
+  const totalRow = ws.getRow(rCursor);
+  totalRow.height = 20;
+  const totalStok = sortedRows.reduce((s, r) => s + (r.stokAkhir || 0), 0);
+  const totalReq = sortedRows.reduce((s, r) => s + (r.requestQty || 0), 0);
+  const totalEst = sortedRows.reduce((s, r) => s + (r.stokAkhir || 0) + (r.requestQty || 0), 0);
+  ['', `TOTAL (${sortedRows.length} ITEM OBAT / ALKES PKK)`, '', totalStok, totalReq, totalEst, ''].forEach(
+    (v, cIdx) => {
+      const cell = totalRow.getCell(cIdx + 1);
+      cell.value = v;
+      cell.font = { name: 'Times New Roman', size: 10, bold: true };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+      cell.alignment = { horizontal: cIdx === 1 ? 'left' : 'center', vertical: 'middle' };
+      cell.border = {
+        top: { style: 'medium', color: { argb: 'FF111827' } },
+        bottom: { style: 'medium', color: { argb: 'FF111827' } },
+        left: { style: 'thin', color: { argb: 'FF111827' } },
+        right: { style: 'thin', color: { argb: 'FF111827' } },
+      };
+    }
+  );
+
+  // Signature block
+  rCursor += 2;
+  ws.getCell(rCursor, 6).value = order.placeDateText;
+  ws.getCell(rCursor, 6).alignment = { horizontal: 'center' };
+  ws.getCell(rCursor, 6).font = { name: 'Times New Roman', size: 10 };
+
+  rCursor += 1;
+  ws.getCell(rCursor, 2).value = 'Menyetujui';
+  ws.getCell(rCursor, 2).alignment = { horizontal: 'center' };
+  ws.getCell(rCursor, 6).value = 'Mengetahui';
+  ws.getCell(rCursor, 6).alignment = { horizontal: 'center' };
+
+  rCursor += 4;
+  ws.getCell(rCursor, 2).value = order.approverName;
+  ws.getCell(rCursor, 2).font = { name: 'Times New Roman', size: 10, bold: true, underline: true };
+  ws.getCell(rCursor, 2).alignment = { horizontal: 'center' };
+  ws.getCell(rCursor, 6).value = order.doctorName;
+  ws.getCell(rCursor, 6).font = { name: 'Times New Roman', size: 10, bold: true, underline: true };
+  ws.getCell(rCursor, 6).alignment = { horizontal: 'center' };
+  ws.getCell(rCursor, 7).value = order.paramedicName;
+  ws.getCell(rCursor, 7).font = { name: 'Times New Roman', size: 10, bold: true, underline: true };
+  ws.getCell(rCursor, 7).alignment = { horizontal: 'center' };
+
+  rCursor += 1;
+  ws.getCell(rCursor, 2).value = order.approverTitle;
+  ws.getCell(rCursor, 2).alignment = { horizontal: 'center' };
+  ws.getCell(rCursor, 6).value = order.doctorTitle;
+  ws.getCell(rCursor, 6).alignment = { horizontal: 'center' };
+  ws.getCell(rCursor, 7).value = order.paramedicTitle;
+  ws.getCell(rCursor, 7).alignment = { horizontal: 'center' };
+
+  // Sheet 2: Lampiran
+  const wsLampiran = wb.addWorksheet('Lampiran Fungsi Obat');
+  wsLampiran.getColumn(1).width = 6;
+  wsLampiran.getColumn(2).width = 30;
+  wsLampiran.getColumn(3).width = 14;
+  wsLampiran.getColumn(4).width = 90;
+  const lh = wsLampiran.getRow(1);
+  ['NO', 'NAMA BARANG', 'SATUAN', 'FUNGSI / INDIKASI KLINIS (LAMPIRAN)'].forEach((h, i) => {
+    const c = lh.getCell(i + 1);
+    c.value = h;
+    c.font = { bold: true };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+  });
+  sortedRows.forEach((item, idx) => {
+    const row = wsLampiran.getRow(idx + 2);
+    row.getCell(1).value = idx + 1;
+    row.getCell(2).value = item.namaBarang;
+    row.getCell(3).value = item.satuan;
+    row.getCell(4).value = item.lampiranFungsi || '-';
+    row.getCell(4).alignment = { wrapText: true, vertical: 'top' };
+  });
+
+  const meta = buildPkkPurchaseArchiveMeta(order);
+  const fileName = options?.fileName || meta.fileName.replace(/\.pdf$/i, '.xlsx');
+  await saveWorkbookAsXlsx(wb, fileName);
+}
+
+export async function exportPkkPurchaseToPdf(
+  order: PkkPurchaseRequest,
+  settings: CompanySettings
+): Promise<string> {
+  const { file, meta } = await generatePkkPurchasePdfFile(order, settings);
+  triggerBlobDownload(file, meta.fileName);
+  return meta.fileName;
+}
+
 

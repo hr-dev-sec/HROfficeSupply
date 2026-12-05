@@ -37,6 +37,7 @@ import { useToast } from '../context/ToastContext';
 import type { DocumentCategory, ForecastMonthKey, SystemDocument } from '../types';
 import {
   buildFinalReportArchiveMeta,
+  buildPkkPurchaseArchiveMeta,
   buildRollingForecastArchiveMeta,
   forecastMonthKeyToPeriod,
 } from '../utils/autoArchivePdf';
@@ -66,6 +67,7 @@ export const DocumentsPage: React.FC = () => {
     deleteDocument,
     archiveReportToDocuments,
     archiveRollingForecastToDocuments,
+    archivePkkPurchaseToDocuments,
     syncAllPendingAutoArchives,
   } = useSupplyHub();
   const { toast } = useToast();
@@ -141,11 +143,24 @@ export const DocumentsPage: React.FC = () => {
     return list;
   }, [documents, store.rollingForecast]);
 
+  const eligiblePkkOrders = useMemo(() => {
+    const existingIds = new Set(documents.map((d) => d.id));
+    const existingLinked = new Set(documents.map((d) => d.linkedReportId).filter(Boolean));
+    return [...(store.pkkPurchaseRequests || [])]
+      .sort((a, b) => b.period.localeCompare(a.period))
+      .map((order) => {
+        const meta = buildPkkPurchaseArchiveMeta(order);
+        const archived = existingIds.has(meta.docId) || existingLinked.has(order.id);
+        return { order, meta, archived };
+      });
+  }, [documents, store.pkkPurchaseRequests]);
+
   const pendingTransferCount = useMemo(
     () =>
       eligibleFinalReports.filter((x) => !x.archived).length +
-      eligibleForecastMonths.filter((x) => !x.archived).length,
-    [eligibleFinalReports, eligibleForecastMonths]
+      eligibleForecastMonths.filter((x) => !x.archived).length +
+      eligiblePkkOrders.filter((x) => x.order.status !== 'DRAFT' && !x.archived).length,
+    [eligibleFinalReports, eligibleForecastMonths, eligiblePkkOrders]
   );
 
   const handleTransferSingleReport = async (reportId: string, alreadyArchived: boolean) => {
@@ -190,24 +205,52 @@ export const DocumentsPage: React.FC = () => {
     }
   };
 
+  const handleTransferSinglePkkOrder = async (orderId: string, alreadyArchived: boolean) => {
+    if (!user || transferBusyId || batchTransferring) return;
+    setTransferBusyId(`pkk-po-${orderId}`);
+    try {
+      const res = await archivePkkPurchaseToDocuments(orderId, user);
+      if (res.ok && res.doc) {
+        toast(
+          alreadyArchived
+            ? tr('Arsip Request Obat PKK diperbarui', 'PKK Order archive updated')
+            : tr('Request Obat PKK dipindahkan ke Arsip Dokumen', 'PKK Order moved to Document Archive'),
+          'success',
+          res.doc.fileName
+        );
+      } else {
+        toast(tr('Gagal memindahkan Request Obat PKK', 'Failed to move PKK Order'), 'error', res.error);
+      }
+    } finally {
+      setTransferBusyId(null);
+    }
+  };
+
   const handleTransferAllPending = async () => {
     if (!user || batchTransferring) return;
     setBatchTransferring(true);
     try {
       const res = await syncAllPendingAutoArchives(user, { includeDismissed: true });
-      const total = res.reportsArchived + res.forecastsArchived;
+      let pkkOrdersArchived = 0;
+      for (const item of eligiblePkkOrders) {
+        if (item.order.status !== 'DRAFT' && !item.archived) {
+          const ordRes = await archivePkkPurchaseToDocuments(item.order.id, user);
+          if (ordRes.ok) pkkOrdersArchived += 1;
+        }
+      }
+      const total = res.reportsArchived + res.forecastsArchived + pkkOrdersArchived;
       if (total > 0) {
         toast(
           tr('Pemindahan massal ke Arsip Dokumen berhasil', 'Batch transfer to Document Archive complete'),
           'success',
           tr(
-            `${res.reportsArchived} laporan final & ${res.forecastsArchived} Rolling Forecast GA dipindahkan ke Arsip Dokumen.`,
-            `${res.reportsArchived} final report(s) & ${res.forecastsArchived} GA Rolling Forecast(s) moved to Document Archive.`
+            `${res.reportsArchived} laporan final, ${res.forecastsArchived} Rolling Forecast GA & ${pkkOrdersArchived} Request Obat PKK dipindahkan ke Arsip Dokumen.`,
+            `${res.reportsArchived} final report(s), ${res.forecastsArchived} GA Rolling Forecast(s) & ${pkkOrdersArchived} PKK Order(s) moved to Document Archive.`
           )
         );
       } else {
         toast(
-          tr('Semua laporan final & Forecast GA sudah ada di Arsip Dokumen', 'All final reports & GA Forecasts are already archived'),
+          tr('Semua dokumen siap arsip sudah ada di Arsip Dokumen', 'All ready documents are already archived'),
           'info'
         );
       }
@@ -286,7 +329,8 @@ export const DocumentsPage: React.FC = () => {
         d.category === 'LAPORAN_OFFICE_SUPPLIES' ||
         d.category === 'LAPORAN_OVERHEAD_GOODS' ||
         d.category === 'LAPORAN_INVENTARIS' ||
-        d.category === 'LAPORAN_OBAT_PKK'
+        d.category === 'LAPORAN_OBAT_PKK' ||
+        d.category === 'REQUEST_OBAT_PKK'
     ).length;
     const forecastDocs = documents.filter((d) => d.category === 'ROLLING_FORECAST_GA').length;
     const opnameHandoverDocs = documents.filter(
@@ -536,6 +580,16 @@ export const DocumentsPage: React.FC = () => {
                           >
                             <FileSpreadsheet className="w-3.5 h-3.5" />
                             {linkedReport.documentId}
+                            <ExternalLink className="w-3 h-3" />
+                          </button>
+                        ) : doc.category === 'REQUEST_OBAT_PKK' ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate('/app/pkk-orders')}
+                            className="inline-flex items-center gap-1 text-teal-600 hover:underline font-mono-num font-semibold"
+                          >
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                            {tr('Request Obat PKK', 'PKK Order')}
                             <ExternalLink className="w-3 h-3" />
                           </button>
                         ) : (
@@ -903,6 +957,71 @@ export const DocumentsPage: React.FC = () => {
                               {isBusy
                                 ? tr('Memproses...', 'Moving...')
                                 : item.archived
+                                ? tr('Perbarui', 'Update')
+                                : tr('Pindahkan', 'Move')}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Section 3: Request / Daftar Pembelian Obat PKK */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-bold text-neutral-800 dark:text-neutral-100">
+                    {tr('3. Request / Daftar Pembelian Obat PKK', '3. PKK Medicine Purchase Requests')} ({eligiblePkkOrders.length})
+                  </h4>
+                </div>
+                {eligiblePkkOrders.length === 0 ? (
+                  <div className="p-4 rounded-xl border border-dashed border-neutral-200 dark:border-neutral-800 text-neutral-500 text-center">
+                    {tr('Belum ada formulir Request Obat PKK.', 'No PKK Medicine purchase requests found.')}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-neutral-100 dark:divide-neutral-800 rounded-xl border border-neutral-200/80 dark:border-neutral-800 overflow-hidden">
+                    {eligiblePkkOrders.map(({ order, meta, archived }) => {
+                      const isBusy = transferBusyId === `pkk-po-${order.id}`;
+                      const totalReqUnits = order.rows.reduce((s, r) => s + (r.requestQty || 0), 0);
+                      return (
+                        <div
+                          key={order.id}
+                          className="p-3 flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-[#171A1F] hover:bg-neutral-50/70 dark:hover:bg-neutral-800/30"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-bold text-neutral-900 dark:text-white truncate">
+                              {meta.title}
+                            </div>
+                            <div className="text-[11px] text-neutral-500 font-mono-num truncate mt-0.5">
+                              {order.documentNo} ({order.status}) · {order.rows.length} item ({totalReqUnits} unit) · {meta.fileName}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {archived ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                {tr('Sudah di Arsip', 'Archived')}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                                {tr('Belum di Arsip', 'Not Archived')}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy || batchTransferring}
+                              onClick={() => handleTransferSinglePkkOrder(order.id, archived)}
+                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[11px] font-semibold transition disabled:opacity-50 cursor-pointer ${
+                                archived
+                                  ? 'border border-neutral-300 dark:border-neutral-700 hover:border-emerald-600 hover:text-emerald-600'
+                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              }`}
+                            >
+                              <FolderInput className="w-3.5 h-3.5" />
+                              {isBusy
+                                ? tr('Memproses...', 'Moving...')
+                                : archived
                                 ? tr('Perbarui', 'Update')
                                 : tr('Pindahkan', 'Move')}
                             </button>

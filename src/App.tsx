@@ -121,6 +121,14 @@ export default function App() {
                       </RoleGuard>
                     }
                   />
+                  <Route
+                    path="pkk-orders"
+                    element={
+                      <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
+                        <DemandHubPage active="pkk-orders" />
+                      </RoleGuard>
+                    }
+                  />
 
                   {/* 6. Laporan & Pengesahan */}
                   <Route path="reports" element={<ReportsGovernanceHubPage active="reports" />} />

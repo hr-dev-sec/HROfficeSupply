@@ -16,12 +16,14 @@ import { ModuleHubTabs, type HubTabItem } from '../components/layout/ModuleHubTa
 import { useAuth } from '../context/AuthContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { evaluatePkkExpiry } from '../utils/pkkExpiry';
+import { buildPkkOrderRecommendations } from '../utils/pkkOrderRecommendation';
 import { AuditLogPage } from './AuditLogPage';
 import { ForecastPage } from './ForecastPage';
 import { MasterItemsPage } from './MasterItemsPage';
 import { OpnamePage } from './OpnamePage';
 import { OverheadInventoryPage } from './OverheadInventoryPage';
 import { PkkMedicinePage } from './PkkMedicinePage';
+import { PkkPurchasePage } from './PkkPurchasePage';
 import { ReportsPage } from './ReportsPage';
 import { RequestsPage } from './RequestsPage';
 import { SettingsPage } from './SettingsPage';
@@ -107,15 +109,34 @@ export const AssetsPkkHubPage: React.FC<{ active: 'inventory' | 'pkk' }> = ({ ac
 };
 
 // ============================================================================
-// 3. PENGAMBILAN & FORECAST (Pengambilan & Approval + Rolling Forecast GA)
+// 3. PENGAMBILAN & FORECAST (Pengambilan & Approval + Rolling Forecast GA + Request Obat PKK)
 // ============================================================================
-export const DemandHubPage: React.FC<{ active: 'requests' | 'forecast' }> = ({ active }) => {
+export const DemandHubPage: React.FC<{ active: 'requests' | 'forecast' | 'pkk-orders' }> = ({
+  active,
+}) => {
   const { store } = useSupplyHub();
 
   const pendingReqCount = useMemo(
     () => (store.itemRequests || []).filter((r) => r.status === 'MENUNGGU').length,
     [store.itemRequests]
   );
+
+  const urgentPkkOrderBadge = useMemo(() => {
+    const latestOrder = [...(store.pkkPurchaseRequests || [])].sort((a, b) =>
+      b.period.localeCompare(a.period)
+    )[0];
+    const recs = buildPkkOrderRecommendations(
+      store.pkkMedicines || [],
+      store.pkkTransactions || [],
+      latestOrder?.rows || [],
+      latestOrder?.period
+    );
+    return recs.filter(
+      (r) =>
+        !r.alreadyInOrder &&
+        (r.reason === 'ZERO_STOCK' || r.reason === 'EXPIRY_REPLACEMENT' || r.reason === 'LOW_STOCK')
+    ).length;
+  }, [store.pkkMedicines, store.pkkPurchaseRequests, store.pkkTransactions]);
 
   const tabs: HubTabItem[] = [
     {
@@ -132,11 +153,25 @@ export const DemandHubPage: React.FC<{ active: 'requests' | 'forecast' }> = ({ a
       labelEn: 'GA Rolling Forecast',
       icon: CalendarRange,
     },
+    {
+      to: '/app/pkk-orders',
+      label: 'Request Obat PKK',
+      labelEn: 'PKK Purchase Orders',
+      icon: Pill,
+      badge: urgentPkkOrderBadge,
+      badgeTone: urgentPkkOrderBadge > 0 ? 'red' : 'primary',
+    },
   ];
 
   return (
     <ModuleHubTabs tabs={tabs}>
-      {active === 'forecast' ? <ForecastPage /> : <RequestsPage />}
+      {active === 'forecast' ? (
+        <ForecastPage />
+      ) : active === 'pkk-orders' ? (
+        <PkkPurchasePage />
+      ) : (
+        <RequestsPage />
+      )}
     </ModuleHubTabs>
   );
 };
