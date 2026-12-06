@@ -47,6 +47,7 @@ import {
   downloadTextFile,
   generateCurrentStoreSeedSql,
   getSupabaseEmployeeMigrationSql,
+  getSupabasePkkAccountsSigMigrationSql,
   getSupabasePkkMigrationSql,
   getSupabasePkkOrderMigrationSql,
   getSupabaseSchemaSql,
@@ -84,8 +85,14 @@ function buildInitials(name: string): string {
 }
 
 export const SettingsPage: React.FC = () => {
-  const { user, isSuperAdmin, canEditOperational, sessionTimeoutMinutes, setSessionTimeoutMinutes } =
-    useAuth();
+  const {
+    user,
+    isSuperAdmin,
+    isPkkOnly,
+    canEditOperational,
+    sessionTimeoutMinutes,
+    setSessionTimeoutMinutes,
+  } = useAuth();
   const {
     store,
     isSupabaseConnected,
@@ -480,10 +487,15 @@ export const SettingsPage: React.FC = () => {
           {tr('Pengaturan Sistem & Profil', 'System Settings & Profile')}
         </h2>
         <p className="text-xs text-neutral-500">
-          {tr(
-            'Kelola profil, tema warna, bahasa (ID/EN), tanda tangan tersimpan, kop laporan, akun HR, dan database Supabase.',
-            'Manage profile, color themes, language (ID/EN), saved signatures, report headers, HR accounts, and Supabase database.'
-          )}
+          {isPkkOnly
+            ? tr(
+                'Kelola profil pribadi, tanda tangan digital tersimpan, tema warna, bahasa (ID/EN), dan batas waktu sesi.',
+                'Manage personal profile, saved digital signature, color themes, language (ID/EN), and session timeout.'
+              )
+            : tr(
+                'Kelola profil, tema warna, bahasa (ID/EN), tanda tangan tersimpan, kop laporan, akun HR, dan database Supabase.',
+                'Manage profile, color themes, language (ID/EN), saved signatures, report headers, HR accounts, and Supabase database.'
+              )}
         </p>
       </div>
 
@@ -724,112 +736,116 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Backup Controls */}
-          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
-            <button
-              type="button"
-              onClick={handleDownloadBackup}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 transition cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Backup JSON
-            </button>
-            <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800 transition">
-              <Upload className="w-3.5 h-3.5" />
-              Restore JSON
-              <input type="file" accept=".json" onChange={handleRestoreBackup} className="hidden" />
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                resetDemoData(user);
-                toast(tr('Data demo berhasil direset', 'Demo data reset'), 'success');
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600/15 text-amber-700 dark:text-amber-400 text-xs font-semibold hover:bg-amber-600/20 transition cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              {tr('Reset Data Demo', 'Reset Demo Data')}
-            </button>
-          </div>
+          {/* Backup Controls (hidden for PKK-only accounts) */}
+          {!isPkkOnly && (
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-neutral-100 dark:border-neutral-800">
+              <button
+                type="button"
+                onClick={handleDownloadBackup}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-50 dark:hover:bg-neutral-800 transition cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Backup JSON
+              </button>
+              <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800 transition">
+                <Upload className="w-3.5 h-3.5" />
+                Restore JSON
+                <input type="file" accept=".json" onChange={handleRestoreBackup} className="hidden" />
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  resetDemoData(user);
+                  toast(tr('Data demo berhasil direset', 'Demo data reset'), 'success');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600/15 text-amber-700 dark:text-amber-400 text-xs font-semibold hover:bg-amber-600/20 transition cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {tr('Reset Data Demo', 'Reset Demo Data')}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Kop Dokumen & Petunjuk Editor */}
-      <form
-        onSubmit={handleSaveSettings}
-        className="p-5 sm:p-6 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-4 text-xs"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold">
-            {tr(
-              'Kop Dokumen, Pengingat & Teks Petunjuk Laporan',
-              'Document Headers, Reminders & Report Guidelines'
-            )}
-          </h3>
-          <button
-            type="submit"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-theme-primary text-white font-semibold transition cursor-pointer"
-          >
-            <Save className="w-3.5 h-3.5" />
-            {tr('Simpan Pengaturan', 'Save Settings')}
-          </button>
-        </div>
+      {/* Kop Dokumen & Petunjuk Editor (hidden for PKK-only accounts) */}
+      {!isPkkOnly && (
+        <form
+          onSubmit={handleSaveSettings}
+          className="p-5 sm:p-6 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-4 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold">
+              {tr(
+                'Kop Dokumen, Pengingat & Teks Petunjuk Laporan',
+                'Document Headers, Reminders & Report Guidelines'
+              )}
+            </h3>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-theme-primary text-white font-semibold transition cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {tr('Simpan Pengaturan', 'Save Settings')}
+            </button>
+          </div>
 
-        <div className="grid sm:grid-cols-3 gap-3">
-          <div>
-            <label className="block font-semibold mb-1">{tr('Departemen', 'Department')}</label>
-            <input
-              type="text"
-              value={settingsForm.department}
-              onChange={(e) => setSettingsForm({ ...settingsForm, department: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
-            />
+          <div className="grid sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block font-semibold mb-1">{tr('Departemen', 'Department')}</label>
+              <input
+                type="text"
+                value={settingsForm.department}
+                onChange={(e) => setSettingsForm({ ...settingsForm, department: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">{tr('Seksi', 'Section')}</label>
+              <input
+                type="text"
+                value={settingsForm.section}
+                onChange={(e) => setSettingsForm({ ...settingsForm, section: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">
+                {tr('Kota Tanda Tangan', 'Signature City')}
+              </label>
+              <input
+                type="text"
+                value={settingsForm.locationCity}
+                onChange={(e) => setSettingsForm({ ...settingsForm, locationCity: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block font-semibold mb-1">{tr('Seksi', 'Section')}</label>
-            <input
-              type="text"
-              value={settingsForm.section}
-              onChange={(e) => setSettingsForm({ ...settingsForm, section: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
-            />
-          </div>
-          <div>
-            <label className="block font-semibold mb-1">
-              {tr('Kota Tanda Tangan', 'Signature City')}
+
+          <div className="space-y-2">
+            <label className="block font-semibold">
+              {tr(
+                '7 Petunjuk Laporan Pengechekan Barang (1 baris = 1 poin)',
+                '7 Stock Inspection Report Guidelines (1 line = 1 point)'
+              )}
             </label>
-            <input
-              type="text"
-              value={settingsForm.locationCity}
-              onChange={(e) => setSettingsForm({ ...settingsForm, locationCity: e.target.value })}
-              className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+            <textarea
+              rows={7}
+              value={settingsForm.instructionsCheck.join('\n')}
+              onChange={(e) =>
+                setSettingsForm({
+                  ...settingsForm,
+                  instructionsCheck: e.target.value.split('\n').filter((l) => l.trim().length > 0),
+                })
+              }
+              className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] leading-relaxed"
             />
           </div>
-        </div>
-
-        <div className="space-y-2">
-          <label className="block font-semibold">
-            {tr(
-              '7 Petunjuk Laporan Pengechekan Barang (1 baris = 1 poin)',
-              '7 Stock Inspection Report Guidelines (1 line = 1 point)'
-            )}
-          </label>
-          <textarea
-            rows={7}
-            value={settingsForm.instructionsCheck.join('\n')}
-            onChange={(e) =>
-              setSettingsForm({
-                ...settingsForm,
-                instructionsCheck: e.target.value.split('\n').filter((l) => l.trim().length > 0),
-              })
-            }
-            className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] leading-relaxed"
-          />
-        </div>
-      </form>
+        </form>
+      )}
 
       {/* Manajemen Pengguna & Re-organisasi (Super Admin) */}
-      {isSuperAdmin && (
+      {isSuperAdmin && !isPkkOnly && (
         <div className="p-5 sm:p-6 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -958,6 +974,7 @@ export const SettingsPage: React.FC = () => {
                         >
                           <option value="SUPER_ADMIN">Super Admin</option>
                           <option value="STAFF">Staff / PIC</option>
+                          <option value="PKK_STAFF">Klinik PKK</option>
                           <option value="SECTION_MANAGER">Section Manager</option>
                           <option value="DEPT_MANAGER">Department Manager</option>
                         </select>
@@ -1037,7 +1054,8 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Pusat Kontrol Database Supabase (Uji Koneksi, Pull, Push, Mirror & SQL) */}
+      {/* Pusat Kontrol Database Supabase (Uji Koneksi, Pull, Push, Mirror & SQL) - Hidden for PKK-only accounts */}
+      {!isPkkOnly && (
       <div
         id="supabase-control"
         className="p-5 sm:p-6 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-5 scroll-mt-20"
@@ -1547,6 +1565,26 @@ export const SettingsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                downloadTextFile(
+                  '06_migration_pkk_accounts_and_signatures.sql',
+                  getSupabasePkkAccountsSigMigrationSql()
+                );
+                toast(
+                  tr(
+                    '06_migration_pkk_accounts_and_signatures.sql berhasil diunduh',
+                    '06_migration_pkk_accounts_and_signatures.sql downloaded'
+                  ),
+                  'success'
+                );
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-cyan-500/50 bg-cyan-500/10 hover:border-theme-primary text-xs font-semibold transition cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-cyan-600" />
+              {tr('Unduh Migrasi Akun & TTD PKK (.sql)', 'Download PKK Accounts & Sign Migration (.sql)')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 const seedSql = generateCurrentStoreSeedSql(store);
                 downloadTextFile(
                   `06_seed_hr_supplyhub_${new Date().toISOString().slice(0, 10)}.sql`,
@@ -1565,6 +1603,7 @@ export const SettingsPage: React.FC = () => {
           </div>
         )}
       </div>
+      )}
 
       {/* Modal Tambah / Edit Akun Pengguna (Mendukung Re-organisasi) */}
       {userForm && (
@@ -1699,6 +1738,7 @@ export const SettingsPage: React.FC = () => {
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] disabled:opacity-60"
                 >
                   <option value="STAFF">Staff / PIC</option>
+                  <option value="PKK_STAFF">Klinik PKK</option>
                   <option value="SECTION_MANAGER">Section Manager</option>
                   <option value="DEPT_MANAGER">Department Manager</option>
                   <option value="SUPER_ADMIN">Super Admin</option>

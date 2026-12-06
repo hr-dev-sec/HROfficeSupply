@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { User, UserRole } from '../types';
+import { canOperatePkkWorkflow, isPkkOnlyUser } from '../utils/pkkAccess';
 import { useLanguage } from './LanguageContext';
 import { isSuperAdminJobTitle, useSupplyHub } from './SupplyHubContext';
 
@@ -35,6 +36,8 @@ interface AuthContextValue {
   canApproveSM: boolean;
   canApproveDM: boolean;
   isSuperAdmin: boolean;
+  isPkkOnly: boolean;
+  canOperatePkk: boolean;
   hasRole: (roles: UserRole[]) => boolean;
 }
 
@@ -135,6 +138,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const rawUser = store.users.find((u) => u.id === userId && u.active) || null;
   const user = useMemo<User | null>(() => {
     if (!rawUser) return null;
+    if (isPkkOnlyUser(rawUser)) {
+      return rawUser.role === 'PKK_STAFF' ? rawUser : { ...rawUser, role: 'PKK_STAFF' };
+    }
     if (rawUser.role === 'SUPER_ADMIN') return rawUser;
     const normName = rawUser.name.trim().toLowerCase().replace(/\s+/g, ' ');
     const matchedSuperAdminEmp = (store.employees || []).find(
@@ -428,6 +434,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const role = user?.role;
   const isSuperAdmin = role === 'SUPER_ADMIN';
+  const isPkkOnly = isPkkOnlyUser(user);
+  const canOperatePkk = canOperatePkkWorkflow(user);
   const canEditOperational = role === 'SUPER_ADMIN' || role === 'STAFF';
   const canApproveSM = role === 'SUPER_ADMIN' || role === 'SECTION_MANAGER';
   const canApproveDM = role === 'SUPER_ADMIN' || role === 'DEPT_MANAGER';
@@ -458,6 +466,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         canApproveSM,
         canApproveDM,
         isSuperAdmin,
+        isPkkOnly,
+        canOperatePkk,
         hasRole,
       }}
     >

@@ -82,7 +82,7 @@ function buildDefaultPlaceDate(period: string): string {
 }
 
 export const ReportsPage: React.FC = () => {
-  const { user, canEditOperational, isSuperAdmin, verifyPassword } = useAuth();
+  const { user, canEditOperational, isSuperAdmin, isPkkOnly, canOperatePkk, verifyPassword } = useAuth();
   const { language, tr } = useLanguage();
   const {
     store,
@@ -105,48 +105,65 @@ export const ReportsPage: React.FC = () => {
   const { toast } = useToast();
   const [searchParams] = useSearchParams();
 
+  const scopedReports = useMemo(
+    () => (isPkkOnly ? store.reports.filter((r) => r.jenis === 'OBAT_PKK') : store.reports),
+    [isPkkOnly, store.reports]
+  );
+
+  const canModifyReports = canEditOperational || canOperatePkk;
+
   const defaultPeriod = useMemo(
-    () => resolveDefaultReportPeriod(store.reports),
-    [store.reports]
+    () => resolveDefaultReportPeriod(scopedReports),
+    [scopedReports]
   );
 
   // Filter & Management panel state
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterJenis, setFilterJenis] = useState<'ALL' | ReportType>('ALL');
+  const [filterJenis, setFilterJenis] = useState<'ALL' | ReportType>(() =>
+    isPkkOnly ? 'OBAT_PKK' : 'ALL'
+  );
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'DRAFT' | 'IN_PROGRESS' | 'FINAL'>('ALL');
   const [filterPeriod, setFilterPeriod] = useState<string>(() => {
     const paramId = searchParams.get('reportId');
     if (paramId) {
-      const target = store.reports.find((r) => r.id === paramId);
+      const target = scopedReports.find((r) => r.id === paramId);
       if (target) return target.period;
     }
-    return resolveDefaultReportPeriod(store.reports);
+    return resolveDefaultReportPeriod(scopedReports);
   });
   const userChangedPeriodFilterRef = useRef(false);
   const [manageListOpen, setManageListOpen] = useState(false);
 
   const [selectedReportId, setSelectedReportId] = useState<string>(() => {
     const paramId = searchParams.get('reportId');
-    if (paramId && store.reports.some((r) => r.id === paramId)) return paramId;
-    const initPeriod = resolveDefaultReportPeriod(store.reports);
-    const inPeriod = store.reports
+    if (paramId && scopedReports.some((r) => r.id === paramId)) return paramId;
+    const initPeriod = resolveDefaultReportPeriod(scopedReports);
+    const inPeriod = scopedReports
       .filter((r) => initPeriod === 'ALL' || r.period === initPeriod)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-    return inPeriod[0]?.id || store.reports[0]?.id || '';
+    return inPeriod[0]?.id || scopedReports[0]?.id || '';
   });
 
   // Align period filter & selection when URL ?reportId=... changes
   useEffect(() => {
     const paramId = searchParams.get('reportId');
     if (paramId) {
-      const target = store.reports.find((r) => r.id === paramId);
+      const target = scopedReports.find((r) => r.id === paramId);
       if (target) {
         setSelectedReportId(paramId);
         setFilterPeriod(target.period);
         userChangedPeriodFilterRef.current = true;
       }
     }
-  }, [searchParams, store.reports]);
+  }, [scopedReports, searchParams]);
+
+  // Ensure filterJenis & newJenis stay locked to OBAT_PKK when isPkkOnly
+  useEffect(() => {
+    if (isPkkOnly) {
+      setFilterJenis('OBAT_PKK');
+      setNewJenis('OBAT_PKK');
+    }
+  }, [isPkkOnly]);
 
   // Keep default period synced after async Supabase hydration if user hasn't manually changed it
   useEffect(() => {
@@ -163,7 +180,9 @@ export const ReportsPage: React.FC = () => {
   const [uploadDocOpen, setUploadDocOpen] = useState(false);
   const [archivingReport, setArchivingReport] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<SystemDocument | null>(null);
-  const [newJenis, setNewJenis] = useState<ReportType>('OFFICE_SUPPLIES');
+  const [newJenis, setNewJenis] = useState<ReportType>(() =>
+    isPkkOnly ? 'OBAT_PKK' : 'OFFICE_SUPPLIES'
+  );
   const [newPeriod, setNewPeriod] = useState(() => getCurrentYearMonth());
   const [newPlaceDate, setNewPlaceDate] = useState(() => buildDefaultPlaceDate(getCurrentYearMonth()));
   const [newTplId, setNewTplId] = useState('');
@@ -238,16 +257,16 @@ export const ReportsPage: React.FC = () => {
   // Available unique periods sorted descending
   const availablePeriods = useMemo(() => {
     const map = new Map<string, string>();
-    store.reports.forEach((r) => {
+    scopedReports.forEach((r) => {
       if (!map.has(r.period)) map.set(r.period, r.periodLabel);
     });
     return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
-  }, [store.reports]);
+  }, [scopedReports]);
 
   // Filtered & sorted reports
   const filteredReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return [...store.reports]
+    return [...scopedReports]
       .filter((r) => {
         if (filterJenis !== 'ALL' && r.jenis !== filterJenis) return false;
         if (filterStatus === 'DRAFT' && r.status !== 'DRAFT') return false;
@@ -272,11 +291,11 @@ export const ReportsPage: React.FC = () => {
         if (pCmp !== 0) return pCmp;
         return b.updatedAt.localeCompare(a.updatedAt);
       });
-  }, [store.reports, searchQuery, filterJenis, filterStatus, filterPeriod]);
+  }, [scopedReports, searchQuery, filterJenis, filterStatus, filterPeriod]);
 
   const hasActiveFilter =
     searchQuery.trim().length > 0 ||
-    filterJenis !== 'ALL' ||
+    (!isPkkOnly && filterJenis !== 'ALL') ||
     filterStatus !== 'ALL' ||
     filterPeriod !== defaultPeriod;
 
@@ -285,19 +304,19 @@ export const ReportsPage: React.FC = () => {
     if (filteredReports.length > 0 && !filteredReports.some((r) => r.id === selectedReportId)) {
       setSelectedReportId(filteredReports[0].id);
       setEditMode(false);
-    } else if (store.reports.length === 0 && selectedReportId !== '') {
+    } else if (scopedReports.length === 0 && selectedReportId !== '') {
       setSelectedReportId('');
       setEditMode(false);
     }
-  }, [filteredReports, selectedReportId, store.reports.length]);
+  }, [filteredReports, selectedReportId, scopedReports.length]);
 
   const report = useMemo(() => {
     if (filteredReports.length > 0) {
       return filteredReports.find((r) => r.id === selectedReportId) || filteredReports[0];
     }
     if (hasActiveFilter) return null;
-    return store.reports.find((r) => r.id === selectedReportId) || store.reports[0] || null;
-  }, [filteredReports, hasActiveFilter, selectedReportId, store.reports]);
+    return scopedReports.find((r) => r.id === selectedReportId) || scopedReports[0] || null;
+  }, [filteredReports, hasActiveFilter, selectedReportId, scopedReports]);
 
   const instructions = useMemo(() => {
     if (!report) return store.settings.instructionsCheck;
@@ -374,7 +393,7 @@ export const ReportsPage: React.FC = () => {
 
   const resetAllFilters = () => {
     setSearchQuery('');
-    setFilterJenis('ALL');
+    setFilterJenis(isPkkOnly ? 'OBAT_PKK' : 'ALL');
     setFilterStatus('ALL');
     userChangedPeriodFilterRef.current = false;
     setFilterPeriod(defaultPeriod);
@@ -459,15 +478,16 @@ export const ReportsPage: React.FC = () => {
   const handleCreateReport = (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    const targetJenis = isPkkOnly ? 'OBAT_PKK' : newJenis;
     const created = createMonthlyReport(
-      newJenis,
+      targetJenis,
       newPeriod,
       newPlaceDate,
       newTplId || undefined,
       user
     );
     setSearchQuery('');
-    setFilterJenis('ALL');
+    setFilterJenis(isPkkOnly ? 'OBAT_PKK' : 'ALL');
     setFilterStatus('ALL');
     userChangedPeriodFilterRef.current = true;
     setFilterPeriod(created.period);
@@ -513,7 +533,7 @@ export const ReportsPage: React.FC = () => {
     );
     if (created) {
       setSearchQuery('');
-      setFilterJenis('ALL');
+      setFilterJenis(isPkkOnly ? 'OBAT_PKK' : 'ALL');
       setFilterStatus('ALL');
       userChangedPeriodFilterRef.current = true;
       setFilterPeriod(created.period);
@@ -559,7 +579,7 @@ export const ReportsPage: React.FC = () => {
       return;
     }
     setDeleteTarget(null);
-    const remaining = store.reports.filter((r) => r.id !== deletedId);
+    const remaining = scopedReports.filter((r) => r.id !== deletedId);
     if (filterPeriod !== 'ALL' && !remaining.some((r) => r.period === filterPeriod)) {
       userChangedPeriodFilterRef.current = false;
       setFilterPeriod(resolveDefaultReportPeriod(remaining));
@@ -848,25 +868,25 @@ export const ReportsPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {canModifyReports && (
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                {tr('Buat Laporan Baru', 'Create New Report')}
+              </button>
+            )}
             {canEditOperational && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setCreateOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  {tr('Buat Laporan Baru', 'Create New Report')}
-                </button>
-                <button
-                  type="button"
-                  onClick={openExcelImportModal}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-theme-primary bg-theme-primary-soft text-theme-primary text-xs font-semibold hover:opacity-90 cursor-pointer"
-                >
-                  <FileUp className="w-3.5 h-3.5" />
-                  {tr('Impor Excel', 'Import Excel')}
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={openExcelImportModal}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-theme-primary bg-theme-primary-soft text-theme-primary text-xs font-semibold hover:opacity-90 cursor-pointer"
+              >
+                <FileUp className="w-3.5 h-3.5" />
+                {tr('Impor Excel', 'Import Excel')}
+              </button>
             )}
             <button
               type="button"
@@ -973,18 +993,20 @@ export const ReportsPage: React.FC = () => {
               <Filter className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
             </div>
 
-            <select
-              value={filterJenis}
-              onChange={(e) => setFilterJenis(e.target.value as 'ALL' | ReportType)}
-              aria-label={tr('Filter Jenis Laporan', 'Filter Report Type')}
-              className="px-2.5 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs font-medium"
-            >
-              <option value="ALL">{tr('Semua Jenis', 'All Types')}</option>
-              <option value="OFFICE_SUPPLIES">Office Supplies</option>
-              <option value="OVERHEAD_GOODS">Overhead Goods</option>
-              <option value="INVENTARIS_OVERHEAD">{tr('Inventaris Overhead', 'Overhead Inventory')}</option>
-              <option value="OBAT_PKK">{tr('Obat PKK (Klinik)', 'PKK Medicines')}</option>
-            </select>
+            {!isPkkOnly && (
+              <select
+                value={filterJenis}
+                onChange={(e) => setFilterJenis(e.target.value as 'ALL' | ReportType)}
+                aria-label={tr('Filter Jenis Laporan', 'Filter Report Type')}
+                className="px-2.5 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs font-medium"
+              >
+                <option value="ALL">{tr('Semua Jenis', 'All Types')}</option>
+                <option value="OFFICE_SUPPLIES">Office Supplies</option>
+                <option value="OVERHEAD_GOODS">Overhead Goods</option>
+                <option value="INVENTARIS_OVERHEAD">{tr('Inventaris Overhead', 'Overhead Inventory')}</option>
+                <option value="OBAT_PKK">{tr('Obat PKK (Klinik)', 'PKK Medicines')}</option>
+              </select>
+            )}
 
             <select
               value={filterStatus}
@@ -1036,7 +1058,7 @@ export const ReportsPage: React.FC = () => {
             >
               <ListFilter className="w-3.5 h-3.5" />
               {tr('Kelola Laporan', 'Manage Reports')} ({filteredReports.length}
-              {filteredReports.length !== store.reports.length ? `/${store.reports.length}` : ''})
+              {filteredReports.length !== scopedReports.length ? `/${scopedReports.length}` : ''})
               {manageListOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
           </div>
@@ -1051,7 +1073,7 @@ export const ReportsPage: React.FC = () => {
                     {filteredReports.length} {tr('laporan ditampilkan', 'reports shown')}
                   </span>
                 </div>
-                {canEditOperational && (
+                {canModifyReports && (
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -1061,14 +1083,16 @@ export const ReportsPage: React.FC = () => {
                       <Plus className="w-3 h-3" />
                       {tr('Tambah Baru', 'Add New')}
                     </button>
-                    <button
-                      type="button"
-                      onClick={openExcelImportModal}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-theme-primary text-theme-primary text-[11px] font-semibold cursor-pointer"
-                    >
-                      <FileUp className="w-3 h-3" />
-                      {tr('Impor Excel', 'Import Excel')}
-                    </button>
+                    {canEditOperational && (
+                      <button
+                        type="button"
+                        onClick={openExcelImportModal}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-theme-primary text-theme-primary text-[11px] font-semibold cursor-pointer"
+                      >
+                        <FileUp className="w-3 h-3" />
+                        {tr('Impor Excel', 'Import Excel')}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -1103,7 +1127,7 @@ export const ReportsPage: React.FC = () => {
                             : r.jenis === 'OBAT_PKK'
                             ? r.pkkRows?.length || 0
                             : r.checkRows?.length || 0;
-                        const canDeleteRow = (!r.locked && canEditOperational) || isSuperAdmin;
+                        const canDeleteRow = (!r.locked && canModifyReports) || isSuperAdmin;
                         return (
                           <tr
                             key={r.id}
@@ -1176,7 +1200,7 @@ export const ReportsPage: React.FC = () => {
                                 >
                                   {isActive ? tr('Aktif', 'Active') : tr('Buka', 'Open')}
                                 </button>
-                                {canEditOperational && (
+                                {canModifyReports && (
                                   <button
                                     type="button"
                                     onClick={() => openDuplicateModal(r)}
@@ -1241,7 +1265,7 @@ export const ReportsPage: React.FC = () => {
 
             {report && (
               <div className="flex flex-wrap items-center gap-2">
-                {canEditOperational && !report.locked && (
+                {canModifyReports && !report.locked && (
                   <button
                     type="button"
                     onClick={handleSyncMaster}
@@ -1281,7 +1305,7 @@ export const ReportsPage: React.FC = () => {
                     {tr('Skema Keterangan', 'Remark Formula')}
                   </button>
                 )}
-                {canEditOperational && !report.locked && (
+                {canModifyReports && !report.locked && (
                   <button
                     type="button"
                     onClick={() => setEditMode((v) => !v)}
@@ -1301,7 +1325,7 @@ export const ReportsPage: React.FC = () => {
                       : tr('Ubah Angka Laporan', 'Edit Report Numbers')}
                   </button>
                 )}
-                {canEditOperational && (
+                {canModifyReports && (
                   <button
                     type="button"
                     onClick={() => openDuplicateModal(report)}
@@ -1311,7 +1335,7 @@ export const ReportsPage: React.FC = () => {
                     {tr('Duplikat', 'Duplicate')}
                   </button>
                 )}
-                {((!report.locked && canEditOperational) || isSuperAdmin) && (
+                {((!report.locked && canModifyReports) || isSuperAdmin) && (
                   <button
                     type="button"
                     onClick={() => setDeleteTarget(report)}
@@ -1346,7 +1370,7 @@ export const ReportsPage: React.FC = () => {
                     — {tr('Scan PDF bertanda tangan, file Excel, atau bukti pendukung', 'Signed PDF scans, Excel files, or supporting evidence')}
                   </span>
                 </div>
-                {canEditOperational && (
+                {canModifyReports && (
                   <button
                     type="button"
                     onClick={() => setUploadDocOpen(true)}
@@ -1443,14 +1467,14 @@ export const ReportsPage: React.FC = () => {
           actionLabel={
             hasActiveFilter
               ? tr('Reset Filter', 'Reset Filters')
-              : canEditOperational
+              : canModifyReports
               ? tr('Buat Laporan Baru', 'Create New Report')
               : undefined
           }
           onAction={
             hasActiveFilter
               ? resetAllFilters
-              : canEditOperational
+              : canModifyReports
               ? () => setCreateOpen(true)
               : undefined
           }
@@ -1482,7 +1506,7 @@ export const ReportsPage: React.FC = () => {
                 instructions={instructions}
                 logoUrl={store.settings.logoUrl}
                 editable={editMode}
-                canQuickEditNotes={canEditOperational}
+                canQuickEditNotes={canModifyReports}
                 currentUserId={user?.id}
                 isSuperAdmin={isSuperAdmin}
                 locations={store.masterData.locations}
@@ -1518,19 +1542,24 @@ export const ReportsPage: React.FC = () => {
             <div>
               <label className="block font-semibold mb-1">{tr('Jenis Laporan', 'Report Type')}</label>
               <select
-                value={newJenis}
+                value={isPkkOnly ? 'OBAT_PKK' : newJenis}
+                disabled={isPkkOnly}
                 onChange={(e) => setNewJenis(e.target.value as ReportType)}
-                className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114]"
+                className="w-full px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] disabled:opacity-70"
               >
-                <option value="OFFICE_SUPPLIES">
-                  {tr('List Pengechekan Office Supplies', 'Office Supplies Stock Check List')}
-                </option>
-                <option value="OVERHEAD_GOODS">
-                  {tr('List Pengechekan Overhead Goods', 'Overhead Goods Stock Check List')}
-                </option>
-                <option value="INVENTARIS_OVERHEAD">
-                  {tr('List Inventaris Overhead', 'Overhead Inventory List')}
-                </option>
+                {!isPkkOnly && (
+                  <>
+                    <option value="OFFICE_SUPPLIES">
+                      {tr('List Pengechekan Office Supplies', 'Office Supplies Stock Check List')}
+                    </option>
+                    <option value="OVERHEAD_GOODS">
+                      {tr('List Pengechekan Overhead Goods', 'Overhead Goods Stock Check List')}
+                    </option>
+                    <option value="INVENTARIS_OVERHEAD">
+                      {tr('List Inventaris Overhead', 'Overhead Inventory List')}
+                    </option>
+                  </>
+                )}
                 <option value="OBAT_PKK">
                   {tr('Laporan Obat Pelayanan Kesehatan Kerja (PKK)', 'PKK Clinic Medicine Report')}
                 </option>

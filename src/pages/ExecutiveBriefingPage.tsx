@@ -20,6 +20,8 @@ import {
   Users,
 } from 'lucide-react';
 import { BoardPresentationModal } from '../components/executive/BoardPresentationModal';
+import { PkkExecutiveBriefing } from '../components/pkk/PkkExecutiveBriefing';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { useTheme } from '../context/ThemeContext';
@@ -81,6 +83,14 @@ const QUICK_SLIDE_CARDS = [
 ];
 
 export const ExecutiveBriefingPage: React.FC = () => {
+  const { isPkkOnly } = useAuth();
+  if (isPkkOnly) {
+    return <PkkExecutiveBriefing />;
+  }
+  return <StandardExecutiveBriefingPage />;
+};
+
+const StandardExecutiveBriefingPage: React.FC = () => {
   const { store } = useSupplyHub();
   const { language, tr } = useLanguage();
   const { activePreset } = useTheme();

@@ -1,4 +1,5 @@
 import type { PkkPurchaseOrderRow, PkkPurchaseRequest } from '../types';
+import { normalizePkkPurchaseOrder } from '../utils/pkkAccess';
 import { resolvePkkFunctionDescription } from '../utils/pkkOrderRecommendation';
 
 // Seed Daftar Pembelian Obat / Alat Medis PKK sesuai dokumen Copy of REQUEST OBAT.pdf (Desember 2026)
@@ -169,7 +170,7 @@ export function buildPkkOrderSeedData(): PkkPurchaseRequest[] {
   }));
 
   return [
-    {
+    normalizePkkPurchaseOrder({
       id: 'pkk-po-2026-12',
       documentNo: 'REQ-PKK-202612-01',
       period: '2026-12',
@@ -181,11 +182,11 @@ export function buildPkkOrderSeedData(): PkkPurchaseRequest[] {
       doctorName: 'dr. Farah Shania',
       doctorTitle: 'dr. Perusahaan',
       paramedicName: 'Niswatul K.',
-      paramedicTitle: 'Paramedis / GL Administration & Opr.',
+      paramedicTitle: 'Paramedis / GL Administration/Opr. & Paramedis',
       rows,
       note: 'Daftar pembelian & restock rutin obat / alat medis Klinik PKK periode Desember 2026 (mengacu pada sisa stok akhir November 2026).',
       createdAt: '2026-12-04T08:00:00.000Z',
       updatedAt: '2026-12-04T08:00:00.000Z',
-    },
+    }),
   ];
 }

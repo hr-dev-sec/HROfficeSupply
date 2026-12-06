@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LanguageProvider } from './context/LanguageContext';
@@ -26,13 +26,18 @@ import {
 import { PublicRequestPage } from './pages/PublicRequestPage';
 import { VerifyReportPage } from './pages/VerifyReportPage';
 import type { UserRole } from './types';
+import { canAccessPathForUser } from './utils/pkkAccess';
 
 const RoleGuard: React.FC<{ roles?: UserRole[]; children: React.ReactNode }> = ({
   roles,
   children,
 }) => {
   const { user } = useAuth();
+  const location = useLocation();
   if (!user) return <Navigate to="/login" replace />;
+  if (!canAccessPathForUser(user, location.pathname)) {
+    return <Navigate to="/app/dashboard" replace />;
+  }
   if (roles && !roles.includes(user.role)) {
     return <Navigate to="/app/reports" replace />;
   }
@@ -98,7 +103,9 @@ export default function App() {
                   <Route
                     path="pkk-medicines"
                     element={
-                      <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
+                      <RoleGuard
+                        roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER', 'PKK_STAFF']}
+                      >
                         <AssetsPkkHubPage active="pkk" />
                       </RoleGuard>
                     }
@@ -124,18 +131,31 @@ export default function App() {
                   <Route
                     path="pkk-orders"
                     element={
-                      <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
+                      <RoleGuard
+                        roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER', 'PKK_STAFF']}
+                      >
                         <DemandHubPage active="pkk-orders" />
                       </RoleGuard>
                     }
                   />
 
                   {/* 6. Laporan & Pengesahan */}
-                  <Route path="reports" element={<ReportsGovernanceHubPage active="reports" />} />
+                  <Route
+                    path="reports"
+                    element={
+                      <RoleGuard
+                        roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER', 'PKK_STAFF']}
+                      >
+                        <ReportsGovernanceHubPage active="reports" />
+                      </RoleGuard>
+                    }
+                  />
                   <Route
                     path="signatures"
                     element={
-                      <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
+                      <RoleGuard
+                        roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER', 'PKK_STAFF']}
+                      >
                         <ReportsGovernanceHubPage active="signatures" />
                       </RoleGuard>
                     }
@@ -155,7 +175,9 @@ export default function App() {
                   <Route
                     path="assistant"
                     element={
-                      <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
+                      <RoleGuard
+                        roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER', 'PKK_STAFF']}
+                      >
                         <AssistantPage />
                       </RoleGuard>
                     }
@@ -165,7 +187,9 @@ export default function App() {
                   <Route
                     path="settings"
                     element={
-                      <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
+                      <RoleGuard
+                        roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER', 'PKK_STAFF']}
+                      >
                         <SystemAdminHubPage active="settings" />
                       </RoleGuard>
                     }

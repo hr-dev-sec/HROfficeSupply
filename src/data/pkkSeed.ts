@@ -11,10 +11,10 @@ import { computeDocHash, createDemoSignatureSvg } from '../utils/format';
 import { formatPkkExpiredLabel, isPkkNearOrExpired, normalizePkkExpiredDate } from '../utils/pkkExpiry';
 
 /**
- * Additional PKK approver accounts matching the official November 2026 PKK report signature block:
- * - Mengetahui: Era Setyawati (SM Administration & Opr.) — already in SEED_USERS (usr-era)
- * - Dilaporkan Oleh: Niswatul Khusnah (GL Administration & Opr.)
- * - Stock Keeper: Siti Wulan Resipertiwi (Supporting Nakes PKK)
+ * Akun khusus operasional & pengesahan Klinik PKK:
+ * - Niswatul Khusnah (GL Administration/Opr. & Paramedis) — PKK_STAFF
+ * - dr. Farah Shania (dr. Perusahaan / Klinik PKK) — PKK_STAFF
+ * - Siti Wulan Refsi Pertiwi (Supporting Nakes PKK / Outsourcing) — PKK_STAFF
  */
 export const SEED_PKK_USERS: User[] = [
   {
@@ -23,11 +23,24 @@ export const SEED_PKK_USERS: User[] = [
     email: 'niswatul.khusnah@ajinomoto.co.id',
     password: 'demo123',
     name: 'Niswatul Khusnah',
-    role: 'STAFF',
-    jabatan: 'GL Administration & Opr.',
-    seksi: 'Administration & Operation',
+    role: 'PKK_STAFF',
+    jabatan: 'GL Administration/Opr. & Paramedis',
+    seksi: 'Administration & Operation · Klinik PKK',
     avatarInitials: 'NK',
     savedSignatureDataUrl: createDemoSignatureSvg('Niswatul Khusnah', '#0f172a'),
+    active: true,
+  },
+  {
+    id: 'usr-farah',
+    username: 'farah',
+    email: 'farah.shania@ajinomoto.co.id',
+    password: 'demo123',
+    name: 'dr. Farah Shania',
+    role: 'PKK_STAFF',
+    jabatan: 'dr. Perusahaan (Klinik PKK)',
+    seksi: 'Administration & Operation · Klinik PKK',
+    avatarInitials: 'FS',
+    savedSignatureDataUrl: createDemoSignatureSvg('dr. Farah Shania', '#0369a1'),
     active: true,
   },
   {
@@ -35,12 +48,12 @@ export const SEED_PKK_USERS: User[] = [
     username: 'wulan',
     email: 'siti.wulan@ajinomoto.co.id',
     password: 'demo123',
-    name: 'Siti Wulan Resipertiwi',
-    role: 'STAFF',
-    jabatan: 'Supporting Nakes PKK',
-    seksi: 'Administration & Operation',
+    name: 'Siti Wulan Refsi Pertiwi',
+    role: 'PKK_STAFF',
+    jabatan: 'Supporting Nakes PKK / Outsourcing',
+    seksi: 'Administration & Operation · Klinik PKK',
     avatarInitials: 'SW',
-    savedSignatureDataUrl: createDemoSignatureSvg('Siti Wulan Resipertiwi', '#1e293b'),
+    savedSignatureDataUrl: createDemoSignatureSvg('Siti Wulan Refsi Pertiwi', '#1e293b'),
     active: true,
   },
 ];
@@ -75,7 +88,7 @@ export const SEED_PKK_SIGNATURE_TEMPLATE: SignatureTemplate = {
         {
           id: 'slot-pkk-niswatul',
           name: 'Niswatul Khusnah',
-          jabatan: 'GL Administration & Opr.',
+          jabatan: 'GL Administration/Opr. & Paramedis',
           allowedUserId: 'usr-niswatul',
           order: 1,
         },
@@ -89,8 +102,8 @@ export const SEED_PKK_SIGNATURE_TEMPLATE: SignatureTemplate = {
       slots: [
         {
           id: 'slot-pkk-wulan',
-          name: 'Siti Wulan Resipertiwi',
-          jabatan: 'Supporting Nakes PKK',
+          name: 'Siti Wulan Refsi Pertiwi',
+          jabatan: 'Supporting Nakes PKK / Outsourcing',
           allowedUserId: 'usr-siti-wulan',
           order: 1,
         },
@@ -434,7 +447,7 @@ export function buildPkkSeedData(): PkkSeedBundle {
       {
         version: 1,
         savedAt: now,
-        savedBy: 'Siti Wulan Resipertiwi',
+        savedBy: 'Siti Wulan Refsi Pertiwi',
         note: 'Data dasar Laporan Obat Pelayanan Kesehatan Kerja (PKK) Bulan November 2026',
       },
     ],

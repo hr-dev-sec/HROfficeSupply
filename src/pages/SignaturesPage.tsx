@@ -26,28 +26,41 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { useToast } from '../context/ToastContext';
-import type { MonthlyReport, ReportType, SignatureSlot, SignatureTemplate } from '../types';
+import type {
+  MonthlyReport,
+  PkkPurchaseRequest,
+  ReportType,
+  SignatureSlot,
+  SignatureTemplate,
+} from '../types';
 import { formatDateTimeIndo, formatPeriodLong } from '../utils/format';
+import {
+  ensurePkkPurchaseSignatureGroups,
+  isPkkOrderSlotReadyToSign,
+  normalizePkkPurchaseOrder,
+} from '../utils/pkkAccess';
 
 const SIGNATURES_PAGE_SIZE_STORAGE_KEY = 'hr_supplyhub_signatures_page_size';
 const PRESET_PAGE_SIZES = [4, 8, 12, 20];
+
+type WorkflowFilterType = 'ALL' | ReportType | 'REQUEST_OBAT_PKK';
+
+type WorkflowQueueItem =
+  | { kind: 'REPORT'; period: string; updatedAt: string; rep: MonthlyReport }
+  | { kind: 'PKK_ORDER'; period: string; updatedAt: string; order: PkkPurchaseRequest };
 
 function getCurrentYearMonth(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
-function resolveDefaultSignaturePeriod(reports: MonthlyReport[]): string {
-  if (reports.length === 0) return 'ALL';
+function resolveDefaultSignaturePeriod(periods: string[]): string {
+  if (periods.length === 0) return 'ALL';
   const currentYM = getCurrentYearMonth();
-  if (reports.some((r) => r.period === currentYM)) {
+  if (periods.includes(currentYM)) {
     return currentYM;
   }
-  let latest = reports[0].period;
-  for (const r of reports) {
-    if (r.period.localeCompare(latest) > 0) latest = r.period;
-  }
-  return latest;
+  return [...periods].sort((a, b) => b.localeCompare(a))[0];
 }
 
 function readStoredPageSize(): number {
@@ -64,24 +77,28 @@ function readStoredPageSize(): number {
 }
 
 export const SignaturesPage: React.FC = () => {
-  const { user, canEditOperational, isSuperAdmin, verifyPassword } = useAuth();
+  const { user, canEditOperational, canOperatePkk, isSuperAdmin, isPkkOnly, verifyPassword } = useAuth();
   const { language, tr } = useLanguage();
   const {
     store,
     signReportSlot,
+    signPkkPurchaseSlot,
+    resetPkkPurchaseSignatures,
     rejectReport,
     sendReminderNotification,
     updateUserSavedSignature,
     upsertSignatureTemplate,
     applyTemplateToReport,
     archiveReportToDocuments,
+    archivePkkPurchaseToDocuments,
   } = useSupplyHub();
   const { toast } = useToast();
   const [archivingReportId, setArchivingReportId] = useState<string | null>(null);
 
   const [tab, setTab] = useState<'QUEUE' | 'TEMPLATES'>('QUEUE');
   const [signModal, setSignModal] = useState<{
-    reportId: string;
+    kind: 'REPORT' | 'PKK_ORDER';
+    targetId: string;
     groupId: string;
     groupLabel: string;
     slot: SignatureSlot;
@@ -89,16 +106,38 @@ export const SignaturesPage: React.FC = () => {
   const [rejectModal, setRejectModal] = useState<{ reportId: string; title: string } | null>(null);
   const [rejectNote, setRejectNote] = useState('');
 
+  const scopedReports = useMemo(
+    () => (isPkkOnly ? store.reports.filter((r) => r.jenis === 'OBAT_PKK') : store.reports),
+    [isPkkOnly, store.reports]
+  );
+
+  const scopedPkkOrders = useMemo(
+    () =>
+      (store.pkkPurchaseRequests || []).map((ord) => normalizePkkPurchaseOrder(ord, store.users)),
+    [store.pkkPurchaseRequests, store.users]
+  );
+
+  const availablePeriods = useMemo(() => {
+    const set = new Set<string>();
+    scopedReports.forEach((r) => {
+      if (r.period) set.add(r.period);
+    });
+    scopedPkkOrders.forEach((o) => {
+      if (o.period) set.add(o.period);
+    });
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [scopedPkkOrders, scopedReports]);
+
   // Queue Workflow Filter & Pagination State
   const defaultPeriod = useMemo(
-    () => resolveDefaultSignaturePeriod(store.reports),
-    [store.reports]
+    () => resolveDefaultSignaturePeriod(availablePeriods),
+    [availablePeriods]
   );
   const [filterPeriod, setFilterPeriod] = useState<string>(() =>
-    resolveDefaultSignaturePeriod(store.reports)
+    resolveDefaultSignaturePeriod(availablePeriods)
   );
   const userChangedPeriodRef = useRef(false);
-  const [filterJenis, setFilterJenis] = useState<'ALL' | ReportType>('ALL');
+  const [filterJenis, setFilterJenis] = useState<WorkflowFilterType>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
 
   const [pageSize, setPageSize] = useState<number>(() => readStoredPageSize());
@@ -109,14 +148,6 @@ export const SignaturesPage: React.FC = () => {
     String(readStoredPageSize())
   );
   const [currentPage, setCurrentPage] = useState(1);
-
-  const availablePeriods = useMemo(() => {
-    const set = new Set<string>();
-    store.reports.forEach((r) => {
-      if (r.period) set.add(r.period);
-    });
-    return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [store.reports]);
 
   // Keep default period synced after async Supabase hydration unless user manually picked a period
   useEffect(() => {
@@ -144,11 +175,12 @@ export const SignaturesPage: React.FC = () => {
     return tr('Inventaris Overhead', 'Overhead Inventory');
   };
 
-  const filteredReports = useMemo(() => {
+  const filteredWorkflowItems = useMemo<WorkflowQueueItem[]>(() => {
     const q = searchQuery.trim().toLowerCase();
-    return [...store.reports]
+    const reportItems: WorkflowQueueItem[] = scopedReports
       .filter((rep) => {
         if (filterPeriod !== 'ALL' && rep.period !== filterPeriod) return false;
+        if (filterJenis === 'REQUEST_OBAT_PKK') return false;
         if (filterJenis !== 'ALL' && rep.jenis !== filterJenis) return false;
         if (!q) return true;
         const signerText = rep.signatureGroups
@@ -163,14 +195,42 @@ export const SignaturesPage: React.FC = () => {
           signerText.includes(q)
         );
       })
-      .sort((a, b) => {
-        const periodCmp = b.period.localeCompare(a.period);
-        if (periodCmp !== 0) return periodCmp;
-        return b.updatedAt.localeCompare(a.updatedAt);
-      });
-  }, [filterJenis, filterPeriod, searchQuery, store.reports]);
+      .map((rep) => ({ kind: 'REPORT', period: rep.period, updatedAt: rep.updatedAt, rep }));
 
-  const totalPages = Math.max(1, Math.ceil(filteredReports.length / pageSize));
+    const pkkOrderItems: WorkflowQueueItem[] = scopedPkkOrders
+      .filter((ord) => {
+        if (filterPeriod !== 'ALL' && ord.period !== filterPeriod) return false;
+        if (filterJenis !== 'ALL' && filterJenis !== 'REQUEST_OBAT_PKK') return false;
+        if (!q) return true;
+        const groups = ensurePkkPurchaseSignatureGroups(ord, store.users);
+        const signerText = groups
+          .flatMap((g) => g.slots.map((s) => `${s.name} ${s.jabatan}`))
+          .join(' ')
+          .toLowerCase();
+        const periodLbl = formatPeriodLong(ord.period, language).toLowerCase();
+        return (
+          ord.documentNo.toLowerCase().includes(q) ||
+          ord.period.toLowerCase().includes(q) ||
+          periodLbl.includes(q) ||
+          'request pembelian obat pkk'.includes(q) ||
+          signerText.includes(q)
+        );
+      })
+      .map((order) => ({
+        kind: 'PKK_ORDER',
+        period: order.period,
+        updatedAt: order.updatedAt,
+        order,
+      }));
+
+    return [...reportItems, ...pkkOrderItems].sort((a, b) => {
+      const periodCmp = b.period.localeCompare(a.period);
+      if (periodCmp !== 0) return periodCmp;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+  }, [filterJenis, filterPeriod, language, scopedPkkOrders, scopedReports, searchQuery, store.users]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredWorkflowItems.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
 
   useEffect(() => {
@@ -194,10 +254,10 @@ export const SignaturesPage: React.FC = () => {
     }
   };
 
-  const paginatedReports = useMemo(() => {
+  const paginatedItems = useMemo(() => {
     const start = (safePage - 1) * pageSize;
-    return filteredReports.slice(start, start + pageSize);
-  }, [filteredReports, pageSize, safePage]);
+    return filteredWorkflowItems.slice(start, start + pageSize);
+  }, [filteredWorkflowItems, pageSize, safePage]);
 
   const pageNumbers = useMemo(() => {
     const pages: Array<number | 'ellipsis'> = [];
@@ -215,8 +275,8 @@ export const SignaturesPage: React.FC = () => {
     return pages;
   }, [safePage, totalPages]);
 
-  const rangeStart = filteredReports.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
-  const rangeEnd = Math.min(filteredReports.length, safePage * pageSize);
+  const rangeStart = filteredWorkflowItems.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const rangeEnd = Math.min(filteredWorkflowItems.length, safePage * pageSize);
   const hasCustomFilter =
     filterJenis !== 'ALL' || searchQuery.trim() !== '' || filterPeriod !== defaultPeriod;
 
@@ -363,7 +423,8 @@ export const SignaturesPage: React.FC = () => {
   const pendingMyQueue = useMemo(() => {
     if (!user) return [];
     const results: Array<{
-      reportId: string;
+      kind: 'REPORT' | 'PKK_ORDER';
+      targetId: string;
       documentId: string;
       reportTitle: string;
       periodLabel: string;
@@ -372,7 +433,7 @@ export const SignaturesPage: React.FC = () => {
       slot: SignatureSlot;
     }> = [];
 
-    store.reports
+    scopedReports
       .filter((r) => !r.locked)
       .forEach((rep) => {
         const dilGroup = rep.signatureGroups.find((g) => g.stage === 'DILAPORKAN');
@@ -390,7 +451,8 @@ export const SignaturesPage: React.FC = () => {
           g.slots.forEach((s) => {
             if (s.status === 'PENDING' && (isSuperAdmin || s.allowedUserId === user.id)) {
               results.push({
-                reportId: rep.id,
+                kind: 'REPORT',
+                targetId: rep.id,
                 documentId: rep.documentId,
                 reportTitle: rep.title,
                 periodLabel: rep.periodLabel,
@@ -403,8 +465,31 @@ export const SignaturesPage: React.FC = () => {
         });
       });
 
+    scopedPkkOrders
+      .filter((ord) => !ord.locked)
+      .forEach((ord) => {
+        const groups = ensurePkkPurchaseSignatureGroups(ord, store.users);
+        groups.forEach((g) => {
+          if (!isPkkOrderSlotReadyToSign(groups, g.stage)) return;
+          g.slots.forEach((s) => {
+            if (s.status === 'PENDING' && (isSuperAdmin || s.allowedUserId === user.id)) {
+              results.push({
+                kind: 'PKK_ORDER',
+                targetId: ord.id,
+                documentId: ord.documentNo,
+                reportTitle: `${tr('Request Pembelian Obat PKK', 'PKK Medicine Purchase Request')} (${ord.rows.length} ${tr('Item', 'Items')})`,
+                periodLabel: formatPeriodLong(ord.period, language),
+                groupId: g.id,
+                groupLabel: g.label,
+                slot: s,
+              });
+            }
+          });
+        });
+      });
+
     return results;
-  }, [isSuperAdmin, store.reports, user]);
+  }, [isSuperAdmin, language, scopedPkkOrders, scopedReports, store.users, tr, user]);
 
   // Drag reorder helpers for template slots
   const moveSlot = (groupIdx: number, slotIdx: number, dir: -1 | 1) => {
@@ -480,20 +565,26 @@ export const SignaturesPage: React.FC = () => {
               <div className="grid sm:grid-cols-2 gap-3">
                 {pendingMyQueue.map((item) => (
                   <div
-                    key={`${item.reportId}-${item.slot.id}`}
+                    key={`${item.kind}-${item.targetId}-${item.slot.id}`}
                     className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-bold truncate">{item.reportTitle}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 shrink-0">
+                          {item.kind === 'PKK_ORDER' ? 'Request PKK' : 'Report A3'}
+                        </span>
+                        <div className="text-xs font-bold truncate">{item.reportTitle}</div>
+                      </div>
                       <div className="text-[11px] text-neutral-500 mt-0.5">
-                        {item.periodLabel} · {item.groupLabel.replace(',', '')} ({item.slot.name})
+                        {item.documentId} · {item.periodLabel} · {item.groupLabel.replace(',', '')} ({item.slot.name})
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() =>
                         setSignModal({
-                          reportId: item.reportId,
+                          kind: item.kind,
+                          targetId: item.targetId,
                           groupId: item.groupId,
                           groupLabel: item.groupLabel,
                           slot: item.slot,
@@ -532,17 +623,22 @@ export const SignaturesPage: React.FC = () => {
 
               <select
                 value={filterJenis}
-                onChange={(e) => setFilterJenis(e.target.value as 'ALL' | ReportType)}
-                aria-label={tr('Filter Jenis Laporan', 'Filter Report Type')}
+                onChange={(e) => setFilterJenis(e.target.value as WorkflowFilterType)}
+                aria-label={tr('Filter Jenis Dokumen', 'Filter Document Type')}
                 className="px-3 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#0F1114] text-xs font-medium cursor-pointer focus:outline-none focus:border-theme-primary"
               >
                 <option value="ALL">{tr('Semua Jenis Data', 'All Data Types')}</option>
-                <option value="OFFICE_SUPPLIES">Office Supplies</option>
-                <option value="OVERHEAD_GOODS">Overhead Goods</option>
-                <option value="INVENTARIS_OVERHEAD">
-                  {tr('Inventaris Overhead', 'Overhead Inventory')}
+                {!isPkkOnly && <option value="OFFICE_SUPPLIES">Office Supplies</option>}
+                {!isPkkOnly && <option value="OVERHEAD_GOODS">Overhead Goods</option>}
+                {!isPkkOnly && (
+                  <option value="INVENTARIS_OVERHEAD">
+                    {tr('Inventaris Overhead', 'Overhead Inventory')}
+                  </option>
+                )}
+                <option value="OBAT_PKK">{tr('Laporan Obat PKK (Klinik)', 'PKK Medicine Reports')}</option>
+                <option value="REQUEST_OBAT_PKK">
+                  {tr('Request Pembelian Obat PKK', 'PKK Medicine Purchase Requests')}
                 </option>
-                <option value="OBAT_PKK">{tr('Obat PKK (Klinik)', 'PKK Medicines')}</option>
               </select>
 
               <select
@@ -580,13 +676,13 @@ export const SignaturesPage: React.FC = () => {
             </div>
           </div>
 
-          {/* All Reports Workflow List */}
-          {filteredReports.length === 0 ? (
+          {/* All Reports & PKK Requests Workflow List */}
+          {filteredWorkflowItems.length === 0 ? (
             <div className="p-10 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] text-center space-y-3">
               <p className="text-sm font-semibold text-neutral-700 dark:text-neutral-200">
                 {tr(
-                  'Tidak ada laporan yang cocok dengan filter periode atau jenis data saat ini.',
-                  'No reports match the current period or data type filter.'
+                  'Tidak ada dokumen yang cocok dengan filter periode atau jenis data saat ini.',
+                  'No documents match the current period or data type filter.'
                 )}
               </p>
               <button
@@ -600,12 +696,175 @@ export const SignaturesPage: React.FC = () => {
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                {tr('Tampilkan Semua Laporan', 'Show All Reports')}
+                {tr('Tampilkan Semua Dokumen', 'Show All Documents')}
               </button>
             </div>
           ) : (
             <div className="space-y-4">
-              {paginatedReports.map((rep) => (
+              {paginatedItems.map((wfItem) => {
+                if (wfItem.kind === 'PKK_ORDER') {
+                  const ord = wfItem.order;
+                  const groups = [...ensurePkkPurchaseSignatureGroups(ord, store.users)].sort(
+                    (a, b) => a.order - b.order
+                  );
+                  const signedSlots = groups.flatMap((g) => g.slots).filter((s) => s.status === 'SIGNED').length;
+                  const totalSlots = groups.flatMap((g) => g.slots).length;
+                  const totalReqQty = ord.rows.reduce((s, r) => s + (r.requestQty || 0), 0);
+                  const alreadyArchived = (store.documents || []).some(
+                    (d) => d.id === `doc-auto-pkk-order-${ord.id}` || d.linkedReportId === ord.id
+                  );
+                  const isBusy = archivingReportId === ord.id;
+
+                  return (
+                    <div
+                      key={`pkk-ord-${ord.id}`}
+                      className="p-5 rounded-2xl border border-teal-200/80 dark:border-teal-900/60 bg-white dark:bg-[#171A1F] space-y-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-mono-num text-neutral-500">
+                            {ord.documentNo} · {tr('Periode', 'Period')}{' '}
+                            {formatPeriodLong(ord.period, language)} ·{' '}
+                            <span className="font-sans font-semibold text-teal-600 dark:text-teal-400">
+                              {tr('Request Pembelian Obat PKK', 'PKK Medicine Purchase Request')}
+                            </span>
+                          </div>
+                          <h4 className="text-sm font-bold mt-0.5">
+                            {tr(
+                              `Daftar Pembelian Obat / Alat Medis PKK (${ord.rows.length} Item · ${totalReqQty} Unit Request)`,
+                              `PKK Medicine / Medical Supply Purchase List (${ord.rows.length} Items · ${totalReqQty} Units)`
+                            )}
+                          </h4>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-lg bg-teal-50 dark:bg-teal-950/40 px-2.5 py-1 text-[11px] font-bold text-teal-700 dark:text-teal-300">
+                            {signedSlots}/{totalSlots} {tr('TTD Digital', 'Signed')}
+                          </span>
+                          {canEditOperational && ord.locked && user && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setArchivingReportId(ord.id);
+                                try {
+                                  const res = await archivePkkPurchaseToDocuments(ord.id, user);
+                                  if (res.ok && res.doc) {
+                                    toast(
+                                      alreadyArchived
+                                        ? tr('Arsip Request PKK diperbarui', 'PKK Request archive updated')
+                                        : tr('Request PKK dipindahkan ke Arsip Dokumen', 'PKK Request moved to Archive'),
+                                      'success',
+                                      res.doc.fileName
+                                    );
+                                  } else {
+                                    toast(
+                                      tr('Gagal memindahkan ke Arsip Dokumen', 'Failed to archive request'),
+                                      'error',
+                                      res.error
+                                    );
+                                  }
+                                } finally {
+                                  setArchivingReportId(null);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition disabled:opacity-50 cursor-pointer"
+                            >
+                              <FolderInput className="w-3.5 h-3.5" />
+                              {isBusy
+                                ? tr('Memindahkan...', 'Moving...')
+                                : alreadyArchived
+                                ? tr('Perbarui di Arsip', 'Update in Archive')
+                                : tr('Pindahkan ke Arsip Dokumen', 'Move to Document Archive')}
+                            </button>
+                          )}
+                          {signedSlots > 0 &&
+                            user &&
+                            (isSuperAdmin || (!ord.locked && canOperatePkk)) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = resetPkkPurchaseSignatures(
+                                    ord.id,
+                                    tr('Reset TTD dari halaman Tanda Tangan Digital', 'Reset signatures from Digital Signatures page'),
+                                    user
+                                  );
+                                  if (res.ok) {
+                                    toast(tr('Tanda tangan Request PKK direset', 'PKK Request signatures reset'), 'warning');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-200 text-rose-600 text-xs font-semibold hover:bg-rose-50"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                {tr('Reset TTD', 'Reset Signs')}
+                              </button>
+                            )}
+                        </div>
+                      </div>
+
+                      <div className="grid md:grid-cols-3 gap-3 pt-1">
+                        {groups.map((g, gIdx) => {
+                          const ready = isPkkOrderSlotReadyToSign(groups, g.stage);
+                          return (
+                            <div
+                              key={g.id}
+                              className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/70 dark:border-neutral-800 space-y-2.5"
+                            >
+                              <div className="text-xs font-bold">
+                                {tr('Tahap', 'Stage')} {gIdx + 1}: {g.label.replace(/,$/, '')}
+                              </div>
+                              {g.slots.map((s) => (
+                                <div
+                                  key={s.id}
+                                  className="p-2.5 rounded-lg bg-white dark:bg-[#171A1F] border border-neutral-200/70 dark:border-neutral-800 flex items-center justify-between gap-2 text-xs"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-semibold truncate">{s.name}</div>
+                                    <div className="text-[11px] text-neutral-500 truncate">{s.jabatan}</div>
+                                    {s.signedAt && (
+                                      <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-mono-num">
+                                        {formatDateTimeIndo(s.signedAt, language)}
+                                      </div>
+                                    )}
+                                  </div>
+                                  {s.status === 'SIGNED' ? (
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                                  ) : !ord.locked &&
+                                    ready &&
+                                    user &&
+                                    (isSuperAdmin || s.allowedUserId === user.id) ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSignModal({
+                                          kind: 'PKK_ORDER',
+                                          targetId: ord.id,
+                                          groupId: g.id,
+                                          groupLabel: g.label,
+                                          slot: s,
+                                        })
+                                      }
+                                      className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-semibold shrink-0"
+                                    >
+                                      {tr('TTD', 'Sign')}
+                                    </button>
+                                  ) : (
+                                    <span className="text-[11px] text-neutral-400 shrink-0">
+                                      {ready ? tr('Menunggu', 'Pending') : tr('Antre', 'Queued')}
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                }
+
+                const rep = wfItem.rep;
+                return (
                 <div
                   key={rep.id}
                   className="p-5 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-4"
@@ -758,7 +1017,8 @@ export const SignaturesPage: React.FC = () => {
                               type="button"
                               onClick={() =>
                                 setSignModal({
-                                  reportId: rep.id,
+                                  kind: 'REPORT',
+                                  targetId: rep.id,
                                   groupId: g.id,
                                   groupLabel: g.label,
                                   slot: s,
@@ -779,7 +1039,8 @@ export const SignaturesPage: React.FC = () => {
                   ))}
                 </div>
                 </div>
-              ))}
+                );
+              })}
 
               {/* Pagination & Custom Page Size Footer */}
               <div className="px-4 py-3 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
@@ -791,9 +1052,9 @@ export const SignaturesPage: React.FC = () => {
                     </strong>{' '}
                     {tr('dari', 'of')}{' '}
                     <strong className="font-mono-num text-neutral-900 dark:text-white">
-                      {filteredReports.length}
+                      {filteredWorkflowItems.length}
                     </strong>{' '}
-                    {tr('laporan', 'reports')}
+                    {tr('dokumen', 'documents')}
                   </span>
 
                   <span className="hidden sm:inline text-neutral-300 dark:text-neutral-700">·</span>
@@ -1266,13 +1527,22 @@ export const SignaturesPage: React.FC = () => {
               if (saveToProfile && saveUserId) {
                 updateUserSavedSignature(saveUserId, dataUrl, user);
               }
-              const res = signReportSlot(
-                signModal.reportId,
-                signModal.groupId,
-                signModal.slot.id,
-                dataUrl,
-                user
-              );
+              const res =
+                signModal.kind === 'PKK_ORDER'
+                  ? signPkkPurchaseSlot(
+                      signModal.targetId,
+                      signModal.groupId,
+                      signModal.slot.id,
+                      dataUrl,
+                      user
+                    )
+                  : signReportSlot(
+                      signModal.targetId,
+                      signModal.groupId,
+                      signModal.slot.id,
+                      dataUrl,
+                      user
+                    );
               if (!res.ok) {
                 toast(tr('Gagal menandatangani', 'Signing failed'), 'error', res.error);
                 return;
@@ -1280,7 +1550,9 @@ export const SignaturesPage: React.FC = () => {
               setSignModal(null);
               if (res.becameFinal) {
                 toast(
-                  tr('Laporan Resmi Final & Terkunci', 'Report Finalized & Locked'),
+                  signModal.kind === 'PKK_ORDER'
+                    ? tr('Request Obat PKK Resmi Lengkap 3/3 TTD', 'PKK Request Fully Signed (3/3)')
+                    : tr('Laporan Resmi Final & Terkunci', 'Report Finalized & Locked'),
                   'success',
                   tr(
                     'Seluruh kewenangan tanda tangan selesai. Admin / Super Admin kini dapat memindahkannya ke Arsip Dokumen.',
@@ -1288,7 +1560,10 @@ export const SignaturesPage: React.FC = () => {
                   )
                 );
               } else {
-                toast(tr('Tanda tangan digital berhasil dibubuhkan', 'Digital signature applied successfully'), 'success');
+                toast(
+                  tr('Tanda tangan digital berhasil dibubuhkan', 'Digital signature applied successfully'),
+                  'success'
+                );
               }
             }}
           />

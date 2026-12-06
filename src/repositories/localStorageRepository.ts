@@ -7,6 +7,7 @@ import {
   SEED_PKK_USERS,
 } from '../data/pkkSeed';
 import type { SupplyHubStore } from '../types';
+import { isPkkOnlyUser, normalizePkkPurchaseOrder } from '../utils/pkkAccess';
 import type { ISupplyHubRepository } from './types';
 
 const STORAGE_KEY = 'hr_supplyhub_ajinomoto_v1';
@@ -33,21 +34,63 @@ function normalizeStore(parsed: SupplyHubStore): SupplyHubStore {
     if (Array.isArray(next.reports) && !next.reports.some((r) => r.jenis === 'OBAT_PKK')) {
       next.reports = [pkkSeed.pkkReportNov2026, ...next.reports];
     }
-    if (Array.isArray(next.users)) {
-      const existingUserIds = new Set(next.users.map((u) => u.id));
-      const missingPkkUsers = SEED_PKK_USERS.filter((u) => !existingUserIds.has(u.id));
-      if (missingPkkUsers.length > 0) {
-        next.users = [...next.users, ...missingPkkUsers];
-      }
-    }
+  }
+  // Selalu pastikan 3 akun PKK (Niswatul Khusnah, dr. Farah Shania, Siti Wulan Refsi Pertiwi) ada & berperan PKK_STAFF
+  if (Array.isArray(next.users)) {
+    const cleanedUsers = next.users
+      .filter((u) => u.id !== 'usr-ppc' && (u.role as string) !== 'VIEWER' && u.username !== 'ppc')
+      .map((u) => {
+        if (u.id === 'usr-siti-wulan') {
+          const fixedName =
+            u.name === 'Siti Wulan Resipertiwi' ? 'Siti Wulan Refsi Pertiwi' : u.name;
+          const fixedJabatan =
+            u.jabatan === 'Supporting Nakes PKK' ? 'Supporting Nakes PKK / Outsourcing' : u.jabatan;
+          return { ...u, name: fixedName, jabatan: fixedJabatan, role: 'PKK_STAFF' as const };
+        }
+        if (u.id === 'usr-niswatul') {
+          const fixedJabatan =
+            u.jabatan === 'GL Administration & Opr.'
+              ? 'GL Administration/Opr. & Paramedis'
+              : u.jabatan;
+          return { ...u, jabatan: fixedJabatan, role: 'PKK_STAFF' as const };
+        }
+        if (isPkkOnlyUser(u) && u.role !== 'PKK_STAFF') {
+          return { ...u, role: 'PKK_STAFF' as const };
+        }
+        return u;
+      });
+    const existingIds = new Set(cleanedUsers.map((u) => u.id));
+    const missingPkkUsers = SEED_PKK_USERS.filter((u) => !existingIds.has(u.id));
+    next.users = missingPkkUsers.length > 0 ? [...cleanedUsers, ...missingPkkUsers] : cleanedUsers;
+  }
+  if (Array.isArray(next.templates)) {
+    next.templates = next.templates.map((t) =>
+      t.id === 'tpl-obat-pkk-default'
+        ? {
+            ...t,
+            groups: t.groups.map((g) => ({
+              ...g,
+              slots: g.slots.map((s) =>
+                s.id === 'slot-pkk-wulan' && s.name === 'Siti Wulan Resipertiwi'
+                  ? {
+                      ...s,
+                      name: 'Siti Wulan Refsi Pertiwi',
+                      jabatan: 'Supporting Nakes PKK / Outsourcing',
+                    }
+                  : s.id === 'slot-pkk-niswatul' && s.jabatan === 'GL Administration & Opr.'
+                  ? { ...s, jabatan: 'GL Administration/Opr. & Paramedis' }
+                  : s
+              ),
+            })),
+          }
+        : t
+    );
   }
   if (!Array.isArray(next.pkkPurchaseRequests)) {
     next.pkkPurchaseRequests = buildPkkOrderSeedData();
-  }
-  // Remove legacy PPC user / VIEWER role from cached storage
-  if (Array.isArray(next.users)) {
-    next.users = next.users.filter(
-      (u) => u.id !== 'usr-ppc' && (u.role as string) !== 'VIEWER' && u.username !== 'ppc'
+  } else {
+    next.pkkPurchaseRequests = next.pkkPurchaseRequests.map((order) =>
+      normalizePkkPurchaseOrder(order, next.users)
     );
   }
   // Normalize legacy non-HR department requests into 2 HR sections

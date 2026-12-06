@@ -400,33 +400,38 @@ export const LoginPage: React.FC = () => {
               </span>
             </div>
             <div className="grid sm:grid-cols-2 gap-2.5">
-              {store.users.map((u) => (
-                <button
-                  key={u.id}
-                  type="button"
-                  onClick={() => handleDemoClick(u.username, u.name)}
-                  className="flex items-center gap-3 p-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] hover:shadow-sm transition-all text-left group cursor-pointer"
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = activePreset.primary;
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = '';
-                  }}
-                >
-                  <div
-                    className="w-9 h-9 rounded-xl text-white flex items-center justify-center text-xs font-bold transition-colors shrink-0"
-                    style={{ backgroundColor: activePreset.primary }}
+              {store.users
+                .filter((u) => u.active)
+                .map((u) => (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => handleDemoClick(u.username, u.name)}
+                    className="flex items-center gap-3 p-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] hover:shadow-sm transition-all text-left group cursor-pointer"
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = activePreset.primary;
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = '';
+                    }}
                   >
-                    {u.avatarInitials}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold truncate">{u.name}</div>
-                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                      {getRoleLabel(u.role)} · {u.username}
+                    <div
+                      className="w-9 h-9 rounded-xl text-white flex items-center justify-center text-xs font-bold transition-colors shrink-0"
+                      style={{ backgroundColor: activePreset.primary }}
+                    >
+                      {u.avatarInitials}
                     </div>
-                  </div>
-                </button>
-              ))}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold truncate">{u.name}</div>
+                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                        {getRoleLabel(u.role)} · {u.username}
+                      </div>
+                      <div className="text-[10px] text-neutral-400 dark:text-neutral-500 truncate">
+                        {u.jabatan}
+                      </div>
+                    </div>
+                  </button>
+                ))}
             </div>
           </div>
         </div>

@@ -2,7 +2,8 @@ export type UserRole =
   | 'SUPER_ADMIN'
   | 'STAFF'
   | 'SECTION_MANAGER'
-  | 'DEPT_MANAGER';
+  | 'DEPT_MANAGER'
+  | 'PKK_STAFF';
 
 export interface User {
   id: string;
@@ -448,6 +449,9 @@ export interface PkkPurchaseRequest {
   note: string;
   validatedAt?: string;
   validatedByName?: string;
+  signatureGroups?: SignatureGroup[];
+  docHash?: string;
+  locked?: boolean;
   createdAt: string;
   updatedAt: string;
 }

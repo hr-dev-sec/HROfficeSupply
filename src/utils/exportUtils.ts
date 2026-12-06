@@ -11,8 +11,16 @@ import {
   type RollingForecastData,
   type SupplyItem,
 } from '../types';
-import { buildPkkPurchaseArchiveMeta, generatePkkPurchasePdfFile } from './autoArchivePdf';
+import {
+  buildPkkPurchaseArchiveMeta,
+  generatePkkPurchasePdfFile,
+  rasterizeImageToPngDataUrl,
+} from './autoArchivePdf';
 import { formatDateTimeIndo, formatPeriodLong, formatPeriodShort } from './format';
+import {
+  computePkkPurchaseHash,
+  ensurePkkPurchaseSignatureGroups,
+} from './pkkAccess';
 import {
   evaluatePkkExpiry,
   formatPkkExpiredLabel,
@@ -2150,36 +2158,100 @@ export async function exportPkkPurchaseToExcel(
     }
   );
 
-  // Signature block
+  // Signature block with embedded digital signatures
+  const signatureGroups = ensurePkkPurchaseSignatureGroups(order);
+  const slotById = new Map(
+    signatureGroups.flatMap((g) => g.slots.map((s) => [s.id, s] as const))
+  );
+  const approverSlot = slotById.get('slot-po-approver');
+  const doctorSlot = slotById.get('slot-po-doctor');
+  const paramedicSlot = slotById.get('slot-po-paramedic');
+
   rCursor += 2;
-  ws.getCell(rCursor, 6).value = order.placeDateText;
-  ws.getCell(rCursor, 6).alignment = { horizontal: 'center' };
-  ws.getCell(rCursor, 6).font = { name: 'Times New Roman', size: 10 };
+  ws.mergeCells(rCursor, 5, rCursor, 7);
+  ws.getCell(rCursor, 5).value = order.placeDateText;
+  ws.getCell(rCursor, 5).alignment = { horizontal: 'center' };
+  ws.getCell(rCursor, 5).font = { name: 'Times New Roman', size: 10 };
 
   rCursor += 1;
   ws.getCell(rCursor, 2).value = isEn ? 'Approved By' : 'Menyetujui';
   ws.getCell(rCursor, 2).alignment = { horizontal: 'center' };
+  ws.getCell(rCursor, 2).font = { name: 'Times New Roman', size: 10, bold: true };
+  ws.mergeCells(rCursor, 6, rCursor, 7);
   ws.getCell(rCursor, 6).value = isEn ? 'Acknowledged By' : 'Mengetahui';
   ws.getCell(rCursor, 6).alignment = { horizontal: 'center' };
+  ws.getCell(rCursor, 6).font = { name: 'Times New Roman', size: 10, bold: true };
 
-  rCursor += 4;
-  ws.getCell(rCursor, 2).value = order.approverName;
+  // Reserve 3 rows (rCursor + 1..3) for digital signature graphics
+  const sigBoxStartRow = rCursor + 1;
+  ws.getRow(sigBoxStartRow).height = 22;
+  ws.getRow(sigBoxStartRow + 1).height = 22;
+  ws.getRow(sigBoxStartRow + 2).height = 16;
+
+  const sigSlotsLayout = [
+    { slot: approverSlot, col: 2 },
+    { slot: doctorSlot, col: 6 },
+    { slot: paramedicSlot, col: 7 },
+  ];
+
+  await Promise.all(
+    sigSlotsLayout.map(async ({ slot, col }) => {
+      if (!slot) return;
+      if (slot.signatureImageUrl) {
+        const png = await rasterizeImageToPngDataUrl(slot.signatureImageUrl, 240, 100);
+        if (png) {
+          const base64 = png.dataUrl.split(',')[1];
+          if (base64) {
+            const imgId = wb.addImage({ base64, extension: 'png' });
+            ws.addImage(imgId, {
+              tl: { col: col - 1 + 0.12, row: sigBoxStartRow - 1 + 0.08 } as ExcelJS.Anchor,
+              ext: { width: 112, height: 48 },
+            });
+          }
+        }
+      }
+      const statusCell = ws.getCell(sigBoxStartRow + 2, col);
+      statusCell.value =
+        slot.status === 'SIGNED'
+          ? `TTD Digital Terverifikasi${slot.signedAt ? ` (${formatDateTimeIndo(slot.signedAt, lang)})` : ''}`
+          : isEn
+          ? '(Pending Signature)'
+          : '(Menunggu TTD)';
+      statusCell.font = {
+        name: 'Calibri',
+        size: 8,
+        italic: slot.status !== 'SIGNED',
+        color: slot.status === 'SIGNED' ? { argb: 'FF047857' } : { argb: 'FF64748B' },
+      };
+      statusCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    })
+  );
+
+  rCursor = sigBoxStartRow + 3;
+  ws.getCell(rCursor, 2).value = approverSlot?.name || order.approverName;
   ws.getCell(rCursor, 2).font = { name: 'Times New Roman', size: 10, bold: true, underline: true };
   ws.getCell(rCursor, 2).alignment = { horizontal: 'center' };
-  ws.getCell(rCursor, 6).value = order.doctorName;
+  ws.getCell(rCursor, 6).value = doctorSlot?.name || order.doctorName;
   ws.getCell(rCursor, 6).font = { name: 'Times New Roman', size: 10, bold: true, underline: true };
   ws.getCell(rCursor, 6).alignment = { horizontal: 'center' };
-  ws.getCell(rCursor, 7).value = order.paramedicName;
+  ws.getCell(rCursor, 7).value = paramedicSlot?.name || order.paramedicName;
   ws.getCell(rCursor, 7).font = { name: 'Times New Roman', size: 10, bold: true, underline: true };
   ws.getCell(rCursor, 7).alignment = { horizontal: 'center' };
 
   rCursor += 1;
-  ws.getCell(rCursor, 2).value = order.approverTitle;
+  ws.getCell(rCursor, 2).value = approverSlot?.jabatan || order.approverTitle;
   ws.getCell(rCursor, 2).alignment = { horizontal: 'center' };
-  ws.getCell(rCursor, 6).value = order.doctorTitle;
+  ws.getCell(rCursor, 6).value = doctorSlot?.jabatan || order.doctorTitle;
   ws.getCell(rCursor, 6).alignment = { horizontal: 'center' };
-  ws.getCell(rCursor, 7).value = order.paramedicTitle;
+  ws.getCell(rCursor, 7).value = paramedicSlot?.jabatan || order.paramedicTitle;
   ws.getCell(rCursor, 7).alignment = { horizontal: 'center' };
+
+  rCursor += 2;
+  const docHash = order.docHash || computePkkPurchaseHash(order, signatureGroups);
+  ws.mergeCells(rCursor, 1, rCursor, 7);
+  ws.getCell(rCursor, 1).value = `Doc Hash: ${docHash}${order.locked ? ' · LOCKED (3/3 TTD Digital Lengkap)' : ''}`;
+  ws.getCell(rCursor, 1).font = { name: 'Consolas', size: 8, color: { argb: 'FF64748B' } };
+  ws.getCell(rCursor, 1).alignment = { horizontal: 'left' };
 
   // Sheet 2: Lampiran
   const wsLampiran = wb.addWorksheet(isEn ? 'Medicine Function Attachment' : 'Lampiran Fungsi Obat');

@@ -135,6 +135,8 @@ export function getRoleLabel(role: UserRole): string {
       return 'Section Manager';
     case 'DEPT_MANAGER':
       return 'Department Manager';
+    case 'PKK_STAFF':
+      return 'Klinik PKK';
   }
 }
 

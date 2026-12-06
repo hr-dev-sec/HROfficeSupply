@@ -31,6 +31,7 @@ import {
 import { CountUp } from '../components/common/CountUp';
 import { ReportStepper } from '../components/common/ReportStepper';
 import { ShareAccessModal } from '../components/common/ShareAccessModal';
+import { PkkDedicatedDashboard } from '../components/pkk/PkkDedicatedDashboard';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
@@ -91,6 +92,14 @@ function resolveDefaultDashboardPeriod(
 }
 
 export const DashboardPage: React.FC = () => {
+  const { isPkkOnly } = useAuth();
+  if (isPkkOnly) {
+    return <PkkDedicatedDashboard />;
+  }
+  return <StandardDashboardPage />;
+};
+
+const StandardDashboardPage: React.FC = () => {
   const { user, canEditOperational } = useAuth();
   const { store, updateForecastRow } = useSupplyHub();
   const { activePreset } = useTheme();

@@ -10,6 +10,7 @@ import {
   type RollingForecastData,
 } from '../types';
 import { formatDateIndo, formatDateTimeIndo, formatPeriodLong } from './format';
+import { ensurePkkPurchaseSignatureGroups } from './pkkAccess';
 import { evaluatePkkExpiry, formatPkkExpiredLabel, isPkkNearOrExpired } from './pkkExpiry';
 import { resolveCheckRowRemark } from './reportRemarks';
 
@@ -153,7 +154,7 @@ export function buildPkkPurchaseArchiveMeta(order: PkkPurchaseRequest): AutoArch
 // Safe Image Rasterizer (Supports SVG data URLs, PNG/JPEG, & Supabase URLs)
 // ============================================================================
 
-async function rasterizeImageToPngDataUrl(
+export async function rasterizeImageToPngDataUrl(
   src?: string,
   maxWidth = 320,
   maxHeight = 140
@@ -1052,6 +1053,22 @@ export async function generatePkkPurchasePdfFile(
     y += 5;
   }
 
+  const sigGroups = ensurePkkPurchaseSignatureGroups(order);
+  const sigPngMap = new Map<string, { dataUrl: string; width: number; height: number }>();
+  await Promise.all(
+    sigGroups.flatMap((g) =>
+      g.slots.map(async (s) => {
+        if (s.signatureImageUrl) {
+          const png = await rasterizeImageToPngDataUrl(s.signatureImageUrl, 240, 110);
+          if (png) sigPngMap.set(s.id, png);
+        }
+      })
+    )
+  );
+  const approverSlot = sigGroups.find((g) => g.stage === 'MENGETAHUI')?.slots[0];
+  const doctorSlot = sigGroups.find((g) => g.stage === 'DICHECK')?.slots[0];
+  const paramedicSlot = sigGroups.find((g) => g.stage === 'DILAPORKAN')?.slots[0];
+
   const leftCenterX = marginX + 42;
   const docRightCol1X = pageW - marginX - 92;
   const docRightCol2X = pageW - marginX - 30;
@@ -1068,10 +1085,32 @@ export async function generatePkkPurchasePdfFile(
   pdf.text('Menyetujui', leftCenterX, y, { align: 'center' });
   pdf.text('Mengetahui', mengetahuiCenterX, y, { align: 'center' });
 
-  y += 18;
-  const drawSigner = (cx: number, name: string, title: string) => {
+  const sigImgTopY = y + 2;
+  y += 19;
+  const drawSigner = (
+    cx: number,
+    name: string,
+    title: string,
+    slot?: typeof approverSlot
+  ) => {
+    const img = slot ? sigPngMap.get(slot.id) : undefined;
+    if (img) {
+      const maxW = 36;
+      const maxH = 14;
+      const ratio = Math.min(maxW / img.width, maxH / img.height);
+      const iw = img.width * ratio;
+      const ih = img.height * ratio;
+      pdf.addImage(img.dataUrl, 'PNG', cx - iw / 2, sigImgTopY + (maxH - ih) / 2, iw, ih);
+    } else if (slot?.status === 'SIGNED') {
+      pdf.setFont('helvetica', 'italic');
+      pdf.setFontSize(7.5);
+      pdf.setTextColor(5, 122, 85);
+      pdf.text('✓ TTD Digital Terverifikasi', cx, sigImgTopY + 8, { align: 'center' });
+    }
+
     pdf.setFont('times', 'bold');
     pdf.setFontSize(8.5);
+    pdf.setTextColor(17, 24, 39);
     pdf.text(name || '-', cx, y, { align: 'center' });
     const nw = pdf.getTextWidth(name || '-');
     pdf.setDrawColor(17, 24, 39);
@@ -1079,17 +1118,27 @@ export async function generatePkkPurchasePdfFile(
     pdf.line(cx - nw / 2, y + 0.8, cx + nw / 2, y + 0.8);
     pdf.setFont('times', 'normal');
     pdf.setFontSize(8);
+    pdf.setTextColor(17, 24, 39);
     pdf.text(title || '-', cx, y + 4.3, { align: 'center' });
+
+    if (slot?.signedAt) {
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(6.5);
+      pdf.setTextColor(5, 122, 85);
+      pdf.text(`TTD Digital: ${formatDateTimeIndo(slot.signedAt, 'id')}`, cx, y + 7.6, {
+        align: 'center',
+      });
+    }
   };
 
-  drawSigner(leftCenterX, order.approverName, order.approverTitle);
-  drawSigner(docRightCol1X, order.doctorName, order.doctorTitle);
-  drawSigner(docRightCol2X, order.paramedicName, order.paramedicTitle);
+  drawSigner(leftCenterX, order.approverName, order.approverTitle, approverSlot);
+  drawSigner(docRightCol1X, order.doctorName, order.doctorTitle, doctorSlot);
+  drawSigner(docRightCol2X, order.paramedicName, order.paramedicTitle, paramedicSlot);
 
   // Lampiran section
   const lampiranItems = sortedRows.filter((r) => (r.lampiranFungsi || '').trim().length > 0);
   if (lampiranItems.length > 0) {
-    y += 12;
+    y += 14;
     if (y + 14 > bottomLimit) {
       pdf.addPage('a4', 'landscape');
       pageNumber += 1;
@@ -1129,7 +1178,7 @@ export async function generatePkkPurchasePdfFile(
   pdf.setFontSize(6.8);
   pdf.setTextColor(125, 132, 142);
   pdf.text(
-    `HR SupplyHub · ${settings.companyName} · ${meta.fileName}`,
+    `HR SupplyHub · ${settings.companyName} · ${meta.fileName}${order.docHash ? ` · Hash: ${order.docHash}` : ''}`,
     marginX,
     pageH - 6
   );

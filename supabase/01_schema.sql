@@ -71,7 +71,7 @@ create table if not exists public.app_users (
   email text not null unique,
   password_hash text not null,
   name text not null,
-  role text not null check (role in ('SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER')),
+  role text not null check (role in ('SUPER_ADMIN', 'STAFF', 'PKK_STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER')),
   jabatan text not null,
   seksi text not null,
   avatar_initials text not null default 'HR',

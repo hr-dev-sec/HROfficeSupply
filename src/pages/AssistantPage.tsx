@@ -169,7 +169,7 @@ function formatMojokertoPlaceDate(): string {
 }
 
 export const AssistantPage: React.FC = () => {
-  const { user, canEditOperational } = useAuth();
+  const { user, canEditOperational, canOperatePkk, isPkkOnly } = useAuth();
   const { language, tr } = useLanguage();
   const { activePreset } = useTheme();
   const {
@@ -189,18 +189,30 @@ export const AssistantPage: React.FC = () => {
   const [promptTab, setPromptTab] = useState<PromptCategoryKey>('STOK');
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
-  const welcomeText = tr(
-    'Halo! Saya **HR Assistant SupplyHub** yang terhubung langsung ke **seluruh 14 modul data aktif** sistem (Master Item Office Supplies & Overhead Goods, Lokasi Lemari, Transaksi & Analitik Pemakaian, Permintaan Pengambilan Karyawan HR, Database Karyawan HR, Inventaris Overhead MCH/ELC/ATK, Rolling Forecast GA 12 Bulan, Laporan Bulanan A3 & Status Tanda Tangan, Stock Opname, Arsip Dokumen, serta Audit Log).\n\nSilakan tanyakan data apa pun, analisis perbandingan, pencarian item/karyawan/lemari spesifik, pembuatan draf memo HR, atau instruksikan eksekusi transaksi & approval.',
-    'Hello! I am **HR Assistant SupplyHub**, connected directly to **all 14 live system modules** (Office Supplies & Overhead Goods catalog, storage cabinets, transactions & consumption analytics, HR employee supply requests, HR employee roster, MCH/ELC/ATK Overhead Inventory, 12-month GA Rolling Forecast, A3 monthly reports & digital signatures, Stock Opname, document archive, and audit logs).\n\nAsk any analytical question, look up specific items/employees/cabinets, generate HR document drafts, or instruct operational actions.'
-  );
+  const welcomeText = isPkkOnly
+    ? tr(
+        'Halo! Saya **Asisten Klinik PKK SupplyHub** yang terhubung langsung ke **data operasional Klinik PKK** (Master Stok & Batch Expired Obat PKK, Logbook Pemakaian Klinik/Dept/P3K, Rekomendasi Stok & Form Request Pembelian Obat PKK, serta Laporan & Tanda Tangan Digital PKK).\n\nSilakan tanyakan stok obat, peringatan expired `< 6 bulan`, saran pengadaan, ringkasan pemakaian, atau status tanda tangan digital PKK.',
+        'Hello! I am the **PKK Clinic Assistant**, connected strictly to **live PKK Clinic operational data** (Master Medicine Stock & Expiry Batches, Clinic/Dept/P3K Usage Logbook, Smart Stock Recommendations & PKK Purchase Requests, and PKK Monthly Reports & Digital Signatures).\n\nAsk about medicine stock, expiry `< 6 months` alerts, restock recommendations, usage summaries, or digital signature status.'
+      )
+    : tr(
+        'Halo! Saya **HR Assistant SupplyHub** yang terhubung langsung ke **seluruh 14 modul data aktif** sistem (Master Item Office Supplies & Overhead Goods, Lokasi Lemari, Transaksi & Analitik Pemakaian, Permintaan Pengambilan Karyawan HR, Database Karyawan HR, Inventaris Overhead MCH/ELC/ATK, Rolling Forecast GA 12 Bulan, Laporan Bulanan A3 & Status Tanda Tangan, Stock Opname, Arsip Dokumen, serta Audit Log).\n\nSilakan tanyakan data apa pun, analisis perbandingan, pencarian item/karyawan/lemari spesifik, pembuatan draf memo HR, atau instruksikan eksekusi transaksi & approval.',
+        'Hello! I am **HR Assistant SupplyHub**, connected directly to **all 14 live system modules** (Office Supplies & Overhead Goods catalog, storage cabinets, transactions & consumption analytics, HR employee supply requests, HR employee roster, MCH/ELC/ATK Overhead Inventory, 12-month GA Rolling Forecast, A3 monthly reports & digital signatures, Stock Opname, document archive, and audit logs).\n\nAsk any analytical question, look up specific items/employees/cabinets, generate HR document drafts, or instruct operational actions.'
+      );
 
   const initialFollowUps = useMemo(
-    () => [
-      tr('Ringkasan eksekutif seluruh data HR SupplyHub hari ini', 'Executive summary of all HR SupplyHub data today'),
-      tr('Item apa saja yang stoknya di bawah minimum?', 'Which items are below minimum stock?'),
-      tr('Lihat permintaan karyawan HR yang menunggu approval', 'View pending HR employee supply requests'),
-    ],
-    [tr]
+    () =>
+      isPkkOnly
+        ? [
+            tr('Ringkasan status Klinik PKK hari ini', 'Complete PKK Clinic status today'),
+            tr('Obat PKK apa saja yang expired atau < 6 bulan?', 'Which PKK medicines are expired or < 6 months?'),
+            tr('Tampilkan rekomendasi item Request Obat PKK', 'Show PKK Medicine Request recommendations'),
+          ]
+        : [
+            tr('Ringkasan eksekutif seluruh data HR SupplyHub hari ini', 'Executive summary of all HR SupplyHub data today'),
+            tr('Item apa saja yang stoknya di bawah minimum?', 'Which items are below minimum stock?'),
+            tr('Lihat permintaan karyawan HR yang menunggu approval', 'View pending HR employee supply requests'),
+          ],
+    [isPkkOnly, tr]
   );
 
   const [messages, setMessages] = useState<AssistantMessage[]>([
@@ -224,10 +236,11 @@ export const AssistantPage: React.FC = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages, loading]);
 
-  // Comprehensive live snapshot across all 14 SupplyHub modules
+  // Comprehensive live snapshot (scoped strictly to PKK_ONLY for PKK accounts)
+  const assistantScope = isPkkOnly ? 'PKK_ONLY' : 'ALL';
   const liveContext = useMemo(
-    () => buildComprehensiveAssistantContext(store, user),
-    [store, user]
+    () => buildComprehensiveAssistantContext(store, user, assistantScope),
+    [assistantScope, store, user]
   );
 
   // Live index summary metrics for right panel
@@ -236,6 +249,14 @@ export const AssistantPage: React.FC = () => {
     const pendingReq = store.itemRequests.filter((r) => r.status === 'MENUNGGU').length;
     const pendingRep = store.reports.filter((r) => !r.locked).length;
     const critical = activeItems.filter((i) => i.currentStock <= i.minStock).length;
+
+    const pkkMeds = (store.pkkMedicines || []).filter((m) => !m.archived);
+    const pkkLow = pkkMeds.filter((m) => m.currentStock <= m.minStock).length;
+    const pkkOrders = store.pkkPurchaseRequests || [];
+    const pkkOrdersPending = pkkOrders.filter((o) => !o.locked).length;
+    const pkkReports = store.reports.filter((r) => r.jenis === 'OBAT_PKK');
+    const pkkReportsPending = pkkReports.filter((r) => !r.locked).length;
+
     return {
       activeItems: activeItems.length,
       critical,
@@ -249,65 +270,105 @@ export const AssistantPage: React.FC = () => {
       pendingRep,
       opnames: store.opnames.length,
       documents: store.documents.length,
+      pkkMeds: pkkMeds.length,
+      pkkLow,
+      pkkTxs: (store.pkkTransactions || []).length,
+      pkkOrders: pkkOrders.length,
+      pkkOrdersPending,
+      pkkReports: pkkReports.length,
+      pkkReportsPending,
     };
   }, [store]);
 
   const categorizedPrompts = useMemo<Record<PromptCategoryKey, string[]>>(
-    () => ({
-      STOK: [
-        tr('Item apa saja yang stoknya di bawah minimum atau habis?', 'Which items are below minimum or out of stock?'),
-        tr('Item apa yang paling banyak dipakai berdasarkan transaksi?', 'Which items have the highest consumption?'),
-        tr('Tampilkan distribusi barang di setiap lokasi lemari simpan', 'Show item distribution across all storage cabinets'),
-        tr('Bandingkan jumlah item & stok Office Supplies vs Overhead Goods', 'Compare Office Supplies vs Overhead Goods counts and stock'),
-      ],
-      REQUEST: [
-        tr('Tampilkan permintaan pengambilan barang karyawan yang menunggu approval', 'Show employee supply requests awaiting approval'),
-        tr('Berapa jumlah karyawan di seksi HR Development vs Administration & Operation?', 'How many employees are in HR Development vs Administration & Operation?'),
-        tr('Setujui permintaan pengambilan barang karyawan yang sedang pending', 'Approve the pending employee supply request'),
-        tr('Siapa saja akun PIC, Admin, dan Manager aktif di sistem?', 'Who are the active PIC, Admin, and Manager accounts?'),
-      ],
-      FORECAST: [
-        tr(
-          `Rincian Rolling Forecast GA bulan aktif (${store.rollingForecast.activeMonth}) & tren 12 bulan`,
-          `Active month (${store.rollingForecast.activeMonth}) GA Rolling Forecast details & 12-month trend`
-        ),
-        tr('Item katalog GA mana saja yang R/M Stock-nya 0?', 'Which GA catalog items have 0 R/M Stock?'),
-        tr('Aset Inventaris Overhead apa saja yang kondisinya RUSAK?', 'Which Overhead Inventory assets are DAMAGED?'),
-        tr(
-          `Isi otomatis Rolling Forecast GA bulan ${store.rollingForecast.activeMonth} dari item kritis`,
-          `Auto-fill ${store.rollingForecast.activeMonth} GA Rolling Forecast from critical items`
-        ),
-      ],
-      LAPORAN: [
-        tr('Siapa saja yang belum tanda tangan laporan bulanan saat ini?', 'Who has not signed current monthly reports yet?'),
-        tr('Tampilkan hasil Stock Opname terakhir beserta item yang selisih', 'Show latest Stock Opname results and variances'),
-        tr('Daftar dokumen yang sudah diunggah di Arsip Dokumen Sistem', 'List uploaded files in the System Document Archive'),
-        tr('Tampilkan audit log aktivitas perubahan data terbaru', 'Show latest audit log system changes'),
-      ],
-    }),
-    [store.rollingForecast.activeMonth, tr]
+    () =>
+      isPkkOnly
+        ? {
+            STOK: [
+              tr('Obat PKK apa saja yang stoknya kritis atau habis?', 'Which PKK medicines are at critical or zero stock?'),
+              tr('Obat PKK apa saja yang sudah expired atau < 6 bulan?', 'Which PKK medicines are expired or < 6 months?'),
+              tr('Obat apa yang paling sering terpakai di Klinik PKK?', 'Which medicines are most used in PKK Clinic?'),
+            ],
+            REQUEST: [
+              tr('Tampilkan rekomendasi item Request Obat PKK saat ini', 'Show current PKK Medicine Request recommendations'),
+              tr('Bagaimana status Request Pembelian Obat PKK terbaru?', 'What is the latest PKK Medicine Purchase Request status?'),
+            ],
+            FORECAST: [
+              tr('Ringkasan pemakaian Klinik PKK vs Departemen vs Kotak P3K', 'PKK Clinic vs Dept vs First-Aid consumption summary'),
+              tr('Ringkasan lengkap seluruh indikator Klinik PKK hari ini', 'Complete PKK Clinic operational overview today'),
+            ],
+            LAPORAN: [
+              tr('Siapa saja yang belum tanda tangan di dokumen PKK?', 'Who has pending signatures on PKK documents?'),
+              tr('Buatkan draft laporan Obat PKK bulan ini', 'Create this month PKK Medicine report draft'),
+            ],
+          }
+        : {
+            STOK: [
+              tr('Item apa saja yang stoknya di bawah minimum atau habis?', 'Which items are below minimum or out of stock?'),
+              tr('Item apa yang paling banyak dipakai berdasarkan transaksi?', 'Which items have the highest consumption?'),
+              tr('Tampilkan distribusi barang di setiap lokasi lemari simpan', 'Show item distribution across all storage cabinets'),
+              tr('Bandingkan jumlah item & stok Office Supplies vs Overhead Goods', 'Compare Office Supplies vs Overhead Goods counts and stock'),
+            ],
+            REQUEST: [
+              tr('Tampilkan permintaan pengambilan barang karyawan yang menunggu approval', 'Show employee supply requests awaiting approval'),
+              tr('Berapa jumlah karyawan di seksi HR Development vs Administration & Operation?', 'How many employees are in HR Development vs Administration & Operation?'),
+              tr('Setujui permintaan pengambilan barang karyawan yang sedang pending', 'Approve the pending employee supply request'),
+              tr('Siapa saja akun PIC, Admin, dan Manager aktif di sistem?', 'Who are the active PIC, Admin, and Manager accounts?'),
+            ],
+            FORECAST: [
+              tr(
+                `Rincian Rolling Forecast GA bulan aktif (${store.rollingForecast.activeMonth}) & tren 12 bulan`,
+                `Active month (${store.rollingForecast.activeMonth}) GA Rolling Forecast details & 12-month trend`
+              ),
+              tr('Item katalog GA mana saja yang R/M Stock-nya 0?', 'Which GA catalog items have 0 R/M Stock?'),
+              tr('Aset Inventaris Overhead apa saja yang kondisinya RUSAK?', 'Which Overhead Inventory assets are DAMAGED?'),
+              tr(
+                `Isi otomatis Rolling Forecast GA bulan ${store.rollingForecast.activeMonth} dari item kritis`,
+                `Auto-fill ${store.rollingForecast.activeMonth} GA Rolling Forecast from critical items`
+              ),
+            ],
+            LAPORAN: [
+              tr('Siapa saja yang belum tanda tangan laporan bulanan saat ini?', 'Who has not signed current monthly reports yet?'),
+              tr('Tampilkan hasil Stock Opname terakhir beserta item yang selisih', 'Show latest Stock Opname results and variances'),
+              tr('Daftar dokumen yang sudah diunggah di Arsip Dokumen Sistem', 'List uploaded files in the System Document Archive'),
+              tr('Tampilkan audit log aktivitas perubahan data terbaru', 'Show latest audit log system changes'),
+            ],
+          },
+    [isPkkOnly, store.rollingForecast.activeMonth, tr]
   );
 
   const draftPrompts = useMemo(
-    () => [
-      tr(
-        'Buatkan pengumuman internal HR tentang jadwal Stock Opname akhir bulan',
-        'Draft an internal HR announcement for the month-end Stock Opname schedule'
-      ),
-      tr(
-        'Buatkan catatan resmi selisih stock opname untuk Section Manager',
-        'Draft an official stock opname variance note for the Section Manager'
-      ),
-      tr(
-        'Buatkan draf pesan pengingat penanda tangan laporan bulanan',
-        'Draft a monthly report signer reminder message'
-      ),
-      tr(
-        'Buatkan daftar periksa (checklist) persiapan laporan bulanan HR Dept',
-        'Create a monthly report preparation checklist for the HR Dept'
-      ),
-    ],
-    [tr]
+    () =>
+      isPkkOnly
+        ? [
+            tr(
+              'Buatkan pesan pengingat tanda tangan digital untuk dokumen Klinik PKK',
+              'Draft a digital signature reminder message for PKK Clinic documents'
+            ),
+            tr(
+              'Buatkan draf laporan singkat penggantian obat PKK yang mendekati expired',
+              'Draft a brief replacement request memo for expiring PKK medicines'
+            ),
+          ]
+        : [
+            tr(
+              'Buatkan pengumuman internal HR tentang jadwal Stock Opname akhir bulan',
+              'Draft an internal HR announcement for the month-end Stock Opname schedule'
+            ),
+            tr(
+              'Buatkan catatan resmi selisih stock opname untuk Section Manager',
+              'Draft an official stock opname variance note for the Section Manager'
+            ),
+            tr(
+              'Buatkan draf pesan pengingat penanda tangan laporan bulanan',
+              'Draft a monthly report signer reminder message'
+            ),
+            tr(
+              'Buatkan daftar periksa (checklist) persiapan laporan bulanan HR Dept',
+              'Create a monthly report preparation checklist for the HR Dept'
+            ),
+          ],
+    [isPkkOnly, tr]
   );
 
   const handleCopy = async (msgId: string, content: string) => {
@@ -342,7 +403,7 @@ export const AssistantPage: React.FC = () => {
     setLoading(true);
 
     const pushLocalReply = () => {
-      const local = runLocalHrAssistant(text, store, language, user);
+      const local = runLocalHrAssistant(text, store, language, user, assistantScope);
       setMessages((prev) => [
         ...prev,
         {
@@ -462,16 +523,19 @@ export const AssistantPage: React.FC = () => {
 
   const executeProposal = (msgId: string, proposal: AssistantActionProposal) => {
     if (!user) return;
+    const pkkCanCreatePkkReport =
+      isPkkOnly && canOperatePkk && proposal.type === 'CREATE_DRAFT_REPORT';
     if (
       !canEditOperational &&
+      !pkkCanCreatePkkReport &&
       proposal.type !== 'SEND_REMINDER'
     ) {
       toast(
         tr('Akses terbatas', 'Restricted access'),
         'error',
         tr(
-          'Hanya PIC HR / Staff atau Super Admin yang dapat mengeksekusi perubahan data operasional.',
-          'Only HR PIC / Staff or Super Admin can execute operational data mutations.'
+          'Hanya PIC HR / Staff atau Super Admin yang dapat mengeksekusi perubahan data ini.',
+          'Only HR PIC / Staff or Super Admin can execute this operational action.'
         )
       );
       return;
@@ -481,6 +545,7 @@ export const AssistantPage: React.FC = () => {
       const payload = JSON.parse(proposal.payloadJson || '{}');
 
       if (proposal.type === 'UPDATE_ROLLING_FORECAST') {
+        if (isPkkOnly) return;
         const month = (payload.month || store.rollingForecast.activeMonth) as ForecastMonthKey;
         const updatedCount = prefillCriticalForecast(month, user);
         toast(
@@ -491,7 +556,9 @@ export const AssistantPage: React.FC = () => {
           'success'
         );
       } else if (proposal.type === 'SEND_REMINDER') {
-        const repId = payload.reportId || store.reports.find((r) => !r.locked)?.id;
+        const repId =
+          payload.reportId ||
+          store.reports.find((r) => !r.locked && (!isPkkOnly || r.jenis === 'OBAT_PKK'))?.id;
         if (!repId) {
           toast(tr('Tidak ada laporan pending untuk diingatkan', 'No pending report found'), 'error');
           return;
@@ -499,7 +566,7 @@ export const AssistantPage: React.FC = () => {
         sendReminderNotification(repId, user);
         toast(tr('Pengingat tanda tangan terkirim', 'Signature reminder sent'), 'success');
       } else if (proposal.type === 'CREATE_DRAFT_REPORT') {
-        const jenis = (payload.jenis || 'OFFICE_SUPPLIES') as ReportType;
+        const jenis = (isPkkOnly ? 'OBAT_PKK' : payload.jenis || 'OFFICE_SUPPLIES') as ReportType;
         const period = payload.period || new Date().toISOString().slice(0, 7);
         const rep = createMonthlyReport(
           jenis,
@@ -586,12 +653,19 @@ export const AssistantPage: React.FC = () => {
     ]);
   };
 
-  const tabItems: Array<{ key: PromptCategoryKey; label: string }> = [
-    { key: 'STOK', label: tr('Stok & Lokasi', 'Stock & Loc') },
-    { key: 'REQUEST', label: tr('Request & HR', 'Req & Staff') },
-    { key: 'FORECAST', label: tr('GA & Aset', 'GA & Assets') },
-    { key: 'LAPORAN', label: tr('Laporan & Log', 'Reports') },
-  ];
+  const tabItems: Array<{ key: PromptCategoryKey; label: string }> = isPkkOnly
+    ? [
+        { key: 'STOK', label: tr('Stok & Expired', 'Stock & Expiry') },
+        { key: 'REQUEST', label: tr('Request Obat', 'PKK Orders') },
+        { key: 'FORECAST', label: tr('Pemakaian P3K', 'Clinic & P3K') },
+        { key: 'LAPORAN', label: tr('Laporan & TTD', 'PKK Reports') },
+      ]
+    : [
+        { key: 'STOK', label: tr('Stok & Lokasi', 'Stock & Loc') },
+        { key: 'REQUEST', label: tr('Request & HR', 'Req & Staff') },
+        { key: 'FORECAST', label: tr('GA & Aset', 'GA & Assets') },
+        { key: 'LAPORAN', label: tr('Laporan & Log', 'Reports') },
+      ];
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:h-[calc(100vh-132px)] xl:min-h-[520px]">
@@ -604,9 +678,16 @@ export const AssistantPage: React.FC = () => {
               <Bot className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-bold truncate">HR Assistant SupplyHub</h2>
+              <h2 className="text-sm font-bold truncate">
+                {isPkkOnly ? tr('HR Assistant · Klinik PKK', 'HR Assistant · PKK Clinic') : 'HR Assistant SupplyHub'}
+              </h2>
               <p className="text-[11px] text-neutral-500 truncate">
-                {hasApiKey === false
+                {isPkkOnly
+                  ? tr(
+                      'Terkoneksi khusus ke data Klinik PKK (Stok, Expiry, Logbook, Request & TTD PKK)',
+                      'Connected strictly to PKK Clinic data (Stock, Expiry, Logbook, Requests & Signs)'
+                    )
+                  : hasApiKey === false
                   ? tr(
                       'Mesin Analisis Data Langsung (14 modul aktif · tanpa kunci server AI)',
                       'Live Data Query Engine (14 active modules · no server AI key)'
@@ -816,10 +897,17 @@ export const AssistantPage: React.FC = () => {
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder={tr(
-              'Tanya stok item/kode, isi lemari, permintaan karyawan, aset rusak, forecast GA, atau catat transaksi...',
-              'Ask about item stock/code, cabinet contents, employee requests, damaged assets, GA forecast, or log transactions...'
-            )}
+            placeholder={
+              isPkkOnly
+                ? tr(
+                    'Tanya stok obat PKK, expiry < 6 bln, rekomendasi pembelian, pemakaian P3K, atau status TTD...',
+                    'Ask about PKK medicine stock, expiry < 6 mo, order recommendations, P3K usage, or signature status...'
+                  )
+                : tr(
+                    'Tanya stok item/kode, isi lemari, permintaan karyawan, aset rusak, forecast GA, atau catat transaksi...',
+                    'Ask about item stock/code, cabinet contents, employee requests, damaged assets, GA forecast, or log transactions...'
+                  )
+            }
             className="flex-1 px-4 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs focus:outline-none focus:border-theme-primary"
           />
           <button
@@ -840,59 +928,99 @@ export const AssistantPage: React.FC = () => {
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-bold flex items-center gap-1.5">
               <Database className="w-3.5 h-3.5 text-theme-primary" />
-              {tr('Cakupan Data Live Terhubung', 'Live Connected Data Scope')}
+              {isPkkOnly
+                ? tr('Cakupan Data Klinik PKK', 'PKK Clinic Data Scope')
+                : tr('Cakupan Data Live Terhubung', 'Live Connected Data Scope')}
             </h3>
             <span className="text-[10px] font-mono-num text-neutral-500">
-              14 {tr('Modul', 'Modules')}
+              {isPkkOnly ? tr('Khusus PKK', 'PKK Only') : `14 ${tr('Modul', 'Modules')}`}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-2 text-[11px]">
-            <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
-              <div className="text-neutral-500 text-[10px]">{tr('Item Aktif', 'Active Items')}</div>
-              <div className="font-mono-num font-bold text-sm">
-                {indexStats.activeItems}
-                <span className="text-[10px] font-normal text-amber-600 dark:text-amber-400 ml-1">
-                  ({indexStats.critical} {tr('kritis', 'crit')})
-                </span>
+          {isPkkOnly ? (
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
+                <div className="text-neutral-500 text-[10px]">{tr('Obat PKK Aktif', 'Active Meds')}</div>
+                <div className="font-mono-num font-bold text-sm">
+                  {indexStats.pkkMeds}
+                  <span className="text-[10px] font-normal text-amber-600 dark:text-amber-400 ml-1">
+                    ({indexStats.pkkLow} {tr('kritis', 'low')})
+                  </span>
+                </div>
+              </div>
+              <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
+                <div className="text-neutral-500 text-[10px]">{tr('Logbook Obat', 'PKK Logs')}</div>
+                <div className="font-mono-num font-bold text-sm">{indexStats.pkkTxs}</div>
+              </div>
+              <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
+                <div className="text-neutral-500 text-[10px]">{tr('Request Obat PKK', 'PKK Orders')}</div>
+                <div className="font-mono-num font-bold text-sm">
+                  {indexStats.pkkOrders}
+                  <span className="text-[10px] font-normal text-teal-600 ml-1">
+                    ({indexStats.pkkOrdersPending} TTD)
+                  </span>
+                </div>
+              </div>
+              <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
+                <div className="text-neutral-500 text-[10px]">{tr('Laporan A3 PKK', 'PKK Reports')}</div>
+                <div className="font-mono-num font-bold text-sm">
+                  {indexStats.pkkReports}
+                  <span className="text-[10px] font-normal text-neutral-500 ml-1">
+                    ({indexStats.pkkReportsPending} TTD)
+                  </span>
+                </div>
               </div>
             </div>
-            <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
-              <div className="text-neutral-500 text-[10px]">{tr('Request HR', 'HR Requests')}</div>
-              <div className="font-mono-num font-bold text-sm">
-                {indexStats.requests}
-                <span className="text-[10px] font-normal text-theme-primary ml-1">
-                  ({indexStats.pendingReq} {tr('pending', 'wait')})
-                </span>
+          ) : (
+            <>
+              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
+                  <div className="text-neutral-500 text-[10px]">{tr('Item Aktif', 'Active Items')}</div>
+                  <div className="font-mono-num font-bold text-sm">
+                    {indexStats.activeItems}
+                    <span className="text-[10px] font-normal text-amber-600 dark:text-amber-400 ml-1">
+                      ({indexStats.critical} {tr('kritis', 'crit')})
+                    </span>
+                  </div>
+                </div>
+                <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
+                  <div className="text-neutral-500 text-[10px]">{tr('Request HR', 'HR Requests')}</div>
+                  <div className="font-mono-num font-bold text-sm">
+                    {indexStats.requests}
+                    <span className="text-[10px] font-normal text-theme-primary ml-1">
+                      ({indexStats.pendingReq} {tr('pending', 'wait')})
+                    </span>
+                  </div>
+                </div>
+                <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
+                  <div className="text-neutral-500 text-[10px]">{tr('Karyawan', 'Employees')}</div>
+                  <div className="font-mono-num font-bold text-sm">{indexStats.employees}</div>
+                </div>
+                <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
+                  <div className="text-neutral-500 text-[10px]">{tr('Aset Overhead', 'Assets')}</div>
+                  <div className="font-mono-num font-bold text-sm">{indexStats.inventories}</div>
+                </div>
+                <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
+                  <div className="text-neutral-500 text-[10px]">{tr('Katalog GA', 'GA Catalog')}</div>
+                  <div className="font-mono-num font-bold text-sm">{indexStats.forecastRows}</div>
+                </div>
+                <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
+                  <div className="text-neutral-500 text-[10px]">{tr('Laporan A3', 'A3 Reports')}</div>
+                  <div className="font-mono-num font-bold text-sm">
+                    {indexStats.reports}
+                    <span className="text-[10px] font-normal text-neutral-500 ml-1">
+                      ({indexStats.pendingRep} TTD)
+                    </span>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
-              <div className="text-neutral-500 text-[10px]">{tr('Karyawan', 'Employees')}</div>
-              <div className="font-mono-num font-bold text-sm">{indexStats.employees}</div>
-            </div>
-            <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
-              <div className="text-neutral-500 text-[10px]">{tr('Aset Overhead', 'Assets')}</div>
-              <div className="font-mono-num font-bold text-sm">{indexStats.inventories}</div>
-            </div>
-            <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
-              <div className="text-neutral-500 text-[10px]">{tr('Katalog GA', 'GA Catalog')}</div>
-              <div className="font-mono-num font-bold text-sm">{indexStats.forecastRows}</div>
-            </div>
-            <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
-              <div className="text-neutral-500 text-[10px]">{tr('Laporan A3', 'A3 Reports')}</div>
-              <div className="font-mono-num font-bold text-sm">
-                {indexStats.reports}
-                <span className="text-[10px] font-normal text-neutral-500 ml-1">
-                  ({indexStats.pendingRep} TTD)
-                </span>
-              </div>
-            </div>
-          </div>
-          <p className="text-[10px] text-neutral-500 leading-relaxed">
-            {tr(
-              `${indexStats.transactions} transaksi · ${indexStats.opnames} sesi opname · ${indexStats.documents} arsip dokumen · audit log real-time.`,
-              `${indexStats.transactions} transactions · ${indexStats.opnames} opname sessions · ${indexStats.documents} archived docs · live audit logs.`
-            )}
-          </p>
+              <p className="text-[10px] text-neutral-500 leading-relaxed">
+                {tr(
+                  `${indexStats.transactions} transaksi · ${indexStats.opnames} sesi opname · ${indexStats.documents} arsip dokumen · audit log real-time.`,
+                  `${indexStats.transactions} transactions · ${indexStats.opnames} opname sessions · ${indexStats.documents} archived docs · live audit logs.`
+                )}
+              </p>
+            </>
+          )}
         </div>
 
         {/* Categorized Quick Prompts */}

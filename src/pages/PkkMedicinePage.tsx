@@ -85,7 +85,7 @@ const TX_TYPE_LABELS: Record<
 };
 
 export const PkkMedicinePage: React.FC = () => {
-  const { user, isSuperAdmin, canEditOperational } = useAuth();
+  const { user, isSuperAdmin, canOperatePkk } = useAuth();
   const { tr, language } = useLanguage();
   const {
     store,
@@ -160,7 +160,7 @@ export const PkkMedicinePage: React.FC = () => {
   const [deleteTxTarget, setDeleteTxTarget] = useState<PkkMedicineTransaction | null>(null);
   const [exportingLogbook, setExportingLogbook] = useState(false);
 
-  const canWrite = canEditOperational || isSuperAdmin;
+  const canWrite = canOperatePkk;
 
   const activeMedicines = useMemo(() => medicines.filter((m) => !m.archived), [medicines]);
 

@@ -16,6 +16,10 @@ import { ModuleHubTabs, type HubTabItem } from '../components/layout/ModuleHubTa
 import { useAuth } from '../context/AuthContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { evaluatePkkExpiry } from '../utils/pkkExpiry';
+import {
+  ensurePkkPurchaseSignatureGroups,
+  isPkkOrderSlotReadyToSign,
+} from '../utils/pkkAccess';
 import { buildPkkOrderRecommendations } from '../utils/pkkOrderRecommendation';
 import { AuditLogPage } from './AuditLogPage';
 import { ForecastPage } from './ForecastPage';
@@ -74,6 +78,7 @@ export const InventoryOpsHubPage: React.FC<{ active: 'items' | 'transactions' | 
 // 2. ASET & OBAT PKK (Inventaris Overhead + Monitoring Obat PKK)
 // ============================================================================
 export const AssetsPkkHubPage: React.FC<{ active: 'inventory' | 'pkk' }> = ({ active }) => {
+  const { isPkkOnly } = useAuth();
   const { store } = useSupplyHub();
 
   const pkkAlertCount = useMemo(() => {
@@ -85,12 +90,16 @@ export const AssetsPkkHubPage: React.FC<{ active: 'inventory' | 'pkk' }> = ({ ac
   }, [store.pkkMedicines]);
 
   const tabs: HubTabItem[] = [
-    {
-      to: '/app/inventory',
-      label: 'Inventaris Overhead',
-      labelEn: 'Overhead Inventory',
-      icon: Box,
-    },
+    ...(!isPkkOnly
+      ? [
+          {
+            to: '/app/inventory',
+            label: 'Inventaris Overhead',
+            labelEn: 'Overhead Inventory',
+            icon: Box,
+          },
+        ]
+      : []),
     {
       to: '/app/pkk-medicines',
       label: 'Monitoring Obat PKK',
@@ -103,7 +112,7 @@ export const AssetsPkkHubPage: React.FC<{ active: 'inventory' | 'pkk' }> = ({ ac
 
   return (
     <ModuleHubTabs tabs={tabs}>
-      {active === 'pkk' ? <PkkMedicinePage /> : <OverheadInventoryPage />}
+      {isPkkOnly || active === 'pkk' ? <PkkMedicinePage /> : <OverheadInventoryPage />}
     </ModuleHubTabs>
   );
 };
@@ -114,6 +123,7 @@ export const AssetsPkkHubPage: React.FC<{ active: 'inventory' | 'pkk' }> = ({ ac
 export const DemandHubPage: React.FC<{ active: 'requests' | 'forecast' | 'pkk-orders' }> = ({
   active,
 }) => {
+  const { isPkkOnly } = useAuth();
   const { store } = useSupplyHub();
 
   const pendingReqCount = useMemo(
@@ -139,20 +149,24 @@ export const DemandHubPage: React.FC<{ active: 'requests' | 'forecast' | 'pkk-or
   }, [store.pkkMedicines, store.pkkPurchaseRequests, store.pkkTransactions]);
 
   const tabs: HubTabItem[] = [
-    {
-      to: '/app/requests',
-      label: 'Pengambilan & Approval',
-      labelEn: 'Requests & Approval',
-      icon: ClipboardList,
-      badge: pendingReqCount,
-      badgeTone: 'amber',
-    },
-    {
-      to: '/app/forecast',
-      label: 'Rolling Forecast GA',
-      labelEn: 'GA Rolling Forecast',
-      icon: CalendarRange,
-    },
+    ...(!isPkkOnly
+      ? [
+          {
+            to: '/app/requests',
+            label: 'Pengambilan & Approval',
+            labelEn: 'Requests & Approval',
+            icon: ClipboardList,
+            badge: pendingReqCount,
+            badgeTone: 'amber' as const,
+          },
+          {
+            to: '/app/forecast',
+            label: 'Rolling Forecast GA',
+            labelEn: 'GA Rolling Forecast',
+            icon: CalendarRange,
+          },
+        ]
+      : []),
     {
       to: '/app/pkk-orders',
       label: 'Request Obat PKK',
@@ -165,10 +179,10 @@ export const DemandHubPage: React.FC<{ active: 'requests' | 'forecast' | 'pkk-or
 
   return (
     <ModuleHubTabs tabs={tabs}>
-      {active === 'forecast' ? (
-        <ForecastPage />
-      ) : active === 'pkk-orders' ? (
+      {isPkkOnly || active === 'pkk-orders' ? (
         <PkkPurchasePage />
+      ) : active === 'forecast' ? (
+        <ForecastPage />
       ) : (
         <RequestsPage />
       )}
@@ -182,17 +196,22 @@ export const DemandHubPage: React.FC<{ active: 'requests' | 'forecast' | 'pkk-or
 export const ReportsGovernanceHubPage: React.FC<{
   active: 'reports' | 'signatures';
 }> = ({ active }) => {
-  const { user, isSuperAdmin } = useAuth();
+  const { user, isSuperAdmin, isPkkOnly } = useAuth();
   const { store } = useSupplyHub();
 
   const canAccessSignatures = Boolean(
-    user && ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'].includes(user.role)
+    user &&
+      ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER', 'PKK_STAFF'].includes(user.role)
   );
 
   const pendingSigCount = useMemo(() => {
     if (!user || !canAccessSignatures) return 0;
     let count = 0;
-    store.reports
+    const scopedReports = isPkkOnly
+      ? store.reports.filter((r) => r.jenis === 'OBAT_PKK')
+      : store.reports;
+
+    scopedReports
       .filter((r) => !r.locked)
       .forEach((rep) => {
         const dilGroup = rep.signatureGroups.find((g) => g.stage === 'DILAPORKAN');
@@ -212,22 +231,37 @@ export const ReportsGovernanceHubPage: React.FC<{
           });
         });
       });
+
+    (store.pkkPurchaseRequests || [])
+      .filter((o) => !o.locked)
+      .forEach((order) => {
+        const groups = ensurePkkPurchaseSignatureGroups(order, store.users);
+        groups.forEach((g) => {
+          if (!isPkkOrderSlotReadyToSign(groups, g.stage)) return;
+          g.slots.forEach((s) => {
+            if (s.status === 'PENDING' && (isSuperAdmin || s.allowedUserId === user.id)) {
+              count += 1;
+            }
+          });
+        });
+      });
+
     return count;
-  }, [canAccessSignatures, isSuperAdmin, store.reports, user]);
+  }, [canAccessSignatures, isPkkOnly, isSuperAdmin, store.pkkPurchaseRequests, store.reports, store.users, user]);
 
   const tabs: HubTabItem[] = [
     {
       to: '/app/reports',
-      label: 'Laporan Bulanan A3',
-      labelEn: 'A3 Monthly Reports',
+      label: isPkkOnly ? 'Laporan Obat PKK' : 'Laporan Bulanan A3',
+      labelEn: isPkkOnly ? 'PKK Medicine Reports' : 'A3 Monthly Reports',
       icon: FileSpreadsheet,
     },
     ...(canAccessSignatures
       ? [
           {
             to: '/app/signatures',
-            label: 'Tanda Tangan Digital',
-            labelEn: 'Digital Signatures',
+            label: isPkkOnly ? 'TTD Digital PKK' : 'Tanda Tangan Digital',
+            labelEn: isPkkOnly ? 'PKK Digital Signatures' : 'Digital Signatures',
             icon: PenTool,
             badge: pendingSigCount,
             badgeTone: 'amber' as const,
@@ -247,9 +281,9 @@ export const ReportsGovernanceHubPage: React.FC<{
 // 5. PENGATURAN & AUDIT (Pengaturan Sistem + Audit Log)
 // ============================================================================
 export const SystemAdminHubPage: React.FC<{ active: 'settings' | 'audit' }> = ({ active }) => {
-  const { user } = useAuth();
+  const { user, isPkkOnly } = useAuth();
   const canViewAudit = Boolean(
-    user && ['SUPER_ADMIN', 'SECTION_MANAGER', 'DEPT_MANAGER'].includes(user.role)
+    user && !isPkkOnly && ['SUPER_ADMIN', 'SECTION_MANAGER', 'DEPT_MANAGER'].includes(user.role)
   );
 
   const tabs: HubTabItem[] = [

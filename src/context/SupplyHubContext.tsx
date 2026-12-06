@@ -47,6 +47,14 @@ import {
   uploadDocumentFile,
 } from '../services/mediaStorageService';
 import {
+  canOperatePkkWorkflow,
+  computePkkPurchaseHash,
+  computePkkPurchaseSignatureStage,
+  ensurePkkPurchaseSignatureGroups,
+  isPkkOrderSlotReadyToSign,
+  normalizePkkPurchaseOrder,
+} from '../utils/pkkAccess';
+import {
   buildFinalReportArchiveMeta,
   buildPkkPurchaseArchiveMeta,
   buildRollingForecastArchiveMeta,
@@ -639,6 +647,18 @@ interface SupplyHubContextValue {
   validatePkkPurchaseOrder: (
     orderId: string,
     status: PkkPurchaseStatus,
+    note: string,
+    actor: User
+  ) => { ok: boolean; error?: string };
+  signPkkPurchaseSlot: (
+    orderId: string,
+    groupId: string,
+    slotId: string,
+    signatureDataUrl: string,
+    actor: User
+  ) => { ok: boolean; error?: string; becameFinal?: boolean };
+  resetPkkPurchaseSignatures: (
+    orderId: string,
     note: string,
     actor: User
   ) => { ok: boolean; error?: string };
@@ -6911,27 +6931,30 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }));
       }
 
-      const created: PkkPurchaseRequest = {
-        id: `pkk-po-${period}-${Date.now()}`,
-        documentNo: docNo,
-        period,
-        periodLabel,
-        placeDateText,
-        status: 'DRAFT',
-        approverName: copySource?.approverName || latestOrder?.approverName || 'Mujibur Rokhman',
-        approverTitle: copySource?.approverTitle || latestOrder?.approverTitle || 'Dept. Manager',
-        doctorName: copySource?.doctorName || latestOrder?.doctorName || 'dr. Farah Shania',
-        doctorTitle: copySource?.doctorTitle || latestOrder?.doctorTitle || 'dr. Perusahaan',
-        paramedicName: copySource?.paramedicName || latestOrder?.paramedicName || 'Niswatul K.',
-        paramedicTitle:
-          copySource?.paramedicTitle ||
-          latestOrder?.paramedicTitle ||
-          'Paramedis / GL Administration & Opr.',
-        rows: initialRows,
-        note: `Daftar pembelian & restock obat / alat medis Klinik PKK periode ${formatPeriodLong(period, 'id')}.`,
-        createdAt: now,
-        updatedAt: now,
-      };
+      const created: PkkPurchaseRequest = normalizePkkPurchaseOrder(
+        {
+          id: `pkk-po-${period}-${Date.now()}`,
+          documentNo: docNo,
+          period,
+          periodLabel,
+          placeDateText,
+          status: 'DRAFT',
+          approverName: copySource?.approverName || latestOrder?.approverName || 'Mujibur Rokhman',
+          approverTitle: copySource?.approverTitle || latestOrder?.approverTitle || 'Dept. Manager',
+          doctorName: copySource?.doctorName || latestOrder?.doctorName || 'dr. Farah Shania',
+          doctorTitle: copySource?.doctorTitle || latestOrder?.doctorTitle || 'dr. Perusahaan',
+          paramedicName: copySource?.paramedicName || latestOrder?.paramedicName || 'Niswatul K.',
+          paramedicTitle:
+            copySource?.paramedicTitle ||
+            latestOrder?.paramedicTitle ||
+            'Paramedis / GL Administration/Opr. & Paramedis',
+          rows: initialRows,
+          note: `Daftar pembelian & restock obat / alat medis Klinik PKK periode ${formatPeriodLong(period, 'id')}.`,
+          createdAt: now,
+          updatedAt: now,
+        },
+        store.users
+      );
 
       commit((prev) => ({
         ...prev,
@@ -6954,17 +6977,17 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       return created;
     },
-    [commit, store.pkkMedicines, store.pkkPurchaseRequests, store.pkkTransactions, store.settings.locationCity]
+    [commit, store.pkkMedicines, store.pkkPurchaseRequests, store.pkkTransactions, store.settings.locationCity, store.users]
   );
 
   const deletePkkPurchasePeriod = useCallback(
     (orderId: string, actor: User): { ok: boolean; error?: string } => {
-      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
+      if (!canOperatePkkWorkflow(actor)) {
         return {
           ok: false,
           error: trRef.current(
-            'Hanya Admin & Super Admin yang dapat menghapus periode request.',
-            'Only Admin & Super Admin can delete a request period.'
+            'Hanya Petugas Klinik PKK, Admin, atau Super Admin yang dapat menghapus periode request.',
+            'Only PKK Clinic Staff, Admin, or Super Admin can delete a request period.'
           ),
         };
       }
@@ -7024,13 +7047,20 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       >,
       actor: User
     ) => {
-      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') return;
+      if (!canOperatePkkWorkflow(actor)) return;
       const now = new Date().toISOString();
       commit((prev) => ({
         ...prev,
-        pkkPurchaseRequests: (prev.pkkPurchaseRequests || []).map((o) =>
-          o.id === orderId ? { ...o, ...patch, updatedAt: now } : o
-        ),
+        pkkPurchaseRequests: (prev.pkkPurchaseRequests || []).map((o) => {
+          if (o.id !== orderId) return o;
+          const merged = { ...o, ...patch, updatedAt: now };
+          const nextGroups = ensurePkkPurchaseSignatureGroups(merged, prev.users);
+          return {
+            ...merged,
+            signatureGroups: nextGroups,
+            docHash: computePkkPurchaseHash(merged, nextGroups),
+          };
+        }),
         auditLogs: [
           makeAudit({
             userId: actor.id,
@@ -7064,12 +7094,12 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       },
       actor: User
     ): { ok: boolean; error?: string } => {
-      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
+      if (!canOperatePkkWorkflow(actor)) {
         return {
           ok: false,
           error: trRef.current(
-            'Hanya Admin & Super Admin yang dapat mengubah item request.',
-            'Only Admin & Super Admin can modify request items.'
+            'Hanya Petugas Klinik PKK, Admin, atau Super Admin yang dapat mengubah item request.',
+            'Only PKK Clinic Staff, Admin, or Super Admin can modify request items.'
           ),
         };
       }
@@ -7162,7 +7192,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const deletePkkPurchaseRow = useCallback(
     (orderId: string, rowId: string, actor: User) => {
-      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') return;
+      if (!canOperatePkkWorkflow(actor)) return;
       const targetOrder = (store.pkkPurchaseRequests || []).find((o) => o.id === orderId);
       const targetRow = targetOrder?.rows.find((r) => r.id === rowId);
       const now = new Date().toISOString();
@@ -7194,7 +7224,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const syncPkkPurchaseStockFromMaster = useCallback(
     (orderId: string, actor: User): number => {
-      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') return 0;
+      if (!canOperatePkkWorkflow(actor)) return 0;
       const targetOrder = (store.pkkPurchaseRequests || []).find((o) => o.id === orderId);
       if (!targetOrder) return 0;
 
@@ -7273,7 +7303,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       }>,
       actor: User
     ): number => {
-      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') return 0;
+      if (!canOperatePkkWorkflow(actor)) return 0;
       if (picks.length === 0) return 0;
 
       let touchedCount = 0;
@@ -7358,12 +7388,12 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       note: string,
       actor: User
     ): { ok: boolean; error?: string } => {
-      if (actor.role !== 'SUPER_ADMIN' && actor.role !== 'STAFF') {
+      if (!canOperatePkkWorkflow(actor)) {
         return {
           ok: false,
           error: trRef.current(
-            'Hanya Admin & Super Admin yang berwenang memvalidasi Request Pembelian Obat PKK.',
-            'Only Admin & Super Admin are authorized to validate PKK Medicine Purchase Requests.'
+            'Hanya Petugas Klinik PKK, Admin, atau Super Admin yang berwenang memvalidasi Request Pembelian Obat PKK.',
+            'Only PKK Clinic Staff, Admin, or Super Admin are authorized to validate PKK Medicine Purchase Requests.'
           ),
         };
       }
@@ -7408,7 +7438,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                     `${actor.name} validated ${target.documentNo} (${target.rows.length} items · ${totalUnits} requested units). Ready for Admin / Super Admin to move to Document Archive.`
                   ),
                   type: 'LAPORAN',
-                  targetRoles: ['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
+                  targetRoles: ['SUPER_ADMIN', 'STAFF', 'PKK_STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER'],
                   linkTo: '/app/pkk-orders',
                   read: false,
                   createdAt: now,
@@ -7431,6 +7461,233 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         ],
       }));
 
+      return { ok: true };
+    },
+    [commit, store.pkkPurchaseRequests]
+  );
+
+  const signPkkPurchaseSlot = useCallback(
+    (
+      orderId: string,
+      groupId: string,
+      slotId: string,
+      signatureDataUrl: string,
+      actor: User
+    ): { ok: boolean; error?: string; becameFinal?: boolean } => {
+      const order = (store.pkkPurchaseRequests || []).find((o) => o.id === orderId);
+      if (!order) {
+        return {
+          ok: false,
+          error: trRef.current('Dokumen Request Obat PKK tidak ditemukan.', 'PKK Purchase Request not found.'),
+        };
+      }
+      if (order.locked) {
+        return {
+          ok: false,
+          error: trRef.current(
+            'Seluruh tanda tangan pada Request Obat PKK ini sudah lengkap dan terkunci.',
+            'All digital signatures on this PKK Purchase Request are already complete and locked.'
+          ),
+        };
+      }
+
+      const normalizedOrder = normalizePkkPurchaseOrder(order, store.users);
+      const groups = normalizedOrder.signatureGroups || [];
+      const group = groups.find((g) => g.id === groupId);
+      const slot = group?.slots.find((s) => s.id === slotId);
+      if (!group || !slot) {
+        return {
+          ok: false,
+          error: trRef.current('Slot tanda tangan tidak ditemukan.', 'Signature slot not found.'),
+        };
+      }
+
+      if (actor.role !== 'SUPER_ADMIN' && slot.allowedUserId !== actor.id) {
+        return {
+          ok: false,
+          error: trRef.current(
+            `Slot ini dikhususkan untuk ${slot.name} (${slot.jabatan}).`,
+            `This slot is designated for ${slot.name} (${slot.jabatan}).`
+          ),
+        };
+      }
+
+      if (!isPkkOrderSlotReadyToSign(groups, group.stage)) {
+        const msg =
+          group.stage === 'DICHECK'
+            ? trRef.current(
+                'Tahap Paramedis / GL Administration & Opr. harus ditandatangani terlebih dahulu.',
+                'The Paramedic / GL stage must be signed first.'
+              )
+            : trRef.current(
+                'Tahap Paramedis dan Dokter Klinik harus selesai ditandatangani sebelum persetujuan Dept. Manager.',
+                'Paramedic and Clinic Doctor stages must be completed before Dept. Manager approval.'
+              );
+        return { ok: false, error: msg };
+      }
+
+      const now = new Date().toISOString();
+      let becameFinal = false;
+
+      commit((prev) => {
+        const nextOrders = (prev.pkkPurchaseRequests || []).map((o) => {
+          if (o.id !== orderId) return o;
+          const base = normalizePkkPurchaseOrder(o, prev.users);
+          const nextGroups = (base.signatureGroups || []).map((g) =>
+            g.id !== groupId
+              ? g
+              : {
+                  ...g,
+                  slots: g.slots.map((s) =>
+                    s.id !== slotId
+                      ? s
+                      : {
+                          ...s,
+                          status: 'SIGNED' as const,
+                          signedByUserId: actor.id,
+                          signedByName: actor.name,
+                          signedAt: now,
+                          signatureImageUrl: signatureDataUrl,
+                        }
+                  ),
+                }
+          );
+          const stage = computePkkPurchaseSignatureStage(nextGroups);
+          const isAllSigned = stage === 'FINAL';
+          if (isAllSigned) becameFinal = true;
+          const nextStatus: PkkPurchaseStatus =
+            isAllSigned && o.status === 'DRAFT' ? 'TERVALIDASI' : o.status;
+          return {
+            ...base,
+            signatureGroups: nextGroups,
+            status: nextStatus,
+            locked: isAllSigned,
+            validatedAt: isAllSigned ? o.validatedAt || now : o.validatedAt,
+            validatedByName: isAllSigned ? o.validatedByName || actor.name : o.validatedByName,
+            docHash: computePkkPurchaseHash(base, nextGroups),
+            updatedAt: now,
+          };
+        });
+
+        const updatedOrder = nextOrders.find((o) => o.id === orderId)!;
+        const nextGroups = updatedOrder.signatureGroups || [];
+        const stage = computePkkPurchaseSignatureStage(nextGroups);
+        const newNotifs: AppNotification[] = [];
+
+        if (stage === 'FINAL') {
+          newNotifs.push({
+            id: `notif-pkk-po-fin-${Date.now()}`,
+            title: trRef.current(
+              'Request Obat PKK Lengkap Ditandatangani',
+              'PKK Purchase Request Fully Signed'
+            ),
+            message: trRef.current(
+              `${updatedOrder.documentNo} (${updatedOrder.periodLabel}) telah ditandatangani hingga kewenangan akhir (${updatedOrder.approverName}). Admin / Super Admin dapat memindahkannya ke Arsip Dokumen.`,
+              `${updatedOrder.documentNo} (${updatedOrder.periodLabel}) is fully signed through final authority (${updatedOrder.approverName}). Admin / Super Admin can move it to Document Archive.`
+            ),
+            type: 'LAPORAN',
+            targetRoles: ['SUPER_ADMIN', 'STAFF', 'PKK_STAFF', 'DEPT_MANAGER'],
+            linkTo: '/app/pkk-orders',
+            read: false,
+            createdAt: now,
+          });
+        } else {
+          const nextTargetStage = stage === 'DRAFT' ? 'DILAPORKAN' : stage;
+          const nextGroup = nextGroups.find((g) => g.stage === nextTargetStage);
+          nextGroup?.slots
+            .filter((s) => s.status === 'PENDING')
+            .forEach((s) => {
+              newNotifs.push({
+                id: `notif-pkk-po-next-${Date.now()}-${s.id}`,
+                title: trRef.current(
+                  `Menunggu Tanda Tangan Request Obat PKK`,
+                  `Awaiting Signature: PKK Purchase Request`
+                ),
+                message: trRef.current(
+                  `${updatedOrder.documentNo} periode ${updatedOrder.periodLabel} siap ditandatangani oleh ${s.name}.`,
+                  `${updatedOrder.documentNo} (${updatedOrder.periodLabel}) is ready for ${s.name}'s signature.`
+                ),
+                type: 'TANDA_TANGAN',
+                targetUserId: s.allowedUserId,
+                linkTo: '/app/pkk-orders',
+                read: false,
+                createdAt: now,
+              });
+            });
+        }
+
+        return {
+          ...prev,
+          pkkPurchaseRequests: nextOrders,
+          notifications: [...newNotifs, ...prev.notifications],
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: 'SIGN',
+              objectType: 'Tanda Tangan Request Obat PKK',
+              objectLabel: `${updatedOrder.documentNo} — ${group.label.replace(',', '')} (${slot.name})`,
+              oldValue: order.status,
+              newValue: becameFinal ? `${updatedOrder.status} (3/3 TTD Lengkap)` : 'Tertandatangani sebagian',
+            }),
+            ...prev.auditLogs,
+          ],
+        };
+      });
+
+      return { ok: true, becameFinal };
+    },
+    [commit, store.pkkPurchaseRequests, store.users]
+  );
+
+  const resetPkkPurchaseSignatures = useCallback(
+    (orderId: string, note: string, actor: User): { ok: boolean; error?: string } => {
+      if (!canOperatePkkWorkflow(actor) && actor.role !== 'DEPT_MANAGER') {
+        return {
+          ok: false,
+          error: trRef.current(
+            'Anda tidak memiliki kewenangan untuk mereset tanda tangan dokumen ini.',
+            'You do not have permission to reset digital signatures on this document.'
+          ),
+        };
+      }
+      const order = (store.pkkPurchaseRequests || []).find((o) => o.id === orderId);
+      if (!order) {
+        return {
+          ok: false,
+          error: trRef.current('Dokumen Request Obat PKK tidak ditemukan.', 'PKK Purchase Request not found.'),
+        };
+      }
+      const now = new Date().toISOString();
+      commit((prev) => ({
+        ...prev,
+        pkkPurchaseRequests: (prev.pkkPurchaseRequests || []).map((o) => {
+          if (o.id !== orderId) return o;
+          const resetBase = { ...o, signatureGroups: undefined, locked: false, status: 'DRAFT' as const };
+          const freshGroups = ensurePkkPurchaseSignatureGroups(resetBase, prev.users);
+          return {
+            ...resetBase,
+            signatureGroups: freshGroups,
+            docHash: computePkkPurchaseHash(resetBase, freshGroups),
+            note: note.trim() ? `${o.note ? `${o.note} · ` : ''}Revisi TTD: ${note.trim()}` : o.note,
+            updatedAt: now,
+          };
+        }),
+        auditLogs: [
+          makeAudit({
+            userId: actor.id,
+            userName: actor.name,
+            userRole: actor.role,
+            action: 'REJECT',
+            objectType: 'Reset TTD Request Obat PKK',
+            objectLabel: `${order.documentNo} (${order.periodLabel})`,
+            oldValue: order.status,
+            newValue: 'DRAFT (TTD direset)',
+          }),
+          ...prev.auditLogs,
+        ],
+      }));
       return { ok: true };
     },
     [commit, store.pkkPurchaseRequests]
@@ -7612,6 +7869,8 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         syncPkkPurchaseStockFromMaster,
         applyPkkOrderRecommendations,
         validatePkkPurchaseOrder,
+        signPkkPurchaseSlot,
+        resetPkkPurchaseSignatures,
         archivePkkPurchaseToDocuments,
         addDocument,
         updateDocument,

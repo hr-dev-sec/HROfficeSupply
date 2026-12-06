@@ -11,6 +11,11 @@ import {
   type SupplyItem,
   type User,
 } from '../types';
+import { ensurePkkPurchaseSignatureGroups, isPkkOnlyUser } from './pkkAccess';
+import { evaluatePkkExpiry, formatPkkExpiredLabel } from './pkkExpiry';
+import { buildPkkOrderRecommendations } from './pkkOrderRecommendation';
+
+export type AssistantScope = 'ALL' | 'PKK_ONLY';
 
 export interface LocalAssistantResponse {
   reply: string;
@@ -81,8 +86,142 @@ function detectMonthInPrompt(q: string) {
  */
 export function buildComprehensiveAssistantContext(
   store: SupplyHubStore,
-  currentUser: User | null
+  currentUser: User | null,
+  scope?: AssistantScope
 ): Record<string, unknown> {
+  const effectiveScope: AssistantScope =
+    scope || (isPkkOnlyUser(currentUser) ? 'PKK_ONLY' : 'ALL');
+
+  if (effectiveScope === 'PKK_ONLY') {
+    const activeMeds = (store.pkkMedicines || []).filter((m) => !m.archived);
+    const pkkTxs = store.pkkTransactions || [];
+    const pkkOrders = store.pkkPurchaseRequests || [];
+    const pkkReports = store.reports.filter((r) => r.jenis === 'OBAT_PKK');
+    const latestOrder = [...pkkOrders].sort((a, b) => b.period.localeCompare(a.period))[0];
+    const currentPeriod = latestOrder?.period || new Date().toISOString().slice(0, 7);
+
+    const medsDetailed = activeMeds.map((m) => {
+      const ev = evaluatePkkExpiry(m.expiredDate, currentPeriod);
+      return {
+        code: m.codeObat,
+        name: m.namaObat,
+        uom: m.uom,
+        stock: m.currentStock,
+        minStock: m.minStock,
+        expired: m.expiredLabel || formatPkkExpiredLabel(m.expiredDate, 'id'),
+        expiryLevel: ev.level,
+        expiryStatus: ev.labelId,
+        lowStock: m.currentStock <= m.minStock,
+        loc: m.location || 'Klinik PKK',
+      };
+    });
+
+    const monthlyMap = new Map<string, { period: string; terima: number; pakaiPkk: number; pakaiDept: number; pakaiP3k: number }>();
+    const usageMap = new Map<string, { code: string; name: string; uom: string; qty: number }>();
+    for (const tx of pkkTxs) {
+      const m = monthlyMap.get(tx.period) || { period: tx.period, terima: 0, pakaiPkk: 0, pakaiDept: 0, pakaiP3k: 0 };
+      if (tx.type === 'TERIMA') m.terima += tx.qty;
+      else if (tx.type === 'PAKAI_PKK') m.pakaiPkk += tx.qty;
+      else if (tx.type === 'PAKAI_DEPT') m.pakaiDept += tx.qty;
+      else if (tx.type === 'PAKAI_P3K') m.pakaiP3k += tx.qty;
+      monthlyMap.set(tx.period, m);
+
+      if (tx.type === 'PAKAI_PKK' || tx.type === 'PAKAI_DEPT' || tx.type === 'PAKAI_P3K') {
+        const u = usageMap.get(tx.codeObat) || { code: tx.codeObat, name: tx.namaObat, uom: tx.uom, qty: 0 };
+        u.qty += tx.qty;
+        usageMap.set(tx.codeObat, u);
+      }
+    }
+
+    const recommendations = buildPkkOrderRecommendations(
+      activeMeds,
+      pkkTxs,
+      latestOrder?.rows || [],
+      currentPeriod,
+      'id'
+    );
+
+    return {
+      scope: 'PKK_ONLY',
+      accessPolicy: 'Restricted strictly to Klinik PKK (Obat PKK) data. Do NOT discuss non-PKK office supplies, overhead inventory, employee requests, or GA rolling forecast.',
+      company: {
+        name: store.settings.companyName,
+        factory: store.settings.factoryName,
+        clinic: 'Klinik PKK (Pelayanan Kesehatan Kerja)',
+        city: store.settings.locationCity,
+      },
+      currentUser: currentUser
+        ? {
+            id: currentUser.id,
+            name: currentUser.name,
+            role: currentUser.role,
+            jabatan: currentUser.jabatan,
+          }
+        : null,
+      pkkSummaryKPI: {
+        totalActiveMedicines: activeMeds.length,
+        totalUnitsInStock: activeMeds.reduce((s, m) => s + (m.currentStock || 0), 0),
+        expiredCount: medsDetailed.filter((m) => m.expiryLevel === 'EXPIRED').length,
+        critical3mCount: medsDetailed.filter((m) => m.expiryLevel === 'CRITICAL_3M').length,
+        warning6mCount: medsDetailed.filter((m) => m.expiryLevel === 'WARNING_6M').length,
+        lowStockCount: medsDetailed.filter((m) => m.lowStock).length,
+        outOfStockCount: medsDetailed.filter((m) => m.stock <= 0).length,
+        totalTransactions: pkkTxs.length,
+        purchaseOrdersCount: pkkOrders.length,
+        recommendationsCount: recommendations.length,
+        pkkReportsCount: pkkReports.length,
+      },
+      pkkMedicines: medsDetailed,
+      pkkTransactionsAnalytics: {
+        monthlyTotals: Array.from(monthlyMap.values()).sort((a, b) => a.period.localeCompare(b.period)),
+        topConsumed: Array.from(usageMap.values()).sort((a, b) => b.qty - a.qty).slice(0, 15),
+        recentTransactions: pkkTxs.slice(0, 60).map((t) => ({
+          date: t.date,
+          period: t.period,
+          type: t.type,
+          code: t.codeObat,
+          name: t.namaObat,
+          qty: t.qty,
+          uom: t.uom,
+          by: t.recordedByName,
+          note: t.note,
+        })),
+      },
+      pkkPurchaseRequests: pkkOrders.map((o) => ({
+        documentNo: o.documentNo,
+        period: o.period,
+        status: o.status,
+        locked: Boolean(o.locked),
+        rowCount: o.rows.length,
+        totalRequestQty: o.rows.reduce((s, r) => s + (r.requestQty || 0), 0),
+        signatures: ensurePkkPurchaseSignatureGroups(o, store.users).map((g) => ({
+          stage: g.stage,
+          label: g.label,
+          slots: g.slots.map((s) => ({ name: s.name, status: s.status, signedAt: s.signedAt })),
+        })),
+      })),
+      pkkRecommendations: recommendations.slice(0, 30).map((r) => ({
+        code: r.codeObat,
+        name: r.namaBarang,
+        stock: r.stokAkhir,
+        suggestedQty: r.suggestedQty,
+        reason: r.reason,
+        alreadyInOrder: r.alreadyInOrder,
+        detail: r.detailTextId,
+      })),
+      pkkReports: pkkReports.map((r) => ({
+        documentId: r.documentId,
+        title: r.title,
+        period: r.periodLabel,
+        status: r.status,
+        locked: r.locked,
+        pendingSlots: r.signatureGroups.flatMap((g) =>
+          g.slots.filter((s) => s.status === 'PENDING').map((s) => `${s.name} (${g.label})`)
+        ),
+      })),
+    };
+  }
+
   const activeItems = store.items.filter((i) => !i.archived);
   const archivedItems = store.items.filter((i) => i.archived);
   const officeItems = activeItems.filter((i) => i.jenis === 'OFFICE_SUPPLIES');
@@ -454,6 +593,346 @@ function scoreMatch(tokens: string[], target: string, fullPromptNorm: string): n
   return score;
 }
 
+function runLocalPkkAssistant(
+  prompt: string,
+  store: SupplyHubStore,
+  lang: 'id' | 'en',
+  currentUser: User | null
+): LocalAssistantResponse {
+  const t = (id: string, en: string) => (lang === 'en' ? en : id);
+  const q = normalizeText(prompt);
+  const tokens = extractSearchTokens(prompt);
+  const activeMeds = (store.pkkMedicines || []).filter((m) => !m.archived);
+  const pkkTxs = store.pkkTransactions || [];
+  const pkkOrders = [...(store.pkkPurchaseRequests || [])].sort((a, b) =>
+    b.period.localeCompare(a.period)
+  );
+  const pkkReports = store.reports
+    .filter((r) => r.jenis === 'OBAT_PKK')
+    .sort((a, b) => b.period.localeCompare(a.period));
+  const latestOrder = pkkOrders[0];
+  const refPeriod = latestOrder?.period || pkkReports[0]?.period || new Date().toISOString().slice(0, 7);
+
+  const medWithEval = activeMeds.map((m) => ({
+    med: m,
+    ev: evaluatePkkExpiry(m.expiredDate, refPeriod),
+  }));
+  const expiredMeds = medWithEval.filter((x) => x.ev.level === 'EXPIRED');
+  const nearExpiryMeds = medWithEval.filter(
+    (x) => x.ev.level === 'CRITICAL_3M' || x.ev.level === 'WARNING_6M'
+  );
+  const lowStockMeds = activeMeds.filter((m) => m.currentStock <= m.minStock);
+  const recs = buildPkkOrderRecommendations(
+    activeMeds,
+    pkkTxs,
+    latestOrder?.rows || [],
+    refPeriod,
+    lang
+  );
+
+  // Explicit blocked non-PKK topics guard
+  if (
+    /\b(office supplies|overhead goods|inventaris overhead|rolling forecast|karyawan hr|stock opname)\b/i.test(
+      q
+    )
+  ) {
+    return {
+      reply: t(
+        'Akun Anda berada pada **Workspace Khusus Klinik PKK**. Data non-PKK (Office Supplies, Overhead, Karyawan Umum HR, Stock Opname, & Rolling Forecast GA) dibatasi dan tidak ditampilkan pada sesi ini.\n\nSilakan tanyakan seputar **Stok Obat PKK, Tanggal Expired (< 6 Bln), Rekomendasi Order, Request Pembelian Obat PKK, Logbook Pemakaian, atau Laporan & TTD PKK**.',
+        'Your account is in the **Dedicated PKK Clinic Workspace**. Non-PKK data (Office Supplies, Overhead, HR Roster, Stock Opname, & GA Forecast) is isolated.\n\nPlease ask about **PKK Medicine Stock, Expiry Alerts, Restock Recommendations, PKK Purchase Requests, Clinic Usage Logbook, or PKK Reports & Signatures**.'
+      ),
+      followUpSuggestions: [
+        t('Ringkasan lengkap status Klinik PKK hari ini', 'Complete PKK Clinic summary today'),
+        t('Obat PKK apa saja yang expired atau < 6 bulan?', 'Which PKK medicines are expired or < 6 months?'),
+        t('Rekomendasi item Request Obat PKK terbaru', 'Latest PKK Purchase Request recommendations'),
+      ],
+    };
+  }
+
+  // Create draft OBAT_PKK report
+  if (/\b(buat|buatkan|create|generate)\b/i.test(q) && /\b(draft|draf|laporan)\b/i.test(q)) {
+    const detected = detectMonthInPrompt(q);
+    const period = detected?.ym || new Date().toISOString().slice(0, 7);
+    return {
+      reply: t(
+        `Siap membuatkan **Draft Laporan Bulanan Obat PKK** untuk periode **${period}** lengkap dengan stok & alur TTD digital 3 tahap Klinik PKK.`,
+        `Ready to create a **Monthly PKK Medicine Report Draft** for period **${period}** with live stock & 3-stage digital signatures.`
+      ),
+      actionProposal: {
+        type: 'CREATE_DRAFT_REPORT',
+        title: t(`Buat Draft Laporan Obat PKK (${period})`, `Create PKK Medicine Draft Report (${period})`),
+        description: t(
+          'Membuat laporan Monitoring Obat PKK berstatus DRAFT siap diperiksa dan ditandatangani.',
+          'Creates a DRAFT PKK Medicine Monitoring report ready for review and digital signing.'
+        ),
+        payloadJson: JSON.stringify({ jenis: 'OBAT_PKK', period }),
+      },
+      followUpSuggestions: [
+        t('Siapa yang belum tanda tangan dokumen PKK?', 'Who has not signed PKK documents yet?'),
+      ],
+    };
+  }
+
+  // Draft memo / reminder for PKK
+  if (/\b(draf|draft|memo|pengingat|reminder|checklist)\b/i.test(q)) {
+    const pendingOrder = pkkOrders.find((o) => !o.locked);
+    return {
+      reply: t(
+        `**Draf Pengingat Pengesahan Klinik PKK:**\n\n> Yth. Tim Medis & Manajemen PT Ajinomoto Indonesia,\n> Mohon kesediaannya untuk meninjau & membubuhkan tanda tangan digital pada dokumen:\n> - **Request Obat PKK:** ${pendingOrder ? `${pendingOrder.documentNo} (${pendingOrder.rows.length} item)` : 'Seluruh request sudah lengkap TTD'}\n> - **Alert Urgent Klinik:** ${expiredMeds.length} item EXPIRED · ${nearExpiryMeds.length} item ED < 6 bulan · ${lowStockMeds.length} item stok kritis.\n>\n> Hormat kami,\n> **${currentUser?.name || 'Tim Klinik PKK'}**`,
+        `**Draft PKK Clinic Approval Reminder:**\n\n> Dear PKK Medical & Management Team,\n> Please review and digitally sign the pending PKK documents:\n> - **PKK Purchase Order:** ${pendingOrder ? `${pendingOrder.documentNo} (${pendingOrder.rows.length} items)` : 'All orders fully signed'}\n> - **Clinic Alerts:** ${expiredMeds.length} EXPIRED · ${nearExpiryMeds.length} < 6 mo · ${lowStockMeds.length} low stock.`
+      ),
+      followUpSuggestions: [
+        t('Siapa saja yang belum tanda tangan di Request Obat PKK?', 'Who has pending signatures on PKK Purchase Request?'),
+      ],
+    };
+  }
+
+  // 1. Expiry alerts
+  if (/\b(expired|ed|kedaluwarsa|kadaluarsa|kadaluwarsa|exp|bulan)\b/i.test(q)) {
+    const urgentAll = [...expiredMeds, ...nearExpiryMeds].slice(0, 12);
+    return {
+      reply:
+        urgentAll.length === 0
+          ? t(
+              'Semua obat & alat medis PKK saat ini memiliki masa kedaluwarsa aman (> 6 bulan).',
+              'All active PKK medicines currently have safe expiry dates (> 6 months).'
+            )
+          : t(
+              `**Monitoring Expiry Date Obat PKK (Referensi ${refPeriod}):**\n- **Sudah EXPIRED:** **${expiredMeds.length} item**\n- **Mendekati ED (< 6 Bulan):** **${nearExpiryMeds.length} item**\n\nDaftar prioritas penanganan:\n${urgentAll
+                .map(
+                  (x) =>
+                    `- \`${x.med.codeObat}\` **${x.med.namaObat}** — Stok: **${x.med.currentStock} ${x.med.uom}** · ED: **${x.med.expiredLabel || formatPkkExpiredLabel(x.med.expiredDate, lang)}** (${x.ev.labelId})`
+                )
+                .join('\n')}`,
+              `**PKK Expiry Surveillance (Ref ${refPeriod}):**\n- **EXPIRED:** **${expiredMeds.length} items**\n- **Expiring < 6 Mo:** **${nearExpiryMeds.length} items**\n\nPriority items:\n${urgentAll
+                .map(
+                  (x) =>
+                    `- \`${x.med.codeObat}\` **${x.med.namaObat}** — Stock: **${x.med.currentStock} ${x.med.uom}** · Exp: **${x.med.expiredLabel || formatPkkExpiredLabel(x.med.expiredDate, lang)}** (${x.ev.labelEn})`
+                )
+                .join('\n')}`
+            ),
+      visualData: urgentAll.length
+        ? {
+            title: t('Obat PKK Expired & Mendekati ED', 'Expired & Near-Expiry PKK Medicines'),
+            kind: 'TABLE',
+            items: urgentAll.slice(0, 8).map((x) => ({
+              label: x.med.namaObat,
+              value: x.med.currentStock,
+              secondary: `${x.med.expiredLabel || '-'} · ${lang === 'en' ? x.ev.labelEn : x.ev.labelId}`,
+            })),
+          }
+        : null,
+      followUpSuggestions: [
+        t('Tampilkan rekomendasi item yang perlu di-request', 'Show recommended items to request'),
+        t('Obat mana yang stoknya menipis atau habis?', 'Which medicines have low or empty stock?'),
+      ],
+    };
+  }
+
+  // 2. Recommendations & Purchase Requests
+  if (/\b(rekomendasi|request|pembelian|order|pesan|pengadaan)\b/i.test(q)) {
+    const unadded = recs.filter((r) => !r.alreadyInOrder);
+    return {
+      reply: t(
+        `**Rekomendasi Pengadaan & Status Request Obat PKK:**\n- **Dokumen Request Terbaru:** ${latestOrder ? `\`${latestOrder.documentNo}\` (${latestOrder.period}) — **${latestOrder.rows.length} item**, Status: **${latestOrder.status}**` : 'Belum ada'}\n- **Total Rekomendasi Sistem:** **${recs.length} item** (**${unadded.length} item belum masuk form**)\n\n${recs
+          .slice(0, 10)
+          .map(
+            (r) =>
+              `- **${r.namaBarang}** — Sisa: **${r.stokAkhir} ${r.satuan}** → Saran Request: **${r.suggestedQty} ${r.satuan}** (${r.alreadyInOrder ? 'Sudah di Form' : 'Belum di Form'})`
+          )
+          .join('\n')}`,
+        `**PKK Restock Recommendations & Purchase Orders:**\n- **Latest Order:** ${latestOrder ? `\`${latestOrder.documentNo}\` (${latestOrder.period}) — **${latestOrder.rows.length} items**, Status: **${latestOrder.status}**` : 'None'}\n- **Total Recommendations:** **${recs.length} items** (**${unadded.length} not yet in form**)\n\n${recs
+          .slice(0, 10)
+          .map(
+            (r) =>
+              `- **${r.namaBarang}** — Stock: **${r.stokAkhir} ${r.satuan}** → Suggested Qty: **${r.suggestedQty} ${r.satuan}**`
+          )
+          .join('\n')}`
+      ),
+      visualData: {
+        title: t('Prioritas Rekomendasi Order Obat PKK', 'PKK Order Recommendations'),
+        kind: 'TABLE',
+        items: recs.slice(0, 8).map((r) => ({
+          label: r.namaBarang,
+          value: r.suggestedQty,
+          secondary: `${t('Sisa', 'Stock')}: ${r.stokAkhir} ${r.satuan}`,
+        })),
+      },
+      followUpSuggestions: [
+        t('Cek status tanda tangan digital dokumen PKK', 'Check PKK digital signature status'),
+        t('Obat PKK apa saja yang sudah expired?', 'Which PKK medicines are expired?'),
+      ],
+    };
+  }
+
+  // 3. Signatures & Reports
+  if (/\b(ttd|tanda tangan|sign|laporan|report|approve|siapa)\b/i.test(q)) {
+    const orderPendingLines = pkkOrders
+      .filter((o) => !o.locked)
+      .map((o) => {
+        const grps = ensurePkkPurchaseSignatureGroups(o, store.users);
+        const pending = grps.flatMap((g) =>
+          g.slots.filter((s) => s.status === 'PENDING').map((s) => `${s.name} (${g.label.replace(/,$/, '')})`)
+        );
+        return `- \`${o.documentNo}\` (${o.period}): Menunggu ${pending.join(', ')}`;
+      });
+    const repPendingLines = pkkReports
+      .filter((r) => !r.locked)
+      .map((r) => {
+        const pending = r.signatureGroups.flatMap((g) =>
+          g.slots.filter((s) => s.status === 'PENDING').map((s) => s.name)
+        );
+        return `- \`${r.documentId}\` (${r.periodLabel}): Menunggu ${pending.join(', ')}`;
+      });
+
+    return {
+      reply: t(
+        `**Status Tanda Tangan Digital Klinik PKK:**\n\n**1. Request Pembelian Obat PKK:**\n${orderPendingLines.length > 0 ? orderPendingLines.join('\n') : '- Semua Request Obat PKK sudah lengkap TTD (3/3).'}\n\n**2. Laporan Bulanan Monitoring Obat PKK:**\n${repPendingLines.length > 0 ? repPendingLines.join('\n') : '- Semua laporan Obat PKK sudah FINAL.'}`,
+        `**PKK Digital Signature Queue:**\n\n**1. PKK Medicine Purchase Requests:**\n${orderPendingLines.length > 0 ? orderPendingLines.join('\n') : '- All orders fully signed (3/3).'}\n\n**2. Monthly PKK Monitoring Reports:**\n${repPendingLines.length > 0 ? repPendingLines.join('\n') : '- All PKK reports are FINAL.'}`
+      ),
+      followUpSuggestions: [
+        t('Buatkan pesan pengingat TTD untuk tim PKK', 'Draft a signature reminder for the PKK team'),
+      ],
+    };
+  }
+
+  // 4. Low stock lookup
+  if (/\b(kritis|habis|kosong|menipis|minimum|low)\b/i.test(q)) {
+    return {
+      reply:
+        lowStockMeds.length === 0
+          ? t('Tidak ada obat PKK di bawah stok minimum.', 'No PKK medicines below minimum stock.')
+          : t(
+              `**Daftar ${lowStockMeds.length} Obat PKK Stok Kritis / Habis:**\n\n${lowStockMeds
+                .slice(0, 12)
+                .map(
+                  (m) =>
+                    `- \`${m.codeObat}\` **${m.namaObat}** — Sisa: **${m.currentStock} ${m.uom}** (Min: ${m.minStock})`
+                )
+                .join('\n')}`,
+              `**${lowStockMeds.length} Critical / Empty PKK Medicines:**\n\n${lowStockMeds
+                .slice(0, 12)
+                .map(
+                  (m) =>
+                    `- \`${m.codeObat}\` **${m.namaObat}** — Stock: **${m.currentStock} ${m.uom}** (Min: ${m.minStock})`
+                )
+                .join('\n')}`
+            ),
+      visualData: {
+        title: t('Obat PKK Stok Menipis', 'Low Stock PKK Medicines'),
+        kind: 'TABLE',
+        items: lowStockMeds.slice(0, 8).map((m) => ({
+          label: m.namaObat,
+          value: m.currentStock,
+          secondary: `${m.codeObat} · Min: ${m.minStock} ${m.uom}`,
+        })),
+      },
+      followUpSuggestions: [
+        t('Tampilkan rekomendasi Request Obat PKK', 'Show PKK Purchase recommendations'),
+      ],
+    };
+  }
+
+  // 5. Usage / consumption analytics
+  if (/\b(pakai|pemakaian|p3k|departemen|klinik|terpakai|sering|transaksi|logbook)\b/i.test(q)) {
+    const usageMap = new Map<string, { name: string; uom: string; qty: number }>();
+    let pkk = 0;
+    let dept = 0;
+    let p3k = 0;
+    pkkTxs.forEach((tx) => {
+      if (tx.type === 'PAKAI_PKK') pkk += tx.qty;
+      else if (tx.type === 'PAKAI_DEPT') dept += tx.qty;
+      else if (tx.type === 'PAKAI_P3K') p3k += tx.qty;
+      if (tx.type === 'PAKAI_PKK' || tx.type === 'PAKAI_DEPT' || tx.type === 'PAKAI_P3K') {
+        const cur = usageMap.get(tx.codeObat) || { name: tx.namaObat, uom: tx.uom, qty: 0 };
+        cur.qty += tx.qty;
+        usageMap.set(tx.codeObat, cur);
+      }
+    });
+    const top = Array.from(usageMap.values()).sort((a, b) => b.qty - a.qty).slice(0, 8);
+    return {
+      reply: t(
+        `**Analitik Pemakaian Obat Klinik PKK (${pkkTxs.length} Logbook):**\n- **Klinik PKK:** ${pkk} unit\n- **Distribusi Departemen:** ${dept} unit\n- **Pengisian Kotak P3K:** ${p3k} unit\n\n**Top Pemakaian Terbanyak:**\n${top
+          .map((x, idx) => `${idx + 1}. **${x.name}** — **${x.qty} ${x.uom}**`)
+          .join('\n')}`,
+        `**PKK Medicine Usage Analytics (${pkkTxs.length} entries):**\n- **PKK Clinic:** ${pkk} units\n- **Dept Requests:** ${dept} units\n- **First-Aid Kits:** ${p3k} units\n\n**Top Consumed:**\n${top
+          .map((x, idx) => `${idx + 1}. **${x.name}** — **${x.qty} ${x.uom}**`)
+          .join('\n')}`
+      ),
+      visualData: {
+        title: t('Distribusi Pemakaian Obat PKK', 'PKK Usage Distribution'),
+        kind: 'BAR',
+        items: [
+          { label: 'Klinik PKK', value: pkk },
+          { label: 'Departemen', value: dept },
+          { label: 'Kotak P3K', value: p3k },
+        ],
+      },
+      followUpSuggestions: [
+        t('Obat apa saja yang mendekati expired?', 'Which medicines are nearing expiry?'),
+      ],
+    };
+  }
+
+  // 6. Specific medicine search
+  if (tokens.length > 0) {
+    const matched = activeMeds
+      .map((med) => ({
+        med,
+        score: scoreMatch(tokens, `${med.namaObat} ${med.codeObat} ${med.notes || ''} ${med.location || ''}`, q),
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6);
+
+    if (matched.length > 0) {
+      return {
+        reply: t(
+          `**Ditemukan ${matched.length} Obat / Alkes PKK:**\n\n${matched
+            .map(({ med }) => {
+              const ev = evaluatePkkExpiry(med.expiredDate, refPeriod);
+              return `- \`${med.codeObat}\` **${med.namaObat}** — Stok: **${med.currentStock} ${med.uom}** (Min: ${med.minStock}) · ED: **${med.expiredLabel || '-'}** (${ev.labelId})${med.notes ? ` · Catatan: ${med.notes}` : ''}`;
+            })
+            .join('\n')}`,
+          `**Found ${matched.length} PKK Medicine(s):**\n\n${matched
+            .map(({ med }) => {
+              const ev = evaluatePkkExpiry(med.expiredDate, refPeriod);
+              return `- \`${med.codeObat}\` **${med.namaObat}** — Stock: **${med.currentStock} ${med.uom}** (Min: ${med.minStock}) · Exp: **${med.expiredLabel || '-'}** (${ev.labelEn})`;
+            })
+            .join('\n')}`
+        ),
+        followUpSuggestions: [
+          t('Rekomendasi pemesanan obat PKK saat ini', 'Current PKK restock recommendations'),
+        ],
+      };
+    }
+  }
+
+  // 7. Default PKK Overview
+  return {
+    reply: t(
+      `**Ringkasan Klinik PKK — ${store.settings.factoryName}:**\n- **Katalog Obat & Alkes PKK:** **${activeMeds.length} item** (**${activeMeds.reduce((s, m) => s + m.currentStock, 0)} unit**)\n- **Alert Expiry Date:** **${expiredMeds.length} EXPIRED**, **${nearExpiryMeds.length} mendekati ED (< 6 bln)**\n- **Stok Kritis / Habis:** **${lowStockMeds.length} item** ≤ minimum\n- **Rekomendasi Order Obat:** **${recs.length} item** disarankan (${latestOrder ? `${latestOrder.documentNo}: ${latestOrder.rows.length} item di form` : 'siap dibuat'})\n- **Laporan Obat PKK & TTD:** **${pkkReports.filter((r) => r.locked).length}/${pkkReports.length} FINAL** · **${pkkOrders.filter((o) => o.locked).length}/${pkkOrders.length} Request 3/3 TTD**`,
+      `**PKK Clinic Live Summary — ${store.settings.factoryName}:**\n- **PKK Catalog:** **${activeMeds.length} items** (**${activeMeds.reduce((s, m) => s + m.currentStock, 0)} units**)\n- **Expiry Alerts:** **${expiredMeds.length} EXPIRED**, **${nearExpiryMeds.length} < 6 mo**\n- **Critical Stock:** **${lowStockMeds.length} items** ≤ minimum\n- **Order Recommendations:** **${recs.length} suggested**\n- **PKK Reports & Signatures:** **${pkkReports.filter((r) => r.locked).length}/${pkkReports.length} FINAL**`
+    ),
+    visualData: {
+      title: t('Indikator Kesehatan Klinik PKK', 'PKK Clinic Key Indicators'),
+      kind: 'BAR',
+      items: [
+        { label: t('Obat Aktif', 'Active'), value: activeMeds.length },
+        { label: t('Expired', 'Expired'), value: expiredMeds.length },
+        { label: t('< 6 Bln', '< 6 Mo'), value: nearExpiryMeds.length },
+        { label: t('Kritis', 'Low Stock'), value: lowStockMeds.length },
+        { label: t('Rekomendasi', 'Restock'), value: recs.length },
+      ],
+    },
+    followUpSuggestions: [
+      t('Obat PKK apa saja yang sudah expired atau < 6 bulan?', 'Which PKK medicines are expired or < 6 months?'),
+      t('Tampilkan rekomendasi item Request Obat PKK', 'Show PKK Medicine Request recommendations'),
+      t('Siapa saja yang belum tanda tangan di dokumen PKK?', 'Who has pending signatures on PKK documents?'),
+    ],
+  };
+}
+
 /**
  * Rich, deterministic, live-data Local HR Assistant Engine.
  * Used ONLY when server GEMINI_API_KEY is unconfigured or backend route is unavailable (static deploy).
@@ -463,8 +942,14 @@ export function runLocalHrAssistant(
   prompt: string,
   store: SupplyHubStore,
   lang: 'id' | 'en',
-  currentUser: User | null
+  currentUser: User | null,
+  scope?: AssistantScope
 ): LocalAssistantResponse {
+  const effectiveScope: AssistantScope =
+    scope || (isPkkOnlyUser(currentUser) ? 'PKK_ONLY' : 'ALL');
+  if (effectiveScope === 'PKK_ONLY') {
+    return runLocalPkkAssistant(prompt, store, lang, currentUser);
+  }
   const t = (id: string, en: string) => (lang === 'en' ? en : id);
   const q = normalizeText(prompt);
   const tokens = extractSearchTokens(prompt);

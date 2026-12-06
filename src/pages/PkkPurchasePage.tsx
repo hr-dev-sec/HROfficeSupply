@@ -12,11 +12,15 @@ import {
   FileText,
   FolderInput,
   History,
+  Lock,
   Paperclip,
+  PenTool,
   Pill,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -31,6 +35,7 @@ import {
   renderDocumentIcon,
 } from '../components/documents/DocumentModal';
 import { PkkPurchaseDocument } from '../components/pkk/PkkPurchaseDocument';
+import { SignatureModal } from '../components/signatures/SignatureModal';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
@@ -40,11 +45,17 @@ import type {
   PkkPurchaseRequest,
   PkkPurchaseStatus,
   PkkRecommendationReason,
+  SignatureGroup,
+  SignatureSlot,
   SystemDocument,
 } from '../types';
 import { buildPkkPurchaseArchiveMeta } from '../utils/autoArchivePdf';
 import { exportPkkPurchaseToExcel, exportPkkPurchaseToPdf } from '../utils/exportUtils';
 import { formatDateTimeIndo, formatPeriodLong, getNextPeriod } from '../utils/format';
+import {
+  ensurePkkPurchaseSignatureGroups,
+  isPkkOrderSlotReadyToSign,
+} from '../utils/pkkAccess';
 import { evaluatePkkExpiry } from '../utils/pkkExpiry';
 import {
   buildPkkOrderRecommendations,
@@ -89,7 +100,7 @@ const STATUS_BADGE: Record<PkkPurchaseStatus, string> = {
 };
 
 export const PkkPurchasePage: React.FC = () => {
-  const { user, canEditOperational } = useAuth();
+  const { user, canEditOperational, canOperatePkk, isSuperAdmin, verifyPassword } = useAuth();
   const { language, tr } = useLanguage();
   const {
     store,
@@ -101,6 +112,9 @@ export const PkkPurchasePage: React.FC = () => {
     syncPkkPurchaseStockFromMaster,
     applyPkkOrderRecommendations,
     validatePkkPurchaseOrder,
+    signPkkPurchaseSlot,
+    resetPkkPurchaseSignatures,
+    updateUserSavedSignature,
     archivePkkPurchaseToDocuments,
     deleteDocument,
   } = useSupplyHub();
@@ -186,9 +200,35 @@ export const PkkPurchasePage: React.FC = () => {
   const [validateStatus, setValidateStatus] = useState<PkkPurchaseStatus>('TERVALIDASI');
   const [validateNote, setValidateNote] = useState('');
 
-  // Documents modal
+  // Documents & signature modal
   const [uploadDocOpen, setUploadDocOpen] = useState(false);
   const [previewDoc, setPreviewDoc] = useState<SystemDocument | null>(null);
+  const [signModal, setSignModal] = useState<{
+    orderId: string;
+    groupId: string;
+    groupLabel: string;
+    slot: SignatureSlot;
+  } | null>(null);
+
+  const canModifyActiveOrder = Boolean(canOperatePkk && (!activeOrder?.locked || isSuperAdmin));
+
+  const activeSignatureGroups = useMemo(() => {
+    if (!activeOrder) return [];
+    return [...ensurePkkPurchaseSignatureGroups(activeOrder, store.users)].sort(
+      (a, b) => a.order - b.order
+    );
+  }, [activeOrder, store.users]);
+
+  const signatureSummary = useMemo(() => {
+    const slots = activeSignatureGroups.flatMap((g) => g.slots);
+    const signed = slots.filter((s) => s.status === 'SIGNED').length;
+    return { signed, total: slots.length };
+  }, [activeSignatureGroups]);
+
+  const canUserSignSlot = (_group: SignatureGroup, slot: SignatureSlot) => {
+    if (!user || !activeOrder || activeOrder.locked) return false;
+    return isSuperAdmin || slot.allowedUserId === user.id;
+  };
 
   const recommendations = useMemo(() => {
     if (!activeOrder) return [];
@@ -296,7 +336,7 @@ export const PkkPurchasePage: React.FC = () => {
   };
 
   const handleApplySingleRec = (rec: PkkOrderRecommendation) => {
-    if (!user || !canEditOperational || !activeOrder) return;
+    if (!user || !canModifyActiveOrder || !activeOrder) return;
     const qty = Math.max(1, Math.round(getRecQty(rec) || 1));
     const count = applyPkkOrderRecommendations(
       activeOrder.id,
@@ -327,7 +367,7 @@ export const PkkPurchasePage: React.FC = () => {
   };
 
   const handleApplyAllUnadded = () => {
-    if (!user || !canEditOperational || !activeOrder) return;
+    if (!user || !canModifyActiveOrder || !activeOrder) return;
     const targets = unaddedRecommendations;
     if (targets.length === 0) {
       toast(
@@ -417,7 +457,7 @@ export const PkkPurchasePage: React.FC = () => {
 
   const handleSaveRowModal = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !canEditOperational || !activeOrder) return;
+    if (!user || !canModifyActiveOrder || !activeOrder) return;
     const res = upsertPkkPurchaseRow(
       activeOrder.id,
       {
@@ -454,7 +494,7 @@ export const PkkPurchasePage: React.FC = () => {
     row: PkkPurchaseOrderRow,
     patch: Partial<Pick<PkkPurchaseOrderRow, 'stokAkhir' | 'requestQty' | 'keterangan'>>
   ) => {
-    if (!user || !canEditOperational || !activeOrder) return;
+    if (!user || !canModifyActiveOrder || !activeOrder) return;
     upsertPkkPurchaseRow(
       activeOrder.id,
       {
@@ -475,7 +515,7 @@ export const PkkPurchasePage: React.FC = () => {
 
   const handleCreatePeriod = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !canEditOperational) return;
+    if (!user || !canOperatePkk) return;
     if (!/^\d{4}-\d{2}$/.test(newPeriodForm.period)) {
       toast(
         tr('Format Periode Salah', 'Invalid Period Format'),
@@ -606,7 +646,7 @@ export const PkkPurchasePage: React.FC = () => {
 
   const handleSaveMeta = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !canEditOperational || !activeOrder) return;
+    if (!user || !canModifyActiveOrder || !activeOrder) return;
     updatePkkPurchaseMeta(activeOrder.id, metaForm, user);
     setMetaModalOpen(false);
     toast(
@@ -628,7 +668,7 @@ export const PkkPurchasePage: React.FC = () => {
 
   const handleSubmitValidation = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !canEditOperational || !activeOrder) return;
+    if (!user || !canOperatePkk || !activeOrder) return;
     const res = validatePkkPurchaseOrder(activeOrder.id, validateStatus, validateNote, user);
     if (!res.ok) {
       toast(
@@ -706,7 +746,7 @@ export const PkkPurchasePage: React.FC = () => {
             </select>
           </div>
 
-          {canEditOperational && (
+          {canOperatePkk && (
             <button
               type="button"
               onClick={() => {
@@ -745,35 +785,35 @@ export const PkkPurchasePage: React.FC = () => {
             {exportingPdf ? tr('Mencetak...', 'Printing...') : tr('PDF Resmi', 'Official PDF')}
           </button>
 
-          {canEditOperational && activeOrder && (
-            <>
-              <button
-                type="button"
-                onClick={handleOpenValidateModal}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-teal-700"
-              >
-                <ClipboardCheck className="h-3.5 w-3.5" />
-                {tr('Validasi Request', 'Validate Request')}
-              </button>
+          {canOperatePkk && activeOrder && (
+            <button
+              type="button"
+              onClick={handleOpenValidateModal}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-teal-700"
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" />
+              {tr('Validasi Request', 'Validate Request')}
+            </button>
+          )}
 
-              <button
-                type="button"
-                disabled={archivingDoc}
-                onClick={handleMoveToArchive}
-                title={tr(
-                  'Pindahkan salinan PDF resmi Request Obat PKK ke menu Document Archive (khusus Admin & Super Admin)',
-                  'Move official PKK Medicine Request PDF copy to Document Archive (Admin & Super Admin only)'
-                )}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-50"
-              >
-                <FolderInput className="h-3.5 w-3.5" />
-                {archivingDoc
-                  ? tr('Mengarsipkan...', 'Archiving...')
-                  : activeArchiveDoc
-                  ? tr('Perbarui Arsip PDF', 'Update PDF Archive')
-                  : tr('Pindahkan ke Arsip', 'Move to Archive')}
-              </button>
-            </>
+          {canEditOperational && activeOrder && (
+            <button
+              type="button"
+              disabled={archivingDoc}
+              onClick={handleMoveToArchive}
+              title={tr(
+                'Pindahkan salinan PDF resmi Request Obat PKK ke menu Document Archive (khusus Admin & Super Admin)',
+                'Move official PKK Medicine Request PDF copy to Document Archive (Admin & Super Admin only)'
+              )}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-50"
+            >
+              <FolderInput className="h-3.5 w-3.5" />
+              {archivingDoc
+                ? tr('Mengarsipkan...', 'Archiving...')
+                : activeArchiveDoc
+                ? tr('Perbarui Arsip PDF', 'Update PDF Archive')
+                : tr('Pindahkan ke Arsip', 'Move to Archive')}
+            </button>
           )}
         </div>
       </div>
@@ -883,7 +923,7 @@ export const PkkPurchasePage: React.FC = () => {
           </button>
         </div>
 
-        {canEditOperational && activeOrder && (
+        {canModifyActiveOrder && activeOrder && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -924,6 +964,175 @@ export const PkkPurchasePage: React.FC = () => {
       {/* TAB 1: FORM & SMART RECOMMENDATIONS */}
       {tab === 'FORM' && activeOrder && (
         <div className="space-y-6">
+          {/* 3-Stage Digital Signature Workflow Card */}
+          <div className="overflow-hidden rounded-xl border border-teal-200 bg-white shadow-xs dark:border-teal-900/60 dark:bg-neutral-900">
+            <div className="flex flex-col gap-3 border-b border-teal-100 bg-gradient-to-r from-teal-50/80 via-emerald-50/40 to-white px-5 py-3.5 dark:border-teal-900/50 dark:from-teal-950/30 dark:via-neutral-900 dark:to-neutral-900 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-600 text-white shadow-xs">
+                  <ShieldCheck className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
+                      {tr(
+                        'Alur Tanda Tangan Digital Request Obat PKK',
+                        'PKK Medicine Request Digital Signature Workflow'
+                      )}
+                    </h2>
+                    <span className="rounded-md bg-teal-100 px-2 py-0.5 text-[11px] font-bold text-teal-800 dark:bg-teal-900/60 dark:text-teal-200">
+                      {signatureSummary.signed}/{signatureSummary.total} {tr('TTD Lengkap', 'Signed')}
+                    </span>
+                    {activeOrder.locked && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200">
+                        <Lock className="h-3 w-3" />
+                        {tr('Terkunci Final', 'Final Locked')}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+                    {tr(
+                      'Pengesahan berurutan: 1) Paramedis / GL (Niswatul K.) → 2) Dokter Klinik (dr. Farah Shania) → 3) Dept. Manager (Mujibur Rokhman).',
+                      'Sequential approval: 1) Paramedic / GL (Niswatul K.) → 2) Clinic Doctor (dr. Farah Shania) → 3) Dept. Manager (Mujibur Rokhman).'
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {signatureSummary.signed > 0 &&
+                user &&
+                (isSuperAdmin || (!activeOrder.locked && canOperatePkk)) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = resetPkkPurchaseSignatures(
+                        activeOrder.id,
+                        tr(
+                          'Reset TTD digital dari form Request Obat PKK',
+                          'Digital signatures reset from PKK Medicine Request form'
+                        ),
+                        user
+                      );
+                      if (!res.ok) {
+                        toast(tr('Gagal Reset TTD', 'Reset Failed'), 'warning', res.error || '');
+                      } else {
+                        toast(
+                          tr('Tanda Tangan Direset', 'Signatures Reset'),
+                          'info',
+                          tr(
+                            'Slot TTD digital dikembalikan ke status menunggu.',
+                            'Digital signature slots returned to pending.'
+                          )
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    {tr('Reset TTD', 'Reset Signatures')}
+                  </button>
+                )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-3">
+              {activeSignatureGroups.map((grp, idx) => {
+                const slot = grp.slots[0];
+                if (!slot) return null;
+                const isSigned = slot.status === 'SIGNED';
+                const readyByOrder = isPkkOrderSlotReadyToSign(activeSignatureGroups, grp.stage);
+                const canSignNow = !isSigned && readyByOrder && canUserSignSlot(grp, slot);
+
+                return (
+                  <div
+                    key={grp.id}
+                    className={`flex flex-col justify-between rounded-xl border p-3.5 transition ${
+                      isSigned
+                        ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-900/60 dark:bg-emerald-950/20'
+                        : readyByOrder
+                        ? 'border-teal-200 bg-teal-50/30 dark:border-teal-900/60 dark:bg-teal-950/10'
+                        : 'border-neutral-200 bg-neutral-50/70 dark:border-neutral-800 dark:bg-neutral-800/40'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                          {tr('Tahap', 'Stage')} {idx + 1} · {grp.label.replace(/,$/, '')}
+                        </span>
+                        {isSigned ? (
+                          <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300">
+                            <CheckCircle2 className="h-3 w-3" />
+                            {tr('Sah', 'Signed')}
+                          </span>
+                        ) : readyByOrder ? (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
+                            {tr('Giliran TTD', 'Ready')}
+                          </span>
+                        ) : (
+                          <span className="rounded bg-neutral-200 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-600 dark:bg-neutral-700 dark:text-neutral-300">
+                            {tr('Antre', 'Queued')}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-2 flex h-14 items-center justify-center rounded-lg border border-dashed border-neutral-200 bg-white px-2 dark:border-neutral-700 dark:bg-neutral-900">
+                        {isSigned && slot.signatureImageUrl ? (
+                          <img
+                            src={slot.signatureImageUrl}
+                            alt={slot.name}
+                            className="max-h-12 max-w-[140px] object-contain"
+                          />
+                        ) : isSigned ? (
+                          <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            ✓ {tr('Tertandatangani Digital', 'Digitally Signed')}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] italic text-neutral-400">
+                            {readyByOrder
+                              ? tr('Siap ditandatangani', 'Ready for signature')
+                              : tr('Menunggu tahap sebelumnya', 'Waiting prior stage')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 flex items-end justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-bold text-neutral-900 dark:text-neutral-100">
+                          {slot.name}
+                        </div>
+                        <div className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">
+                          {slot.jabatan}
+                        </div>
+                        {slot.signedAt && (
+                          <div className="mt-0.5 text-[10px] text-emerald-700 dark:text-emerald-400">
+                            {formatDateTimeIndo(slot.signedAt, language)}
+                          </div>
+                        )}
+                      </div>
+
+                      {canSignNow && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSignModal({
+                              orderId: activeOrder.id,
+                              groupId: grp.id,
+                              groupLabel: grp.label,
+                              slot,
+                            })
+                          }
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-teal-700"
+                        >
+                          <PenTool className="h-3 w-3" />
+                          {tr('Tanda Tangani', 'Sign')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Smart Stock-Based Recommendation Panel */}
           <div className="overflow-hidden rounded-xl border border-amber-200 bg-white shadow-xs dark:border-amber-800/60 dark:bg-neutral-900">
             <div className="flex flex-col gap-3 border-b border-amber-100 bg-gradient-to-r from-amber-50 via-orange-50/60 to-white px-5 py-3.5 dark:border-amber-900/50 dark:from-amber-950/30 dark:via-neutral-900 dark:to-neutral-900 md:flex-row md:items-center md:justify-between">
@@ -958,7 +1167,7 @@ export const PkkPurchasePage: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {canEditOperational && unaddedRecommendations.length > 0 && (
+                {canModifyActiveOrder && unaddedRecommendations.length > 0 && (
                   <button
                     type="button"
                     onClick={handleApplyAllUnadded}
@@ -1093,7 +1302,7 @@ export const PkkPurchasePage: React.FC = () => {
                                 <input
                                   type="number"
                                   min={1}
-                                  disabled={!canEditOperational}
+                                  disabled={!canModifyActiveOrder}
                                   value={getRecQty(rec)}
                                   onChange={(e) =>
                                     setRecQtyDrafts((prev) => ({
@@ -1106,7 +1315,7 @@ export const PkkPurchasePage: React.FC = () => {
                               </label>
                             </div>
 
-                            {canEditOperational && (
+                            {canModifyActiveOrder && (
                               <button
                                 type="button"
                                 onClick={() => handleApplySingleRec(rec)}
@@ -1163,7 +1372,7 @@ export const PkkPurchasePage: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {canEditOperational && (
+                {canModifyActiveOrder && (
                   <button
                     type="button"
                     onClick={openAddRowModal}
@@ -1189,14 +1398,14 @@ export const PkkPurchasePage: React.FC = () => {
                     <th className="w-28 px-3 py-3 text-center">Request</th>
                     <th className="w-32 px-3 py-3 text-center">{tr('Total Estimasi Stok', 'Total Est. Stock')}</th>
                     <th className="min-w-[200px] px-3 py-3">{tr('Keterangan', 'Remarks')}</th>
-                    {canEditOperational && <th className="w-24 px-3 py-3 text-center">{tr('Aksi', 'Actions')}</th>}
+                    {canModifyActiveOrder && <th className="w-24 px-3 py-3 text-center">{tr('Aksi', 'Actions')}</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
                   {filteredRows.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={canEditOperational ? 8 : 7}
+                        colSpan={canModifyActiveOrder ? 8 : 7}
                         className="px-4 py-10 text-center text-xs text-neutral-500"
                       >
                         {tr(
@@ -1237,7 +1446,7 @@ export const PkkPurchasePage: React.FC = () => {
                             {row.satuan}
                           </td>
                           <td className="px-3 py-2.5 text-center">
-                            {canEditOperational ? (
+                            {canModifyActiveOrder ? (
                               <input
                                 type="number"
                                 min={0}
@@ -1254,7 +1463,7 @@ export const PkkPurchasePage: React.FC = () => {
                             )}
                           </td>
                           <td className="px-3 py-2.5 text-center">
-                            {canEditOperational ? (
+                            {canModifyActiveOrder ? (
                               <input
                                 type="number"
                                 min={0}
@@ -1278,7 +1487,7 @@ export const PkkPurchasePage: React.FC = () => {
                             </span>
                           </td>
                           <td className="px-3 py-2.5">
-                            {canEditOperational ? (
+                            {canModifyActiveOrder ? (
                               <input
                                 type="text"
                                 value={row.keterangan}
@@ -1291,7 +1500,7 @@ export const PkkPurchasePage: React.FC = () => {
                               <span>{row.keterangan}</span>
                             )}
                           </td>
-                          {canEditOperational && (
+                          {canModifyActiveOrder && (
                             <td className="px-3 py-2.5 text-center">
                               <div className="inline-flex items-center gap-1">
                                 <button
@@ -1345,7 +1554,7 @@ export const PkkPurchasePage: React.FC = () => {
                       <td className="px-3 py-3 text-center text-emerald-700 dark:text-emerald-300">
                         {stats.totalEstimasi}
                       </td>
-                      <td colSpan={canEditOperational ? 2 : 1} className="px-3 py-3 text-[11px] font-normal text-neutral-500">
+                      <td colSpan={canModifyActiveOrder ? 2 : 1} className="px-3 py-3 text-[11px] font-normal text-neutral-500">
                         {tr('Pejabat TTD:', 'Signatories:')} {activeOrder.approverName} · {activeOrder.doctorName} ·{' '}
                         {activeOrder.paramedicName}
                       </td>
@@ -1367,10 +1576,10 @@ export const PkkPurchasePage: React.FC = () => {
               <strong>{activeOrder.documentNo}</strong>{' '}
               {tr('beserta halaman', 'with')}{' '}
               <strong>{tr('Lampiran Fungsi Obat', 'Medicine Function Attachment')}</strong>{' '}
-              {tr('siap ekspor ke PDF / Excel.', 'ready to export to PDF / Excel.')}
+              {tr('siap TTD digital & ekspor ke PDF / Excel.', 'ready for digital signature & PDF / Excel export.')}
             </div>
             <div className="flex flex-wrap gap-2">
-              {canEditOperational && (
+              {canModifyActiveOrder && (
                 <button
                   type="button"
                   onClick={openMetaModal}
@@ -1391,7 +1600,19 @@ export const PkkPurchasePage: React.FC = () => {
             </div>
           </div>
           <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-neutral-100 p-4 dark:border-neutral-800 dark:bg-neutral-950">
-            <PkkPurchaseDocument order={activeOrder} settings={store.settings} />
+            <PkkPurchaseDocument
+              order={activeOrder}
+              settings={store.settings}
+              canSignSlot={canUserSignSlot}
+              onSignSlotClick={(group, slot) =>
+                setSignModal({
+                  orderId: activeOrder.id,
+                  groupId: group.id,
+                  groupLabel: group.label,
+                  slot,
+                })
+              }
+            />
           </div>
         </div>
       )}
@@ -1413,7 +1634,7 @@ export const PkkPurchasePage: React.FC = () => {
                   )}
                 </p>
               </div>
-              {canEditOperational && (
+              {canOperatePkk && (
                 <button
                   type="button"
                   onClick={() => setNewPeriodOpen(true)}
@@ -1475,7 +1696,7 @@ export const PkkPurchasePage: React.FC = () => {
                         >
                           {tr('Buka', 'Open')}
                         </button>
-                        {canEditOperational && (
+                        {canOperatePkk && (
                           <button
                             type="button"
                             onClick={() => {
@@ -1492,7 +1713,7 @@ export const PkkPurchasePage: React.FC = () => {
                             <Copy className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        {canEditOperational && orders.length > 1 && (
+                        {canOperatePkk && orders.length > 1 && (
                           <button
                             type="button"
                             onClick={() => {
@@ -1536,7 +1757,7 @@ export const PkkPurchasePage: React.FC = () => {
                   )}
                 </p>
               </div>
-              {canEditOperational && (
+              {canOperatePkk && (
                 <button
                   type="button"
                   onClick={() => setUploadDocOpen(true)}
@@ -2209,6 +2430,62 @@ export const PkkPurchasePage: React.FC = () => {
         defaultPeriod={activeOrder?.period || '2026-12'}
       />
       <DocumentPreviewModal doc={previewDoc} onClose={() => setPreviewDoc(null)} />
+
+      {/* Digital Signature Modal */}
+      {user && (() => {
+        const targetSigner = signModal
+          ? store.users.find((u) => u.id === signModal.slot.allowedUserId) ||
+            store.users.find(
+              (u) => u.name.trim().toLowerCase() === signModal.slot.name.trim().toLowerCase()
+            ) ||
+            null
+          : null;
+        return (
+          <SignatureModal
+            open={Boolean(signModal)}
+            onClose={() => setSignModal(null)}
+            slot={signModal?.slot || null}
+            groupLabel={signModal?.groupLabel || ''}
+            currentUser={user}
+            targetSigner={targetSigner}
+            verifyPassword={verifyPassword}
+            onConfirmSign={(dataUrl, saveToProfile, targetSignerId) => {
+              if (!signModal) return;
+              const saveUserId = targetSignerId || targetSigner?.id;
+              if (saveToProfile && saveUserId) {
+                updateUserSavedSignature(saveUserId, dataUrl, user);
+              }
+              const res = signPkkPurchaseSlot(
+                signModal.orderId,
+                signModal.groupId,
+                signModal.slot.id,
+                dataUrl,
+                user
+              );
+              if (!res.ok) {
+                toast(tr('Gagal menandatangani', 'Signing failed'), 'error', res.error);
+                return;
+              }
+              setSignModal(null);
+              if (res.becameFinal) {
+                toast(
+                  tr('Request Obat PKK Resmi Lengkap 3/3 TTD', 'PKK Request Fully Signed (3/3)'),
+                  'success',
+                  tr(
+                    'Seluruh kewenangan tanda tangan digital telah lengkap dan status diperbarui ke TERVALIDASI.',
+                    'All digital signature approvals are complete and status is updated to VALIDATED.'
+                  )
+                );
+              } else {
+                toast(
+                  tr('Tanda tangan digital berhasil dibubuhkan', 'Digital signature applied successfully'),
+                  'success'
+                );
+              }
+            }}
+          />
+        );
+      })()}
     </div>
   );
 };

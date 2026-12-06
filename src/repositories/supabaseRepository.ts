@@ -1,6 +1,7 @@
 import { buildSeedStore } from '../data/seedData';
 import { buildRollingForecastSeed } from '../data/forecastSeed';
 import { buildPkkOrderSeedData } from '../data/pkkOrderSeed';
+import { SEED_PKK_USERS } from '../data/pkkSeed';
 import {
   isSupabaseConfigured,
   supabase,
@@ -13,6 +14,7 @@ import {
   uploadDocumentDataUrlToStorage,
 } from '../services/mediaStorageService';
 import { formatPkkExpiredLabel } from '../utils/pkkExpiry';
+import { isPkkOnlyUser, normalizePkkPurchaseOrder } from '../utils/pkkAccess';
 import type {
   AppNotification,
   AuditLogEntry,
@@ -119,6 +121,35 @@ async function uploadReportSignaturesIfNeeded(report: MonthlyReport): Promise<Mo
   return changed ? { ...report, signatureGroups: nextGroups } : report;
 }
 
+async function uploadPkkPurchaseSignaturesIfNeeded(
+  order: PkkPurchaseRequest
+): Promise<PkkPurchaseRequest> {
+  if (!isSupabaseConfigured || !supabase || !Array.isArray(order.signatureGroups)) return order;
+  let changed = false;
+  const nextGroups = await Promise.all(
+    order.signatureGroups.map(async (g) => ({
+      ...g,
+      slots: await Promise.all(
+        g.slots.map(async (s) => {
+          if (s.signatureImageUrl && s.signatureImageUrl.startsWith('data:')) {
+            const uploaded = await uploadDataUrlToStorage(
+              s.signatureImageUrl,
+              'signatures',
+              `${order.id}-${s.id}`
+            );
+            if (uploaded !== s.signatureImageUrl) {
+              changed = true;
+              return { ...s, signatureImageUrl: uploaded };
+            }
+          }
+          return s;
+        })
+      ),
+    }))
+  );
+  return changed ? { ...order, signatureGroups: nextGroups } : order;
+}
+
 /**
  * Mengunggah otomatis foto/tanda tangan berbentuk DataURL (base64) ke Supabase Storage
  * sebelum disinkronkan ke tabel PostgreSQL agar database tetap ringan & terintegrasi penuh.
@@ -174,6 +205,9 @@ async function prepareStoreMediaForCloud(store: SupplyHubStore): Promise<SupplyH
   );
 
   const reports = await Promise.all(store.reports.map(uploadReportSignaturesIfNeeded));
+  const pkkPurchaseRequests = await Promise.all(
+    (store.pkkPurchaseRequests || []).map(uploadPkkPurchaseSignaturesIfNeeded)
+  );
 
   return {
     ...store,
@@ -182,6 +216,7 @@ async function prepareStoreMediaForCloud(store: SupplyHubStore): Promise<SupplyH
     inventories,
     documents,
     reports,
+    pkkPurchaseRequests,
   };
 }
 
@@ -224,19 +259,48 @@ const toUserRow = (u: User) => ({
   active: u.active,
 });
 
-const fromUserRow = (r: Record<string, unknown>): User => ({
-  id: String(r.id),
-  username: String(r.username),
-  email: String(r.email),
-  password: String(r.password_hash ?? ''),
-  name: String(r.name),
-  role: r.role as User['role'],
-  jabatan: String(r.jabatan ?? ''),
-  seksi: String(r.seksi ?? ''),
-  avatarInitials: String(r.avatar_initials ?? 'HR'),
-  savedSignatureDataUrl: r.saved_signature_url ? String(r.saved_signature_url) : undefined,
-  active: Boolean(r.active),
-});
+async function upsertUsersSafe(users: User[]) {
+  if (!supabase || users.length === 0) return;
+  try {
+    await upsertInBatches('app_users', users.map(toUserRow));
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('app_users_role_check') || msg.includes('check constraint')) {
+      const legacyUsers = users.map((u) =>
+        u.role === 'PKK_STAFF' ? { ...u, role: 'STAFF' as const } : u
+      );
+      await upsertInBatches('app_users', legacyUsers.map(toUserRow));
+      console.warn(
+        'Constraint app_users_role_check belum mendukung PKK_STAFF. Jalankan 06_migration_pkk_accounts_and_signatures.sql di Supabase.'
+      );
+    } else {
+      throw err;
+    }
+  }
+}
+
+const fromUserRow = (r: Record<string, unknown>): User => {
+  const base: User = {
+    id: String(r.id),
+    username: String(r.username),
+    email: String(r.email),
+    password: String(r.password_hash ?? ''),
+    name: String(r.name),
+    role: r.role as User['role'],
+    jabatan: String(r.jabatan ?? ''),
+    seksi: String(r.seksi ?? ''),
+    avatarInitials: String(r.avatar_initials ?? 'HR'),
+    savedSignatureDataUrl: r.saved_signature_url ? String(r.saved_signature_url) : undefined,
+    active: Boolean(r.active),
+  };
+  if (base.id === 'usr-siti-wulan' && base.name === 'Siti Wulan Resipertiwi') {
+    base.name = 'Siti Wulan Refsi Pertiwi';
+  }
+  if (isPkkOnlyUser(base) && base.role !== 'PKK_STAFF') {
+    base.role = 'PKK_STAFF';
+  }
+  return base;
+};
 
 const toItemRow = (i: SupplyItem) => ({
   id: i.id,
@@ -457,12 +521,21 @@ const toPkkPurchaseRow = (o: PkkPurchaseRequest) => ({
   paramedic_name: o.paramedicName,
   paramedic_title: o.paramedicTitle,
   rows: o.rows,
+  signature_groups: o.signatureGroups ?? [],
+  doc_hash: o.docHash ?? null,
+  locked: Boolean(o.locked),
   note: o.note,
   validated_at: o.validatedAt ?? null,
   validated_by_name: o.validatedByName ?? null,
   created_at: o.createdAt,
   updated_at: o.updatedAt,
 });
+
+const toPkkPurchaseRowLegacy = (o: PkkPurchaseRequest) => {
+  const full = toPkkPurchaseRow(o);
+  const { signature_groups: _sg, doc_hash: _dh, locked: _lk, ...rest } = full;
+  return rest;
+};
 
 const fromPkkPurchaseRow = (r: Record<string, unknown>): PkkPurchaseRequest => ({
   id: String(r.id),
@@ -476,8 +549,13 @@ const fromPkkPurchaseRow = (r: Record<string, unknown>): PkkPurchaseRequest => (
   doctorName: String(r.doctor_name ?? 'dr. Farah Shania'),
   doctorTitle: String(r.doctor_title ?? 'dr. Perusahaan'),
   paramedicName: String(r.paramedic_name ?? 'Niswatul K.'),
-  paramedicTitle: String(r.paramedic_title ?? 'Paramedis / GL Administration & Opr.'),
+  paramedicTitle: String(r.paramedic_title ?? 'Paramedis / GL Administration/Opr. & Paramedis'),
   rows: Array.isArray(r.rows) ? (r.rows as PkkPurchaseOrderRow[]) : [],
+  signatureGroups: Array.isArray(r.signature_groups)
+    ? (r.signature_groups as PkkPurchaseRequest['signatureGroups'])
+    : undefined,
+  docHash: r.doc_hash ? String(r.doc_hash) : undefined,
+  locked: typeof r.locked === 'boolean' ? r.locked : undefined,
   note: String(r.note ?? ''),
   validatedAt: r.validated_at ? String(r.validated_at) : undefined,
   validatedByName: r.validated_by_name ? String(r.validated_by_name) : undefined,
@@ -514,6 +592,15 @@ async function upsertPkkPurchaseSafe(
     return true;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    const isMissingSigCol =
+      msg.includes('signature_groups') || msg.includes('doc_hash') || msg.includes('locked');
+    if (isMissingSigCol && changedOrAll.length > 0) {
+      console.warn(
+        'Kolom TTD digital di pkk_purchase_requests belum dimigrasi. Jalankan 06_migration_pkk_accounts_and_signatures.sql.'
+      );
+      await upsertInBatches('pkk_purchase_requests', changedOrAll.map(toPkkPurchaseRowLegacy));
+      return true;
+    }
     const isMissingTable =
       msg.includes('does not exist') ||
       msg.includes('schema cache') ||
@@ -1239,20 +1326,28 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
         ? (pkkPoMirrorRow?.categories_office as PkkPurchaseRequest[])
         : [];
 
-      const hydratedPkkOrders: PkkPurchaseRequest[] =
+      const remoteUsers = (usersRes.data as Record<string, unknown>[]).map(fromUserRow);
+      const remoteUserIds = new Set(remoteUsers.map((u) => u.id));
+      const mergedUsers = [
+        ...remoteUsers,
+        ...SEED_PKK_USERS.filter((u) => !remoteUserIds.has(u.id)),
+      ];
+
+      const hydratedPkkOrders: PkkPurchaseRequest[] = (
         !pkkPoRes.error && Array.isArray(pkkPoRes.data) && pkkPoRes.data.length > 0
           ? (pkkPoRes.data as Record<string, unknown>[]).map(fromPkkPurchaseRow)
           : mirrorOrders.length > 0
           ? mirrorOrders
           : localCached.pkkPurchaseRequests && localCached.pkkPurchaseRequests.length > 0
           ? localCached.pkkPurchaseRequests
-          : buildPkkOrderSeedData();
+          : buildPkkOrderSeedData()
+      ).map((order) => normalizePkkPurchaseOrder(order, mergedUsers));
 
       // Jika tabel pkk_purchase_requests sudah dimigrasi namun masih kosong (0 baris),
       // otomatis backfill data request lokal / cadangan mirror ke tabel utama & bersihkan baris mirror sementara.
       if (!pkkPoRes.error && Array.isArray(pkkPoRes.data) && pkkPoRes.data.length === 0 && hydratedPkkOrders.length > 0) {
         try {
-          await upsertInBatches('pkk_purchase_requests', hydratedPkkOrders.map(toPkkPurchaseRow));
+          await upsertPkkPurchaseSafe(hydratedPkkOrders, hydratedPkkOrders);
           if (pkkPoMirrorRow) {
             await supabase.from('master_data_config').delete().eq('id', 'pkk_purchase_requests');
           }
@@ -1268,7 +1363,7 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
       }
 
       const hydrated: SupplyHubStore = {
-        users: (usersRes.data as Record<string, unknown>[]).map(fromUserRow),
+        users: mergedUsers,
         employees: hydratedEmployees,
         items: ((itemsRes.data || []) as Record<string, unknown>[]).map(fromItemRow),
         transactions: ((txRes.data || []) as Record<string, unknown>[]).map(fromTxRow),
@@ -1389,7 +1484,7 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
       await upsertInBatches('master_data_config', masterDataRows);
 
       // 2. Users & Templates (referenced by FK)
-      await upsertInBatches('app_users', store.users.map(toUserRow));
+      await upsertUsersSafe(store.users);
       await upsertTemplatesSafe(store.templates);
 
       // 3. Master Items & Transactions
@@ -1570,7 +1665,7 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
               return u;
             })
         );
-        await upsertInBatches('app_users', changedUsers.map(toUserRow));
+        await upsertUsersSafe(changedUsers);
       }
 
       if (prev.templates !== next.templates) {
@@ -1637,7 +1732,11 @@ export class SupabaseSupplyHubRepository implements ISupplyHubRepository {
         const nextList = next.pkkPurchaseRequests || [];
         const prevMap = new Map(prevList.map((o) => [o.id, o]));
         const nextIds = new Set(nextList.map((o) => o.id));
-        const changed = nextList.filter((o) => prevMap.get(o.id) !== o);
+        const changed = await Promise.all(
+          nextList
+            .filter((o) => prevMap.get(o.id) !== o)
+            .map(uploadPkkPurchaseSignaturesIfNeeded)
+        );
         const deletedIds = prevList.filter((o) => !nextIds.has(o.id)).map((o) => o.id);
         await upsertPkkPurchaseSafe(changed, nextList);
         await deletePkkPurchaseIdsSafe(deletedIds, nextList);

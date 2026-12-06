@@ -1,14 +1,31 @@
 import React from 'react';
+import { CheckCircle2, Lock, PenTool, ShieldCheck } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
-import type { CompanySettings, PkkPurchaseRequest } from '../../types';
+import type {
+  CompanySettings,
+  PkkPurchaseRequest,
+  SignatureGroup,
+  SignatureSlot,
+} from '../../types';
 import { formatDateTimeIndo, formatPeriodLong } from '../../utils/format';
+import {
+  ensurePkkPurchaseSignatureGroups,
+  isPkkOrderSlotReadyToSign,
+} from '../../utils/pkkAccess';
 
 interface PkkPurchaseDocumentProps {
   order: PkkPurchaseRequest;
   settings: CompanySettings;
+  onSignSlotClick?: (group: SignatureGroup, slot: SignatureSlot) => void;
+  canSignSlot?: (group: SignatureGroup, slot: SignatureSlot) => boolean;
 }
 
-export const PkkPurchaseDocument: React.FC<PkkPurchaseDocumentProps> = ({ order, settings }) => {
+export const PkkPurchaseDocument: React.FC<PkkPurchaseDocumentProps> = ({
+  order,
+  settings,
+  onSignSlotClick,
+  canSignSlot,
+}) => {
   const { language, tr } = useLanguage();
   const sortedRows = [...order.rows].sort((a, b) => a.no - b.no);
   const periodTitle = formatPeriodLong(order.period, language).toUpperCase();
@@ -25,6 +42,71 @@ export const PkkPurchaseDocument: React.FC<PkkPurchaseDocumentProps> = ({ order,
     0
   );
   const lampiranItems = sortedRows.filter((r) => Boolean(r.lampiranFungsi?.trim()));
+
+  const sigGroups = ensurePkkPurchaseSignatureGroups(order);
+  const approverGroup = sigGroups.find((g) => g.stage === 'MENGETAHUI');
+  const doctorGroup = sigGroups.find((g) => g.stage === 'DICHECK');
+  const paramedicGroup = sigGroups.find((g) => g.stage === 'DILAPORKAN');
+
+  const renderSignatureCell = (
+    group: SignatureGroup | undefined,
+    fallbackName: string,
+    fallbackTitle: string
+  ) => {
+    const slot = group?.slots[0];
+    const displayName = slot?.name || fallbackName;
+    const displayTitle = slot?.jabatan || fallbackTitle;
+    const isSigned = slot?.status === 'SIGNED';
+    const readyByOrder = group ? isPkkOrderSlotReadyToSign(sigGroups, group.stage) : false;
+    const userCanSign =
+      !order.locked &&
+      Boolean(group && slot && onSignSlotClick) &&
+      readyByOrder &&
+      (canSignSlot ? canSignSlot(group!, slot!) : true);
+
+    return (
+      <div className="flex flex-col items-center">
+        <div className="flex h-16 w-full items-center justify-center">
+          {isSigned && slot?.signatureImageUrl ? (
+            <img
+              src={slot.signatureImageUrl}
+              alt={displayName}
+              className="max-h-14 max-w-[140px] object-contain"
+            />
+          ) : isSigned ? (
+            <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-sans text-[10px] font-semibold text-emerald-700">
+              <CheckCircle2 className="h-3 w-3" />
+              {tr('Tertandatangani', 'Signed')}
+            </span>
+          ) : userCanSign && group && slot && onSignSlotClick ? (
+            <button
+              type="button"
+              onClick={() => onSignSlotClick(group, slot)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1.5 font-sans text-[11px] font-semibold text-teal-800 shadow-2xs transition hover:bg-teal-100 print:hidden"
+            >
+              <PenTool className="h-3 w-3" />
+              {tr('Tanda Tangani', 'Sign Now')}
+            </button>
+          ) : (
+            <span className="font-sans text-[10px] italic text-neutral-400">
+              {readyByOrder
+                ? tr('Menunggu tanda tangan...', 'Awaiting signature...')
+                : tr('Menunggu tahap sebelumnya', 'Waiting prior stage')}
+            </span>
+          )}
+        </div>
+        <p className="font-bold underline decoration-neutral-800 underline-offset-2">
+          {displayName}
+        </p>
+        <p className="mt-0.5 text-neutral-800">{displayTitle}</p>
+        {isSigned && slot?.signedAt && (
+          <p className="mt-0.5 font-sans text-[9.5px] font-medium text-emerald-700">
+            ✓ {formatDateTimeIndo(slot.signedAt, language)}
+          </p>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -60,10 +142,18 @@ export const PkkPurchaseDocument: React.FC<PkkPurchaseDocumentProps> = ({ order,
             </p>
           </div>
 
-          <div className="w-36 shrink-0 text-right font-sans text-[10px] text-neutral-600">
+          <div className="w-40 shrink-0 text-right font-sans text-[10px] text-neutral-600">
             <div className="font-semibold text-neutral-800">{order.documentNo}</div>
-            <div className="mt-0.5 inline-block rounded border border-neutral-300 bg-neutral-50 px-1.5 py-0.5 text-[9.5px] font-bold uppercase text-neutral-700">
-              {statusLabel}
+            <div className="mt-0.5 flex flex-wrap justify-end gap-1">
+              <span className="inline-block rounded border border-neutral-300 bg-neutral-50 px-1.5 py-0.5 text-[9.5px] font-bold uppercase text-neutral-700">
+                {statusLabel}
+              </span>
+              {order.locked && (
+                <span className="inline-flex items-center gap-0.5 rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-700">
+                  <Lock className="h-2.5 w-2.5" />
+                  3/3 TTD
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -159,23 +249,21 @@ export const PkkPurchaseDocument: React.FC<PkkPurchaseDocumentProps> = ({ order,
                         order.validatedAt || order.updatedAt,
                         language
                       )})`
-                    : tr('Draft / Siap Validasi', 'Draft / Ready to Validate')}
+                    : tr('Draft / Menunggu TTD Digital', 'Draft / Awaiting Digital Signatures')}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
 
-        {/* Blok Tanda Tangan Resmi */}
+        {/* Blok Tanda Tangan Resmi + Digital Signature Preview */}
         <div className="mt-7 grid grid-cols-12 items-start gap-4 text-[12px]">
           <div className="col-span-4 text-center">
             <div className="h-5" />
             <p className="font-normal text-neutral-900">{tr('Menyetujui', 'Approved By')}</p>
-            <div className="h-16" />
-            <p className="font-bold underline decoration-neutral-800 underline-offset-2">
-              {order.approverName}
-            </p>
-            <p className="mt-0.5 text-neutral-800">{order.approverTitle}</p>
+            <div className="mt-1">
+              {renderSignatureCell(approverGroup, order.approverName, order.approverTitle)}
+            </div>
           </div>
 
           <div className="col-span-2" />
@@ -183,27 +271,32 @@ export const PkkPurchaseDocument: React.FC<PkkPurchaseDocumentProps> = ({ order,
           <div className="col-span-6 text-center">
             <p className="text-neutral-900">{order.placeDateText}</p>
             <p className="font-normal text-neutral-900">{tr('Mengetahui', 'Acknowledged By')}</p>
-            <div className="mt-2 grid grid-cols-2 gap-4">
+            <div className="mt-1 grid grid-cols-2 gap-4">
               <div>
-                <div className="h-14" />
-                <p className="font-bold underline decoration-neutral-800 underline-offset-2">
-                  {order.doctorName}
-                </p>
-                <p className="mt-0.5 text-neutral-800">{order.doctorTitle}</p>
+                {renderSignatureCell(doctorGroup, order.doctorName, order.doctorTitle)}
               </div>
               <div>
-                <div className="h-14" />
-                <p className="font-bold underline decoration-neutral-800 underline-offset-2">
-                  {order.paramedicName}
-                </p>
-                <p className="mt-0.5 text-neutral-800">{order.paramedicTitle}</p>
+                {renderSignatureCell(paramedicGroup, order.paramedicName, order.paramedicTitle)}
               </div>
             </div>
           </div>
         </div>
 
+        {order.docHash && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-neutral-200 bg-neutral-50 px-3 py-1.5 font-sans text-[10px] text-neutral-600">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+              {tr('Verifikasi Dokumen Digital:', 'Digital Document Verification:')} {order.docHash}
+            </span>
+            <span>
+              {sigGroups.filter((g) => g.slots.every((s) => s.status === 'SIGNED')).length}/
+              {sigGroups.length} {tr('Tanda Tangan Selesai', 'Signatures Completed')}
+            </span>
+          </div>
+        )}
+
         {/* Lampiran Fungsi Klinis Obat / Alkes */}
-        <div className="mt-8 border-t border-neutral-300 pt-4 text-[12px]">
+        <div className="mt-6 border-t border-neutral-300 pt-4 text-[12px]">
           <p className="font-bold text-neutral-900">{tr('Lampiran :', 'Attachment :')}</p>
           {lampiranItems.length === 0 ? (
             <p className="mt-1 font-sans text-xs italic text-neutral-500">

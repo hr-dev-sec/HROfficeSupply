@@ -23,6 +23,7 @@ import {
   Menu,
   Minimize2,
   Package,
+  Pill,
   Presentation,
   RotateCcw,
   Search,
@@ -37,7 +38,13 @@ import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
 import type { UserRole } from '../../types';
 import { formatDateTimeIndo, getRoleLabel, getStageLabel } from '../../utils/format';
+import {
+  canAccessPathForUser,
+  ensurePkkPurchaseSignatureGroups,
+  isPkkOrderSlotReadyToSign,
+} from '../../utils/pkkAccess';
 import { evaluatePkkExpiry } from '../../utils/pkkExpiry';
+import { buildPkkOrderRecommendations } from '../../utils/pkkOrderRecommendation';
 import { AppearanceControls } from '../common/AppearanceControls';
 import { AjiuLogoBadge, HseLogoBadge } from '../common/BrandEmblems';
 
@@ -53,13 +60,89 @@ interface NavEntry {
   subtitleEn: string;
   icon: React.FC<{ className?: string }>;
   roles?: UserRole[];
-  badgeKey?: 'requests' | 'signatures' | 'pkk';
+  badgeKey?: 'requests' | 'signatures' | 'pkk' | 'pkkOrders';
 }
 
 const NAV_GROUPS: { key: NavGroupKey; label: string; labelEn: string }[] = [
   { key: 'executive', label: 'Ikhtisar & Eksekutif', labelEn: 'Overview & Executive' },
   { key: 'operations', label: 'Operasional & Logistik', labelEn: 'Operations & Logistics' },
   { key: 'governance', label: 'Tata Kelola & Sistem', labelEn: 'Governance & System' },
+];
+
+const PKK_NAV_ITEMS: NavEntry[] = [
+  {
+    to: '/app/dashboard',
+    matchPaths: ['/app/dashboard'],
+    group: 'executive',
+    label: 'Dashboard',
+    labelEn: 'Dashboard',
+    subtitle: 'Ringkasan · KPI · Grafik PKK',
+    subtitleEn: 'Overview · PKK KPI · Charts',
+    icon: LayoutDashboard,
+  },
+  {
+    to: '/app/executive-briefing',
+    matchPaths: ['/app/executive-briefing'],
+    group: 'executive',
+    label: 'Report to Management',
+    labelEn: 'Report to Management',
+    subtitle: 'Briefing · Analitik PKK',
+    subtitleEn: 'Briefing · PKK Analytics',
+    icon: Presentation,
+  },
+  {
+    to: '/app/pkk-medicines',
+    matchPaths: ['/app/pkk-medicines'],
+    group: 'operations',
+    label: 'Monitoring Obat PKK',
+    labelEn: 'PKK Medicines',
+    subtitle: 'Stok · Kedaluwarsa · Pemakaian',
+    subtitleEn: 'Stock · Expiry · Clinic Usage',
+    icon: Pill,
+    badgeKey: 'pkk',
+  },
+  {
+    to: '/app/pkk-orders',
+    matchPaths: ['/app/pkk-orders'],
+    group: 'operations',
+    label: 'Request Obat PKK',
+    labelEn: 'PKK Medicine Orders',
+    subtitle: 'Order Obat · Rekomendasi · TTD',
+    subtitleEn: 'Order Form · Smart Rec · Sign',
+    icon: ClipboardList,
+    badgeKey: 'pkkOrders',
+  },
+  {
+    to: '/app/reports',
+    matchPaths: ['/app/reports', '/app/signatures'],
+    group: 'governance',
+    label: 'Laporan & TTD PKK',
+    labelEn: 'PKK Reports & Sign',
+    subtitle: 'Laporan Obat PKK · TTD Digital',
+    subtitleEn: 'PKK Report · Digital Sign',
+    icon: FileSpreadsheet,
+    badgeKey: 'signatures',
+  },
+  {
+    to: '/app/assistant',
+    matchPaths: ['/app/assistant'],
+    group: 'governance',
+    label: 'HR Assistant',
+    labelEn: 'HR Assistant',
+    subtitle: 'Panduan · Bantuan Pintar PKK',
+    subtitleEn: 'Guide · Smart PKK Support',
+    icon: Bot,
+  },
+  {
+    to: '/app/settings',
+    matchPaths: ['/app/settings'],
+    group: 'governance',
+    label: 'Pengaturan',
+    labelEn: 'Settings',
+    subtitle: 'Profil · TTD · Tema · Bahasa',
+    subtitleEn: 'Profile · Signature · Theme',
+    icon: Settings,
+  },
 ];
 
 const NAV_ITEMS: NavEntry[] = [
@@ -168,6 +251,7 @@ export const AppShell: React.FC = () => {
   const {
     user,
     isSuperAdmin,
+    isPkkOnly,
     canEditOperational,
     logout,
     isTimeoutWarningOpen,
@@ -285,12 +369,16 @@ export const AppShell: React.FC = () => {
     };
   }, []);
 
-  // Redirect if not logged in
+  // Redirect if not logged in, or if route is restricted for PKK-only account
   useEffect(() => {
     if (!user) {
       navigate('/login', { replace: true });
+      return;
     }
-  }, [user, navigate]);
+    if (!canAccessPathForUser(user, location.pathname)) {
+      navigate('/app/dashboard', { replace: true });
+    }
+  }, [location.pathname, navigate, user]);
 
   // Ctrl+K global shortcut & Escape handler
   useEffect(() => {
@@ -317,43 +405,65 @@ export const AppShell: React.FC = () => {
 
   const visibleNav = useMemo(() => {
     if (!user) return [];
+    if (isPkkOnly) return PKK_NAV_ITEMS;
     return NAV_ITEMS.filter((item) => !item.roles || item.roles.includes(user.role));
-  }, [user]);
+  }, [isPkkOnly, user]);
 
   const userNotifications = useMemo(() => {
     if (!user) return [];
-    return store.notifications.filter(
-      (n) =>
+    const pkkReportIds = new Set(
+      store.reports.filter((r) => r.jenis === 'OBAT_PKK').map((r) => r.id)
+    );
+    return store.notifications.filter((n) => {
+      const targeted =
         (!n.targetUserId && !n.targetRoles) ||
         n.targetUserId === user.id ||
-        (n.targetRoles && n.targetRoles.includes(user.role))
-    );
-  }, [store.notifications, user]);
+        (n.targetRoles && n.targetRoles.includes(user.role));
+      if (!targeted) return false;
+      if (!isPkkOnly) return true;
+      const baseLink = (n.linkTo || '/app/dashboard').split('?')[0];
+      if (!canAccessPathForUser(user, baseLink)) return false;
+      if (baseLink.startsWith('/app/reports')) {
+        const text = `${n.title} ${n.message} ${n.linkTo}`.toLowerCase();
+        const matchesPkkId = Array.from(pkkReportIds).some((rid) => n.linkTo.includes(rid));
+        return matchesPkkId || text.includes('pkk');
+      }
+      return true;
+    });
+  }, [isPkkOnly, store.notifications, store.reports, user]);
 
   const unreadCount = userNotifications.filter((n) => !n.read).length;
 
   const globalResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const activePkk = (store.pkkMedicines || []).filter((m) => !m.archived);
+    const scopedReports = isPkkOnly
+      ? store.reports.filter((r) => r.jenis === 'OBAT_PKK')
+      : store.reports;
+    const pkkOrdersAll = store.pkkPurchaseRequests || [];
+
     if (!q) {
       return {
-        items: store.items.filter((i) => !i.archived).slice(0, 4),
-        pkkMedicines: activePkk.slice(0, 3),
-        reports: store.reports.slice(0, 3),
-        inventories: store.inventories.slice(0, 3),
+        items: isPkkOnly ? [] : store.items.filter((i) => !i.archived).slice(0, 4),
+        pkkMedicines: activePkk.slice(0, 4),
+        pkkOrders: pkkOrdersAll.slice(0, 3),
+        reports: scopedReports.slice(0, 3),
+        inventories: isPkkOnly ? [] : store.inventories.slice(0, 3),
       };
     }
     return {
-      items: store.items
-        .filter(
-          (i) =>
-            !i.archived &&
-            (i.itemName.toLowerCase().includes(q) ||
-              i.codeItem.toLowerCase().includes(q) ||
-              i.kategori.toLowerCase().includes(q) ||
-              i.location.toLowerCase().includes(q))
-        )
-        .slice(0, 6),
+      items: isPkkOnly
+        ? []
+        : store.items
+            .filter(
+              (i) =>
+                !i.archived &&
+                (i.itemName.toLowerCase().includes(q) ||
+                  i.codeItem.toLowerCase().includes(q) ||
+                  i.kategori.toLowerCase().includes(q) ||
+                  i.location.toLowerCase().includes(q))
+            )
+            .slice(0, 6),
       pkkMedicines: activePkk
         .filter(
           (m) =>
@@ -362,7 +472,16 @@ export const AppShell: React.FC = () => {
             (m.expiredLabel || '').toLowerCase().includes(q)
         )
         .slice(0, 5),
-      reports: store.reports
+      pkkOrders: pkkOrdersAll
+        .filter(
+          (o) =>
+            o.documentNo.toLowerCase().includes(q) ||
+            o.periodLabel.toLowerCase().includes(q) ||
+            o.period.toLowerCase().includes(q) ||
+            o.approverName.toLowerCase().includes(q)
+        )
+        .slice(0, 4),
+      reports: scopedReports
         .filter(
           (r) =>
             r.title.toLowerCase().includes(q) ||
@@ -370,26 +489,55 @@ export const AppShell: React.FC = () => {
             r.periodLabel.toLowerCase().includes(q)
         )
         .slice(0, 4),
-      inventories: store.inventories
-        .filter(
-          (inv) =>
-            inv.itemName.toLowerCase().includes(q) ||
-            inv.partId.toLowerCase().includes(q)
-        )
-        .slice(0, 4),
+      inventories: isPkkOnly
+        ? []
+        : store.inventories
+            .filter(
+              (inv) =>
+                inv.itemName.toLowerCase().includes(q) ||
+                inv.partId.toLowerCase().includes(q)
+            )
+            .slice(0, 4),
     };
-  }, [searchQuery, store.inventories, store.items, store.pkkMedicines, store.reports]);
+  }, [
+    isPkkOnly,
+    searchQuery,
+    store.inventories,
+    store.items,
+    store.pkkMedicines,
+    store.pkkPurchaseRequests,
+    store.reports,
+  ]);
 
   const navBadges = useMemo(() => {
-    const requests = (store.itemRequests || []).filter((r) => r.status === 'MENUNGGU').length;
+    const requests = isPkkOnly
+      ? 0
+      : (store.itemRequests || []).filter((r) => r.status === 'MENUNGGU').length;
     const pkk = (store.pkkMedicines || []).filter((m) => {
       if (m.archived || !m.expiredDate) return false;
       const ev = evaluatePkkExpiry(m.expiredDate);
       return ev.level === 'EXPIRED' || ev.level === 'CRITICAL_3M' || ev.level === 'WARNING_6M';
     }).length;
+    const latestOrder = [...(store.pkkPurchaseRequests || [])].sort((a, b) =>
+      b.period.localeCompare(a.period)
+    )[0];
+    const pkkOrders = buildPkkOrderRecommendations(
+      store.pkkMedicines || [],
+      store.pkkTransactions || [],
+      latestOrder?.rows || [],
+      latestOrder?.period
+    ).filter(
+      (r) =>
+        !r.alreadyInOrder &&
+        (r.reason === 'ZERO_STOCK' || r.reason === 'EXPIRY_REPLACEMENT' || r.reason === 'LOW_STOCK')
+    ).length;
+
     let signatures = 0;
     if (user) {
-      store.reports
+      const scopedReports = isPkkOnly
+        ? store.reports.filter((r) => r.jenis === 'OBAT_PKK')
+        : store.reports;
+      scopedReports
         .filter((r) => !r.locked)
         .forEach((rep) => {
           const dilGroup = rep.signatureGroups.find((g) => g.stage === 'DILAPORKAN');
@@ -409,17 +557,49 @@ export const AppShell: React.FC = () => {
             });
           });
         });
+
+      (store.pkkPurchaseRequests || [])
+        .filter((o) => !o.locked)
+        .forEach((order) => {
+          const groups = ensurePkkPurchaseSignatureGroups(order, store.users);
+          groups.forEach((g) => {
+            if (!isPkkOrderSlotReadyToSign(groups, g.stage)) return;
+            g.slots.forEach((s) => {
+              if (s.status === 'PENDING' && (isSuperAdmin || s.allowedUserId === user.id)) {
+                signatures += 1;
+              }
+            });
+          });
+        });
     }
-    return { requests, signatures, pkk };
-  }, [isSuperAdmin, store.itemRequests, store.pkkMedicines, store.reports, user]);
+    return { requests, signatures, pkk, pkkOrders };
+  }, [
+    isPkkOnly,
+    isSuperAdmin,
+    store.itemRequests,
+    store.pkkMedicines,
+    store.pkkPurchaseRequests,
+    store.pkkTransactions,
+    store.reports,
+    store.users,
+    user,
+  ]);
 
   const sidebarSummary = useMemo(
     () => ({
       activeItems: store.items.filter((i) => !i.archived).length,
       activePkk: (store.pkkMedicines || []).filter((m) => !m.archived).length,
       assets: store.inventories.length,
+      pkkOrders: (store.pkkPurchaseRequests || []).length,
+      pkkReports: store.reports.filter((r) => r.jenis === 'OBAT_PKK').length,
     }),
-    [store.inventories.length, store.items, store.pkkMedicines]
+    [
+      store.inventories.length,
+      store.items,
+      store.pkkMedicines,
+      store.pkkPurchaseRequests,
+      store.reports,
+    ]
   );
 
   const groupedVisibleNav = useMemo(
@@ -438,7 +618,7 @@ export const AppShell: React.FC = () => {
       (p) => location.pathname === p || location.pathname.startsWith(`${p}/`)
     );
 
-  const activeNav = NAV_ITEMS.find(isNavItemActive);
+  const activeNav = visibleNav.find(isNavItemActive);
 
   const handleResetDemo = () => {
     resetDemoData(user);
@@ -592,7 +772,7 @@ export const AppShell: React.FC = () => {
                   HR SupplyHub
                 </div>
                 <div className="text-[10.5px] text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
-                  HR Dept · Mojokerto Factory
+                  {isPkkOnly ? 'Klinik PKK · HR Dept' : 'HR Dept · Mojokerto Factory'}
                 </div>
               </div>
             )}
@@ -619,7 +799,67 @@ export const AppShell: React.FC = () => {
         </div>
 
         {/* Live Workspace Quick-Jump Summary Strip */}
-        {(!collapsed || isFullscreenMode) && visibleNav.some((n) => n.to === '/app/items') && (
+        {(!collapsed || isFullscreenMode) && isPkkOnly && (
+          <div className="relative px-3 pt-3 pb-1 shrink-0">
+            <div
+              className="grid grid-cols-3 divide-x divide-neutral-200/75 dark:divide-neutral-800/80 rounded-xl border border-neutral-200/80 dark:border-neutral-800/90 overflow-hidden"
+              style={{
+                background:
+                  'linear-gradient(180deg, rgba(var(--brand-primary-rgb), 0.045) 0%, rgba(var(--brand-primary-rgb), 0.015) 100%)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/app/pkk-medicines');
+                  setMobileOpen(false);
+                }}
+                className="px-2 py-2 text-center hover:bg-white/70 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                title={tr('Buka Monitoring Obat PKK', 'Open PKK Medicine Monitoring')}
+              >
+                <div className="font-mono-num text-[13px] font-bold text-[#1F2328] dark:text-neutral-100 leading-none">
+                  {sidebarSummary.activePkk}
+                </div>
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1 truncate">
+                  {tr('Obat PKK', 'PKK Meds')}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/app/pkk-orders');
+                  setMobileOpen(false);
+                }}
+                className="px-2 py-2 text-center hover:bg-white/70 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                title={tr('Buka Request Obat PKK', 'Open PKK Purchase Orders')}
+              >
+                <div className="font-mono-num text-[13px] font-bold text-[#1F2328] dark:text-neutral-100 leading-none">
+                  {sidebarSummary.pkkOrders}
+                </div>
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1 truncate">
+                  {tr('Order PKK', 'Orders')}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  navigate('/app/reports');
+                  setMobileOpen(false);
+                }}
+                className="px-2 py-2 text-center hover:bg-white/70 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                title={tr('Buka Laporan Obat PKK', 'Open PKK Reports')}
+              >
+                <div className="font-mono-num text-[13px] font-bold text-[#1F2328] dark:text-neutral-100 leading-none">
+                  {sidebarSummary.pkkReports}
+                </div>
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1 truncate">
+                  {tr('Laporan', 'Reports')}
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
+        {(!collapsed || isFullscreenMode) && !isPkkOnly && visibleNav.some((n) => n.to === '/app/items') && (
           <div className="relative px-3 pt-3 pb-1 shrink-0">
             <div
               className="grid grid-cols-3 divide-x divide-neutral-200/75 dark:divide-neutral-800/80 rounded-xl border border-neutral-200/80 dark:border-neutral-800/90 overflow-hidden"
@@ -768,7 +1008,9 @@ export const AppShell: React.FC = () => {
                           showCollapsed ? (
                             <span
                               className={`absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold font-mono-num flex items-center justify-center text-white ring-2 ring-white dark:ring-[#14171D] ${
-                                item.badgeKey === 'pkk' ? 'bg-red-600' : 'bg-amber-600'
+                                item.badgeKey === 'pkk' || item.badgeKey === 'pkkOrders'
+                                  ? 'bg-red-600'
+                                  : 'bg-amber-600'
                               }`}
                             >
                               {badgeCount > 9 ? '9+' : badgeCount}
@@ -778,7 +1020,7 @@ export const AppShell: React.FC = () => {
                               className={`relative inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-md text-[10.5px] font-bold font-mono-num shrink-0 ${
                                 active
                                   ? 'bg-white/22 text-white border border-white/20'
-                                  : item.badgeKey === 'pkk'
+                                  : item.badgeKey === 'pkk' || item.badgeKey === 'pkkOrders'
                                   ? 'bg-red-50 text-red-700 border border-red-200/80 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900/60'
                                   : 'bg-amber-50 text-amber-800 border border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900/60'
                               }`}
@@ -903,7 +1145,9 @@ export const AppShell: React.FC = () => {
             >
               <Search className="w-4 h-4 text-neutral-400 shrink-0" />
               <span className="hidden lg:inline">
-                {tr('Cari item, kode, laporan...', 'Search items, codes, reports...')}
+                {isPkkOnly
+                  ? tr('Cari obat PKK, order, laporan...', 'Search PKK meds, orders, reports...')
+                  : tr('Cari item, kode, laporan...', 'Search items, codes, reports...')}
               </span>
               <kbd className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-[10px] font-mono-num">
                 Ctrl+K
@@ -954,7 +1198,8 @@ export const AppShell: React.FC = () => {
 
             <span className="hidden sm:block h-5 w-px bg-neutral-200/90 dark:bg-neutral-800 mx-0.5" />
 
-            {/* Database Connection Icon & Quick Control Popover */}
+            {/* Database Connection Icon & Quick Control Popover (Hidden for PKK-only accounts) */}
+            {!isPkkOnly && (
             <div className="relative">
               <button
                 type="button"
@@ -1122,6 +1367,7 @@ export const AppShell: React.FC = () => {
                 </div>
               )}
             </div>
+            )}
 
             {/* Notifications */}
             <div className="relative">
@@ -1248,14 +1494,16 @@ export const AppShell: React.FC = () => {
                     <UserIcon className="w-4 h-4 text-neutral-500" />
                     {tr('Profil & Pengaturan', 'Profile & Settings')}
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleResetDemo}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 transition-colors cursor-pointer"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                    {tr('Reset Data Demo', 'Reset Demo Data')}
-                  </button>
+                  {!isPkkOnly && (
+                    <button
+                      type="button"
+                      onClick={handleResetDemo}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 transition-colors cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      {tr('Reset Data Demo', 'Reset Demo Data')}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -1302,10 +1550,17 @@ export const AppShell: React.FC = () => {
                 autoFocus
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={tr(
-                  'Ketik nama item, kode barang, Part_Id, atau ID laporan...',
-                  'Type item name, code, Part_Id, or report ID...'
-                )}
+                placeholder={
+                  isPkkOnly
+                    ? tr(
+                        'Ketik nama obat PKK, nomor request, atau ID laporan PKK...',
+                        'Type PKK medicine name, order no., or PKK report ID...'
+                      )
+                    : tr(
+                        'Ketik nama item, kode barang, Part_Id, atau ID laporan...',
+                        'Type item name, code, Part_Id, or report ID...'
+                      )
+                }
                 className="flex-1 bg-transparent text-sm focus:outline-none"
               />
               <button
@@ -1317,35 +1572,37 @@ export const AppShell: React.FC = () => {
               </button>
             </div>
             <div className="max-h-[420px] overflow-y-auto p-3 space-y-4">
-              <div>
-                <div className="px-2 text-[11px] font-semibold text-neutral-400 mb-1.5">
-                  {tr('Master Item', 'Item Master')} ({globalResults.items.length})
-                </div>
-                <div className="space-y-1">
-                  {globalResults.items.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        setSearchOpen(false);
-                        navigate('/app/items');
-                      }}
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-neutral-100 dark:hover:bg-neutral-800 text-left text-xs"
-                    >
-                      <div>
-                        <span className="font-mono-num text-neutral-500 mr-2">
-                          {item.codeItem || '-'}
+              {!isPkkOnly && (
+                <div>
+                  <div className="px-2 text-[11px] font-semibold text-neutral-400 mb-1.5">
+                    {tr('Master Item', 'Item Master')} ({globalResults.items.length})
+                  </div>
+                  <div className="space-y-1">
+                    {globalResults.items.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setSearchOpen(false);
+                          navigate('/app/items');
+                        }}
+                        className="w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-neutral-100 dark:hover:bg-neutral-800 text-left text-xs"
+                      >
+                        <div>
+                          <span className="font-mono-num text-neutral-500 mr-2">
+                            {item.codeItem || '-'}
+                          </span>
+                          <span className="font-semibold">{item.itemName}</span>
+                          <span className="text-neutral-500 ml-2">· {item.location}</span>
+                        </div>
+                        <span className="font-mono-num font-semibold">
+                          {item.currentStock} {item.uom}
                         </span>
-                        <span className="font-semibold">{item.itemName}</span>
-                        <span className="text-neutral-500 ml-2">· {item.location}</span>
-                      </div>
-                      <span className="font-mono-num font-semibold">
-                        {item.currentStock} {item.uom}
-                      </span>
-                    </button>
-                  ))}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div>
                 <div className="px-2 text-[11px] font-semibold text-neutral-400 mb-1.5">
@@ -1381,7 +1638,39 @@ export const AppShell: React.FC = () => {
 
               <div>
                 <div className="px-2 text-[11px] font-semibold text-neutral-400 mb-1.5">
-                  {tr('Laporan Bulanan', 'Monthly Reports')} ({globalResults.reports.length})
+                  {tr('Request Obat PKK', 'PKK Medicine Orders')} ({globalResults.pkkOrders.length})
+                </div>
+                <div className="space-y-1">
+                  {globalResults.pkkOrders.map((ord) => (
+                    <button
+                      key={ord.id}
+                      type="button"
+                      onClick={() => {
+                        setSearchOpen(false);
+                        navigate('/app/pkk-orders');
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-neutral-100 dark:hover:bg-neutral-800 text-left text-xs"
+                    >
+                      <div>
+                        <span className="font-mono-num font-semibold text-theme-primary mr-2">
+                          {ord.documentNo}
+                        </span>
+                        <span className="font-semibold">{ord.periodLabel}</span>
+                      </div>
+                      <span className="text-neutral-500 font-mono-num">
+                        {ord.rows.length} item · {ord.status}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="px-2 text-[11px] font-semibold text-neutral-400 mb-1.5">
+                  {isPkkOnly
+                    ? tr('Laporan Obat PKK', 'PKK Reports')
+                    : tr('Laporan Bulanan', 'Monthly Reports')}{' '}
+                  ({globalResults.reports.length})
                 </div>
                 <div className="space-y-1">
                   {globalResults.reports.map((rep) => (
@@ -1408,35 +1697,37 @@ export const AppShell: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <div className="px-2 text-[11px] font-semibold text-neutral-400 mb-1.5">
-                  {tr('Inventaris Overhead', 'Overhead Inventory')} ({globalResults.inventories.length})
-                </div>
-                <div className="space-y-1">
-                  {globalResults.inventories.map((inv) => (
-                    <button
-                      key={inv.id}
-                      type="button"
-                      onClick={() => {
-                        setSearchOpen(false);
-                        navigate('/app/inventory');
-                      }}
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-neutral-100 dark:hover:bg-neutral-800 text-left text-xs"
-                    >
-                      <div>
-                        <span className="font-mono-num font-semibold text-theme-primary mr-2">
-                          {inv.partId}
+              {!isPkkOnly && (
+                <div>
+                  <div className="px-2 text-[11px] font-semibold text-neutral-400 mb-1.5">
+                    {tr('Inventaris Overhead', 'Overhead Inventory')} ({globalResults.inventories.length})
+                  </div>
+                  <div className="space-y-1">
+                    {globalResults.inventories.map((inv) => (
+                      <button
+                        key={inv.id}
+                        type="button"
+                        onClick={() => {
+                          setSearchOpen(false);
+                          navigate('/app/inventory');
+                        }}
+                        className="w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-neutral-100 dark:hover:bg-neutral-800 text-left text-xs"
+                      >
+                        <div>
+                          <span className="font-mono-num font-semibold text-theme-primary mr-2">
+                            {inv.partId}
+                          </span>
+                          <span className="font-semibold">{inv.itemName}</span>
+                        </div>
+                        <span className="font-mono-num">
+                          {inv.qty} {inv.uom} ·{' '}
+                          {inv.condition === 'BAGUS' ? tr('Bagus', 'Good') : tr('Rusak', 'Damaged')}
                         </span>
-                        <span className="font-semibold">{inv.itemName}</span>
-                      </div>
-                      <span className="font-mono-num">
-                        {inv.qty} {inv.uom} ·{' '}
-                        {inv.condition === 'BAGUS' ? tr('Bagus', 'Good') : tr('Rusak', 'Damaged')}
-                      </span>
-                    </button>
-                  ))}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </div>
