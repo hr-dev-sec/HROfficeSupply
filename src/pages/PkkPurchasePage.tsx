@@ -693,7 +693,7 @@ export const PkkPurchasePage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header Toolbar */}
-      <div className="flex flex-col gap-4 rounded-xl border border-neutral-200 bg-white p-5 shadow-xs dark:border-neutral-800 dark:bg-neutral-900 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-col gap-4 rounded-xl border border-neutral-200 bg-white p-4 sm:p-5 shadow-xs dark:border-neutral-800 dark:bg-neutral-900 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-md bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-800 dark:bg-teal-950/50 dark:text-teal-300">
@@ -819,48 +819,48 @@ export const PkkPurchasePage: React.FC = () => {
       </div>
 
       {/* 4 KPI Summary Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <div className="rounded-xl border border-neutral-200 bg-white p-3.5 sm:p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
             {tr('Dokumen Periode Aktif', 'Active Period Document')}
           </div>
-          <div className="mt-1.5 text-lg font-bold text-neutral-900 dark:text-neutral-100">
+          <div className="mt-1 sm:mt-1.5 text-base sm:text-lg font-bold text-neutral-900 dark:text-neutral-100 truncate">
             {activeOrder ? formatPeriodLong(activeOrder.period, language) : '-'}
           </div>
-          <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+          <div className="mt-1 text-[11px] sm:text-xs text-neutral-500 dark:text-neutral-400 truncate">
             {activeOrder?.documentNo} · {activeOrder ? getPurchaseStatusLabel(activeOrder.status) : '-'}
           </div>
         </div>
 
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+        <div className="rounded-xl border border-neutral-200 bg-white p-3.5 sm:p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
             {tr('Total Item & Qty Request', 'Total Items & Request Qty')}
           </div>
-          <div className="mt-1.5 text-lg font-bold text-teal-700 dark:text-teal-400">
+          <div className="mt-1 sm:mt-1.5 text-base sm:text-lg font-bold text-teal-700 dark:text-teal-400 tabular-nums">
             {stats.itemCount} {tr('Item', 'Items')}{' '}
-            <span className="text-sm font-semibold text-neutral-500">
+            <span className="text-xs sm:text-sm font-semibold text-neutral-500">
               · {stats.totalRequestUnits} {tr('Unit', 'Units')}
             </span>
           </div>
-          <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+          <div className="mt-1 text-[11px] sm:text-xs text-neutral-500 dark:text-neutral-400">
             {tr('Stok akhir berjalan:', 'Current closing stock:')} {stats.totalStokAkhir} {tr('unit', 'units')}
           </div>
         </div>
 
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+        <div className="rounded-xl border border-neutral-200 bg-white p-3.5 sm:p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
             {tr('Rekomendasi Stok Tersisa', 'Remaining-Stock Recommendations')}
           </div>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="text-lg font-bold text-rose-600 dark:text-rose-400">
+          <div className="mt-1 sm:mt-1.5 flex flex-wrap items-baseline gap-1.5 sm:gap-2">
+            <span className="text-base sm:text-lg font-bold text-rose-600 dark:text-rose-400 tabular-nums">
               {recommendations.length} {tr('Item', 'Items')}
             </span>
-            <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+            <span className="text-[11px] sm:text-xs font-semibold text-amber-600 dark:text-amber-400">
               ({stats.urgentRecCount} {tr('habis/ED', 'empty/exp')} · {stats.unaddedCount}{' '}
               {tr('belum di form', 'not yet added')})
             </span>
           </div>
-          <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+          <div className="mt-1 text-[11px] sm:text-xs text-neutral-500 dark:text-neutral-400">
             {tr(
               'Analisis otomatis stok aktif, min. stok & ED < 6 bln',
               'Auto scan of active stock, min. stock & expiry < 6 mo'
@@ -868,14 +868,14 @@ export const PkkPurchasePage: React.FC = () => {
           </div>
         </div>
 
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+        <div className="rounded-xl border border-neutral-200 bg-white p-3.5 sm:p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
             {tr('Total Estimasi Stok', 'Total Estimated Stock')}
           </div>
-          <div className="mt-1.5 text-lg font-bold text-emerald-700 dark:text-emerald-400">
+          <div className="mt-1 sm:mt-1.5 text-base sm:text-lg font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
             {stats.totalEstimasi} {tr('Unit', 'Units')}
           </div>
-          <div className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+          <div className="mt-1 text-[11px] sm:text-xs text-neutral-500 dark:text-neutral-400">
             {tr('Proyeksi stok akhir + request bulan', 'Projected closing + request for')}{' '}
             {activeOrder ? formatPeriodLong(activeOrder.period, language) : '-'}
           </div>
@@ -884,11 +884,11 @@ export const PkkPurchasePage: React.FC = () => {
 
       {/* Mode Switcher Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 pb-2 dark:border-neutral-800">
-        <div className="flex flex-wrap gap-2">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full pb-0.5">
           <button
             type="button"
             onClick={() => setTab('FORM')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
               tab === 'FORM'
                 ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900'
                 : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300'
@@ -900,7 +900,7 @@ export const PkkPurchasePage: React.FC = () => {
           <button
             type="button"
             onClick={() => setTab('DOCUMENT')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
               tab === 'DOCUMENT'
                 ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900'
                 : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300'
@@ -912,7 +912,7 @@ export const PkkPurchasePage: React.FC = () => {
           <button
             type="button"
             onClick={() => setTab('HISTORY')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
               tab === 'HISTORY'
                 ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900'
                 : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300'
@@ -2035,8 +2035,8 @@ export const PkkPurchasePage: React.FC = () => {
                 </select>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div className="col-span-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
                     {tr('Nama Barang / Obat / Alkes *', 'Item / Medicine / Supply Name *')}
                   </label>
@@ -2073,7 +2073,7 @@ export const PkkPurchasePage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
                     {tr('Stok Akhir', 'Closing Stock')}

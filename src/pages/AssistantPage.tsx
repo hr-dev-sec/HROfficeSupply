@@ -668,11 +668,11 @@ export const AssistantPage: React.FC = () => {
       ];
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:h-[calc(100vh-132px)] xl:min-h-[520px]">
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 sm:gap-5 xl:h-[calc(100vh-132px)] xl:min-h-[520px]">
       {/* Chat Panel */}
-      <div className="xl:col-span-8 min-w-0 min-h-[460px] rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] flex flex-col overflow-hidden">
+      <div className="xl:col-span-8 min-w-0 h-[calc(100dvh-170px)] min-h-[420px] sm:h-[580px] xl:h-auto rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-3 sm:py-3.5 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2.5 sm:gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-theme-primary text-white flex items-center justify-center shrink-0">
               <Bot className="w-5 h-5" />
@@ -710,7 +710,7 @@ export const AssistantPage: React.FC = () => {
         </div>
 
         {/* Messages */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-3.5 sm:space-y-4">
           {messages.map((m, idx) => {
             const isLastAssistant =
               m.role === 'assistant' && idx === messages.length - 1 && !loading;
@@ -722,7 +722,7 @@ export const AssistantPage: React.FC = () => {
                 className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
               >
                 <div
-                  className={`max-w-[90%] rounded-2xl px-4 py-3 text-xs leading-relaxed ${
+                  className={`max-w-[94%] sm:max-w-[88%] rounded-2xl px-3.5 sm:px-4 py-2.5 sm:py-3 text-xs leading-relaxed ${
                     m.role === 'user'
                       ? 'bg-theme-primary text-white rounded-tr-sm whitespace-pre-line'
                       : m.isError
@@ -891,7 +891,7 @@ export const AssistantPage: React.FC = () => {
             e.preventDefault();
             handleSend();
           }}
-          className="p-3.5 border-t border-neutral-200 dark:border-neutral-800 flex items-center gap-2.5"
+          className="p-3 sm:p-3.5 border-t border-neutral-200 dark:border-neutral-800 flex items-center gap-2 sm:gap-2.5"
         >
           <input
             type="text"
@@ -908,12 +908,12 @@ export const AssistantPage: React.FC = () => {
                     'Ask about item stock/code, cabinet contents, employee requests, damaged assets, GA forecast, or log transactions...'
                   )
             }
-            className="flex-1 px-4 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs focus:outline-none focus:border-theme-primary"
+            className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-[#0F1114] text-xs focus:outline-none focus:border-theme-primary"
           />
           <button
             type="submit"
             disabled={loading || !input.trim()}
-            className="px-4 py-2.5 rounded-xl bg-theme-primary bg-theme-primary-hover disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            className="px-3.5 sm:px-4 py-2.5 rounded-xl bg-theme-primary bg-theme-primary-hover disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             <Send className="w-3.5 h-3.5" />
             {tr('Kirim', 'Send')}
@@ -972,7 +972,7 @@ export const AssistantPage: React.FC = () => {
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-3 gap-2 text-[11px]">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
                 <div className="p-2 rounded-xl bg-neutral-50 dark:bg-[#0F1114] border border-neutral-200/60 dark:border-neutral-800">
                   <div className="text-neutral-500 text-[10px]">{tr('Item Aktif', 'Active Items')}</div>
                   <div className="font-mono-num font-bold text-sm">

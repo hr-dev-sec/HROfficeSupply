@@ -1034,20 +1034,20 @@ export const BoardPresentationModal: React.FC<BoardPresentationModalProps> = ({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3 text-center">
-                    <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#10141C] border border-neutral-200/70 dark:border-neutral-800">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 text-center">
+                    <div className="p-3 sm:p-3.5 rounded-xl bg-neutral-50 dark:bg-[#10141C] border border-neutral-200/70 dark:border-neutral-800">
                       <div className="text-[11px] text-neutral-500">MCH ({tr('Mesin', 'Machine')})</div>
                       <div className="text-2xl font-extrabold font-mono-num mt-1">
                         {metrics.mchCount}
                       </div>
                     </div>
-                    <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#10141C] border border-neutral-200/70 dark:border-neutral-800">
+                    <div className="p-3 sm:p-3.5 rounded-xl bg-neutral-50 dark:bg-[#10141C] border border-neutral-200/70 dark:border-neutral-800">
                       <div className="text-[11px] text-neutral-500">ELC ({tr('Elektronik', 'Electronic')})</div>
                       <div className="text-2xl font-extrabold font-mono-num mt-1">
                         {metrics.elcCount}
                       </div>
                     </div>
-                    <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#10141C] border border-neutral-200/70 dark:border-neutral-800">
+                    <div className="p-3 sm:p-3.5 rounded-xl bg-neutral-50 dark:bg-[#10141C] border border-neutral-200/70 dark:border-neutral-800">
                       <div className="text-[11px] text-neutral-500">ATK ({tr('Alat Kerja', 'Tools')})</div>
                       <div className="text-2xl font-extrabold font-mono-num mt-1">
                         {metrics.atkCount}
@@ -1126,20 +1126,20 @@ export const BoardPresentationModal: React.FC<BoardPresentationModalProps> = ({
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3 text-center">
-                    <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#10141C] border border-neutral-200/70 dark:border-neutral-800">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 text-center">
+                    <div className="p-3 sm:p-3.5 rounded-xl bg-neutral-50 dark:bg-[#10141C] border border-neutral-200/70 dark:border-neutral-800">
                       <div className="text-[11px] text-neutral-500">{tr('Disetujui', 'Approved')}</div>
                       <div className="text-2xl font-extrabold font-mono-num text-emerald-600 dark:text-emerald-400 mt-1">
                         {metrics.requestsApproved}
                       </div>
                     </div>
-                    <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#10141C] border border-neutral-200/70 dark:border-neutral-800">
+                    <div className="p-3 sm:p-3.5 rounded-xl bg-neutral-50 dark:bg-[#10141C] border border-neutral-200/70 dark:border-neutral-800">
                       <div className="text-[11px] text-neutral-500">{tr('Menunggu', 'Pending')}</div>
                       <div className="text-2xl font-extrabold font-mono-num text-amber-600 dark:text-amber-400 mt-1">
                         {metrics.requestsPending}
                       </div>
                     </div>
-                    <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-[#10141C] border border-neutral-200/70 dark:border-neutral-800">
+                    <div className="p-3 sm:p-3.5 rounded-xl bg-neutral-50 dark:bg-[#10141C] border border-neutral-200/70 dark:border-neutral-800">
                       <div className="text-[11px] text-neutral-500">{tr('Ditolak', 'Rejected')}</div>
                       <div className="text-2xl font-extrabold font-mono-num text-neutral-600 dark:text-neutral-300 mt-1">
                         {metrics.requestsRejected}

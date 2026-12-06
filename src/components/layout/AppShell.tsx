@@ -722,8 +722,8 @@ export const AppShell: React.FC = () => {
 
       {/* Sidebar */}
       <aside
-        className={`no-print fixed top-0 left-0 z-50 h-screen flex flex-col border-r border-neutral-200/85 dark:border-neutral-800/90 bg-white/95 dark:bg-[#14171D]/95 backdrop-blur-md transition-all duration-200 shrink-0 overflow-hidden ${
-          collapsed && !isFullscreenMode ? 'w-[78px]' : 'w-[272px]'
+        className={`no-print fixed top-0 left-0 z-50 h-[100dvh] flex flex-col border-r border-neutral-200/85 dark:border-neutral-800/90 bg-white/95 dark:bg-[#14171D]/95 backdrop-blur-md transition-all duration-200 shrink-0 overflow-hidden ${
+          collapsed && !isFullscreenMode ? 'w-[78px]' : 'w-[min(85vw,272px)] sm:w-[272px]'
         } ${
           isFullscreenMode
             ? mobileOpen
@@ -1048,6 +1048,29 @@ export const AppShell: React.FC = () => {
           })}
         </nav>
 
+        {/* Mobile-only Quick Preferences (Language, Theme Palette, Dark Mode, Fullscreen) inside Drawer */}
+        {(!collapsed || isFullscreenMode) && (
+          <div className="sm:hidden relative px-3 py-2 border-t border-neutral-200/75 dark:border-neutral-800/80 flex items-center justify-between gap-2 bg-neutral-50/70 dark:bg-[#0F1217]/60 shrink-0">
+            <AppearanceControls compact />
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                toggleFullscreenMode();
+              }}
+              aria-label={isFullscreenMode ? tr('Keluar Layar Penuh', 'Exit Full Screen') : tr('Layar Penuh', 'Full Screen')}
+              title={isFullscreenMode ? tr('Keluar Layar Penuh', 'Exit Full Screen') : tr('Layar Penuh', 'Full Screen')}
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                isFullscreenMode
+                  ? 'bg-theme-primary text-white border-transparent'
+                  : 'border-neutral-200/90 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-neutral-600 dark:text-neutral-300'
+              }`}
+            >
+              {isFullscreenMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+          </div>
+        )}
+
         {/* Refined User Profile Footer Card */}
         <div className="relative p-3 border-t border-neutral-200/75 dark:border-neutral-800/85 shrink-0">
           <div
@@ -1107,9 +1130,21 @@ export const AppShell: React.FC = () => {
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-x-clip print:overflow-visible">
+        {/* Mobile Header Popover Click-Away Backdrop */}
+        {(dbMenuOpen || notifOpen || profileOpen) && (
+          <div
+            className="no-print sm:hidden fixed inset-0 z-20 bg-black/20"
+            onClick={() => {
+              setDbMenuOpen(false);
+              setNotifOpen(false);
+              setProfileOpen(false);
+            }}
+          />
+        )}
+
         {/* Topbar */}
-        <header className="no-print sticky top-0 z-30 h-16 px-3 sm:px-6 border-b border-neutral-200/80 dark:border-neutral-800 glass-surface flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <header className="no-print sticky top-0 z-30 h-14 sm:h-16 px-3 sm:px-6 border-b border-neutral-200/80 dark:border-neutral-800 glass-surface flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
@@ -1121,11 +1156,11 @@ export const AppShell: React.FC = () => {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="text-[11px] text-neutral-500 dark:text-neutral-400 hidden sm:block truncate">
                 HR Dept. · PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory
               </div>
-              <h1 className="text-sm sm:text-base font-bold truncate font-display">
+              <h1 className="text-[13px] sm:text-base font-bold truncate font-display leading-tight">
                 {activeNav ? tr(activeNav.label, activeNav.labelEn) : 'HR SupplyHub'}
               </h1>
             </div>
@@ -1141,7 +1176,8 @@ export const AppShell: React.FC = () => {
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="flex items-center gap-2 h-9 px-2.5 sm:px-3 rounded-xl border border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] text-xs text-neutral-500 hover:border-neutral-300 dark:hover:border-neutral-600 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              aria-label={tr('Pencarian Cepat', 'Quick Search')}
+              className="flex items-center justify-center sm:justify-start gap-2 w-9 sm:w-auto h-9 sm:px-3 rounded-xl border border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] text-xs text-neutral-500 hover:border-neutral-300 dark:hover:border-neutral-600 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Search className="w-4 h-4 text-neutral-400 shrink-0" />
               <span className="hidden lg:inline">
@@ -1156,45 +1192,47 @@ export const AppShell: React.FC = () => {
 
             <span className="hidden md:block h-5 w-px bg-neutral-200/90 dark:bg-neutral-800 mx-0.5" />
 
-            {/* Theme Palette, Language & Dark Mode Controls */}
-            <AppearanceControls compact />
+            {/* Theme Palette, Language & Dark Mode Controls (Desktop/Tablet header; mobile lives cleanly inside drawer) */}
+            <div className="hidden sm:inline-flex items-center gap-1.5 sm:gap-2">
+              <AppearanceControls compact />
 
-            {/* Universal Dashboard Full Screen Toggle (Works Across All Tabs) */}
-            <button
-              type="button"
-              onClick={toggleFullscreenMode}
-              aria-label={
-                isFullscreenMode
-                  ? tr('Keluar dari mode layar penuh', 'Exit full screen mode')
-                  : tr('Aktifkan mode layar penuh untuk semua tab', 'Enable full screen mode for all tabs')
-              }
-              title={
-                isFullscreenMode
-                  ? tr('Keluar Layar Penuh (Esc)', 'Exit Full Screen (Esc)')
-                  : tr('Mode Layar Penuh (Berfungsi di Semua Tab)', 'Full Screen Mode (Works on All Tabs)')
-              }
-              className={`inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border text-[11px] font-semibold transition-all duration-200 cursor-pointer shrink-0 whitespace-nowrap ${
-                isFullscreenMode
-                  ? 'px-3 bg-theme-primary bg-theme-primary-hover text-white border-transparent shadow-sm'
-                  : 'w-9 2xl:w-auto 2xl:px-3 border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] text-neutral-700 dark:text-neutral-200 hover:border-theme-primary hover:text-theme-primary hover:bg-neutral-50 dark:hover:bg-neutral-800'
-              }`}
-            >
-              {isFullscreenMode ? (
-                <>
-                  <Minimize2 className="w-4 h-4 shrink-0" />
-                  <span className="hidden sm:inline">
-                    {tr('Keluar Full Screen', 'Exit Full Screen')}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="w-4 h-4 shrink-0" />
-                  <span className="hidden 2xl:inline">
-                    {tr('Full Screen', 'Full Screen')}
-                  </span>
-                </>
-              )}
-            </button>
+              {/* Universal Dashboard Full Screen Toggle */}
+              <button
+                type="button"
+                onClick={toggleFullscreenMode}
+                aria-label={
+                  isFullscreenMode
+                    ? tr('Keluar dari mode layar penuh', 'Exit full screen mode')
+                    : tr('Aktifkan mode layar penuh untuk semua tab', 'Enable full screen mode for all tabs')
+                }
+                title={
+                  isFullscreenMode
+                    ? tr('Keluar Layar Penuh (Esc)', 'Exit Full Screen (Esc)')
+                    : tr('Mode Layar Penuh (Berfungsi di Semua Tab)', 'Full Screen Mode (Works on All Tabs)')
+                }
+                className={`inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border text-[11px] font-semibold transition-all duration-200 cursor-pointer shrink-0 whitespace-nowrap ${
+                  isFullscreenMode
+                    ? 'px-3 bg-theme-primary bg-theme-primary-hover text-white border-transparent shadow-sm'
+                    : 'w-9 2xl:w-auto 2xl:px-3 border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] text-neutral-700 dark:text-neutral-200 hover:border-theme-primary hover:text-theme-primary hover:bg-neutral-50 dark:hover:bg-neutral-800'
+                }`}
+              >
+                {isFullscreenMode ? (
+                  <>
+                    <Minimize2 className="w-4 h-4 shrink-0" />
+                    <span className="hidden sm:inline">
+                      {tr('Keluar Full Screen', 'Exit Full Screen')}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="w-4 h-4 shrink-0" />
+                    <span className="hidden 2xl:inline">
+                      {tr('Full Screen', 'Full Screen')}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
 
             <span className="hidden sm:block h-5 w-px bg-neutral-200/90 dark:bg-neutral-800 mx-0.5" />
 
@@ -1217,7 +1255,7 @@ export const AppShell: React.FC = () => {
                       )
                     : tr('Mode Penyimpanan Lokal — klik untuk detail', 'Local Storage Mode — click for details')
                 }
-                className="relative flex items-center gap-1.5 h-9 px-2.5 rounded-xl border border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] text-neutral-700 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer shrink-0"
+                className="relative flex items-center justify-center gap-1.5 w-9 md:w-auto h-9 md:px-2.5 rounded-xl border border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] text-neutral-700 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer shrink-0"
               >
                 <span className="relative inline-flex">
                   <Database
@@ -1239,7 +1277,7 @@ export const AppShell: React.FC = () => {
               </button>
 
               {dbMenuOpen && (
-                <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-xl overflow-hidden z-50">
+                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[60px] sm:top-auto sm:mt-2 w-auto sm:w-80 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-xl overflow-hidden z-50">
                   <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 text-xs font-bold">
@@ -1393,7 +1431,7 @@ export const AppShell: React.FC = () => {
               </button>
 
               {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 sm:w-96 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-xl overflow-hidden z-50">
+                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[60px] sm:top-auto sm:mt-2 w-auto sm:w-96 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-xl overflow-hidden z-50">
                   <div className="flex items-center justify-between px-4 py-3 border-b border-neutral-200 dark:border-neutral-800">
                     <span className="text-sm font-bold">
                       {tr(`Notifikasi (${unreadCount} baru)`, `Notifications (${unreadCount} new)`)}
@@ -1457,7 +1495,7 @@ export const AppShell: React.FC = () => {
                   setNotifOpen(false);
                   setDbMenuOpen(false);
                 }}
-                className="flex items-center gap-2 h-9 pl-1.5 pr-2.5 rounded-xl border border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+                className="flex items-center gap-2 h-9 px-1.5 sm:pr-2.5 rounded-xl border border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer shrink-0"
               >
                 <div
                   className="w-6 h-6 rounded-lg text-white text-[11px] font-bold flex items-center justify-center shrink-0"
@@ -1476,12 +1514,15 @@ export const AppShell: React.FC = () => {
               </button>
 
               {profileOpen && (
-                <div className="absolute right-0 mt-2 w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-xl p-2 z-50">
+                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[60px] sm:top-auto sm:mt-2 w-auto sm:w-64 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-xl p-2 z-50">
                   <div className="px-3 py-2 border-b border-neutral-100 dark:border-neutral-800 mb-1">
                     <div className="text-xs font-bold">{user.name}</div>
                     <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                       {user.jabatan} · {user.seksi}
                     </div>
+                  </div>
+                  <div className="sm:hidden px-3 py-2 border-b border-neutral-100 dark:border-neutral-800 mb-1 flex items-center justify-between gap-2">
+                    <AppearanceControls compact />
                   </div>
                   <button
                     type="button"

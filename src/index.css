@@ -217,6 +217,15 @@
   background: rgba(148, 163, 184, 0.55);
 }
 
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* A3 Landscape Print Rules for Official PDF-Faithful Reports */
 @media print {
   @page {

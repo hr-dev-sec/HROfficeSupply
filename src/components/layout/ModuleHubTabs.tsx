@@ -26,8 +26,8 @@ export const ModuleHubTabs: React.FC<ModuleHubTabsProps> = ({ tabs, children }) 
   }
 
   return (
-    <div className="space-y-5">
-      <div className="no-print flex items-center gap-1.5 overflow-x-auto pb-0.5 border-b border-neutral-200/80 dark:border-neutral-800">
+    <div className="space-y-4 sm:space-y-5">
+      <div className="no-print flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 border-b border-neutral-200/80 dark:border-neutral-800">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive =
@@ -52,7 +52,7 @@ export const ModuleHubTabs: React.FC<ModuleHubTabsProps> = ({ tabs, children }) 
               onClick={() => {
                 if (!isActive) navigate(tab.to);
               }}
-              className={`relative inline-flex items-center gap-2 px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
+              className={`relative inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 min-h-[40px] py-2 sm:py-2.5 rounded-t-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
                 isActive
                   ? 'bg-theme-primary text-white shadow-sm'
                   : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100 hover:bg-neutral-100/90 dark:hover:bg-neutral-800/60'

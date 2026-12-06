@@ -427,36 +427,36 @@ const StandardExecutiveBriefingPage: React.FC = () => {
         </section>
 
         {/* 4 Executive KPI Cards */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          <div className="p-5 rounded-2xl bg-white dark:bg-[#171A1F] border border-neutral-200/80 dark:border-neutral-800 space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-bold tracking-wide text-neutral-500 dark:text-neutral-400">
-              <span>{tr('TOTAL KATALOG PERSEDIAAN', 'TOTAL SUPPLY CATALOG')}</span>
-              <Package className="w-4 h-4 text-neutral-400" />
+        <section className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+          <div className="p-3.5 sm:p-5 rounded-2xl bg-white dark:bg-[#171A1F] border border-neutral-200/80 dark:border-neutral-800 space-y-1.5 sm:space-y-2">
+            <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] font-bold tracking-wide text-neutral-500 dark:text-neutral-400">
+              <span className="truncate">{tr('TOTAL KATALOG PERSEDIAAN', 'TOTAL SUPPLY CATALOG')}</span>
+              <Package className="w-4 h-4 text-neutral-400 shrink-0" />
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold font-mono-num tabular-nums">
+            <div className="flex flex-wrap items-baseline gap-1.5 sm:gap-2">
+              <span className="text-2xl sm:text-3xl font-extrabold font-mono-num tabular-nums">
                 {metrics.totalItems}
               </span>
-              <span className="text-xs font-semibold text-neutral-500">
+              <span className="text-[11px] sm:text-xs font-semibold text-neutral-500">
                 {tr('Item Aktif', 'Active Items')}
               </span>
             </div>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            <p className="text-[11px] sm:text-xs text-neutral-500 dark:text-neutral-400">
               {metrics.officeCount} Office Supplies · {metrics.overheadCount} Overhead Goods ·{' '}
               {metrics.totalCabinets} {tr('lemari', 'cabinets')}
             </p>
           </div>
 
-          <div className="p-5 rounded-2xl bg-white dark:bg-[#171A1F] border border-neutral-200/80 dark:border-neutral-800 space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-bold tracking-wide text-neutral-500 dark:text-neutral-400">
-              <span>{tr('TINGKAT KETERSEDIAAN SEHAT', 'HEALTHY STOCK AVAILABILITY')}</span>
-              <TrendingUp className="w-4 h-4 text-sky-600 dark:text-sky-400" />
+          <div className="p-3.5 sm:p-5 rounded-2xl bg-white dark:bg-[#171A1F] border border-neutral-200/80 dark:border-neutral-800 space-y-1.5 sm:space-y-2">
+            <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] font-bold tracking-wide text-neutral-500 dark:text-neutral-400">
+              <span className="truncate">{tr('TINGKAT KETERSEDIAAN SEHAT', 'HEALTHY STOCK AVAILABILITY')}</span>
+              <TrendingUp className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold font-mono-num tabular-nums text-sky-600 dark:text-sky-400">
+            <div className="flex flex-wrap items-baseline gap-1.5 sm:gap-2">
+              <span className="text-2xl sm:text-3xl font-extrabold font-mono-num tabular-nums text-sky-600 dark:text-sky-400">
                 {metrics.healthyPct}%
               </span>
-              <span className="text-xs font-semibold text-neutral-500 font-mono-num">
+              <span className="text-[11px] sm:text-xs font-semibold text-neutral-500 font-mono-num">
                 ({metrics.healthyItems}/{metrics.totalItems})
               </span>
             </div>
@@ -475,20 +475,20 @@ const StandardExecutiveBriefingPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="p-5 rounded-2xl bg-white dark:bg-[#171A1F] border border-neutral-200/80 dark:border-neutral-800 space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-bold tracking-wide text-neutral-500 dark:text-neutral-400">
-              <span>{tr('PEMAKAIAN & FORECAST GA', 'USAGE & GA FORECAST')}</span>
-              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+          <div className="p-3.5 sm:p-5 rounded-2xl bg-white dark:bg-[#171A1F] border border-neutral-200/80 dark:border-neutral-800 space-y-1.5 sm:space-y-2">
+            <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] font-bold tracking-wide text-neutral-500 dark:text-neutral-400">
+              <span className="truncate">{tr('PEMAKAIAN & FORECAST GA', 'USAGE & GA FORECAST')}</span>
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold font-mono-num tabular-nums">
+            <div className="flex flex-wrap items-baseline gap-1.5 sm:gap-2">
+              <span className="text-2xl sm:text-3xl font-extrabold font-mono-num tabular-nums">
                 {metrics.totalPakai.toLocaleString('id-ID')}
               </span>
-              <span className="text-xs font-semibold text-neutral-500">
+              <span className="text-[11px] sm:text-xs font-semibold text-neutral-500">
                 {tr('Unit Pakai', 'Units Used')}
               </span>
             </div>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            <p className="text-[11px] sm:text-xs text-neutral-500 dark:text-neutral-400">
               +{metrics.totalTerima.toLocaleString('id-ID')} {tr('Terima', 'Received')} ·{' '}
               {metrics.activeForecastMonth}:{' '}
               <strong className="font-mono-num text-neutral-800 dark:text-neutral-200">
@@ -498,20 +498,20 @@ const StandardExecutiveBriefingPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="p-5 rounded-2xl bg-white dark:bg-[#171A1F] border border-neutral-200/80 dark:border-neutral-800 space-y-2">
-            <div className="flex items-center justify-between text-[11px] font-bold tracking-wide text-neutral-500 dark:text-neutral-400">
-              <span>{tr('TATA KELOLA & KESIAPAN AUDIT', 'GOVERNANCE & AUDIT INDEX')}</span>
-              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          <div className="p-3.5 sm:p-5 rounded-2xl bg-white dark:bg-[#171A1F] border border-neutral-200/80 dark:border-neutral-800 space-y-1.5 sm:space-y-2">
+            <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] font-bold tracking-wide text-neutral-500 dark:text-neutral-400">
+              <span className="truncate">{tr('TATA KELOLA & KESIAPAN AUDIT', 'GOVERNANCE & AUDIT INDEX')}</span>
+              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-extrabold font-mono-num tabular-nums text-emerald-600 dark:text-emerald-400">
+            <div className="flex flex-wrap items-baseline gap-1.5 sm:gap-2">
+              <span className="text-2xl sm:text-3xl font-extrabold font-mono-num tabular-nums text-emerald-600 dark:text-emerald-400">
                 {metrics.governanceReadinessPct}%
               </span>
-              <span className="text-xs font-semibold text-neutral-500">
+              <span className="text-[11px] sm:text-xs font-semibold text-neutral-500">
                 {metrics.reportsFinal}/{metrics.reportsTotal} A3 Final
               </span>
             </div>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            <p className="text-[11px] sm:text-xs text-neutral-500 dark:text-neutral-400">
               {metrics.signatureCompliancePct}% {tr('TTD Digital', 'Digital Sign')} ·{' '}
               {metrics.assetsHealthPct}% {tr('Aset Bagus', 'Good Assets')}
             </p>
@@ -710,13 +710,15 @@ const StandardExecutiveBriefingPage: React.FC = () => {
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {QUICK_SLIDE_CARDS.map((card) => (
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          {QUICK_SLIDE_CARDS.map((card, idx) => (
             <button
               key={card.idx}
               type="button"
               onClick={() => openPresentationAt(card.idx)}
-              className="text-left p-3.5 rounded-xl border border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#11141A] hover:border-theme-primary transition-all cursor-pointer space-y-1.5 group"
+              className={`text-left p-3.5 rounded-xl border border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/70 dark:bg-[#11141A] hover:border-theme-primary transition-all cursor-pointer space-y-1.5 group ${
+                idx === QUICK_SLIDE_CARDS.length - 1 ? 'col-span-2 lg:col-span-1' : ''
+              }`}
             >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-extrabold font-mono-num text-theme-primary">

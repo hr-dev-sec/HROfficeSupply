@@ -285,7 +285,7 @@ export const PkkExecutiveBriefing: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Executive Header */}
-      <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-900/50 bg-white dark:bg-[#171A1F] p-5 space-y-4">
+      <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-900/50 bg-white dark:bg-[#171A1F] p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
@@ -363,7 +363,7 @@ export const PkkExecutiveBriefing: React.FC = () => {
 
         {/* Quick 5 Slide Jump Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-neutral-100 dark:border-neutral-800">
-          {quickSlides.map((s) => (
+          {quickSlides.map((s, idx) => (
             <button
               key={s.num}
               type="button"
@@ -371,7 +371,9 @@ export const PkkExecutiveBriefing: React.FC = () => {
                 setInitialSlide(s.idx);
                 setPresentationOpen(true);
               }}
-              className="text-left rounded-xl border border-neutral-200/80 dark:border-neutral-800 p-3 hover:border-emerald-500 transition cursor-pointer"
+              className={`text-left rounded-xl border border-neutral-200/80 dark:border-neutral-800 p-3 hover:border-emerald-500 transition cursor-pointer ${
+                idx === quickSlides.length - 1 ? 'col-span-2 sm:col-span-1' : ''
+              }`}
             >
               <div className="text-[10px] font-mono-num font-bold text-emerald-600">{s.num}</div>
               <div className="text-xs font-bold mt-0.5">{s.title}</div>
@@ -382,51 +384,51 @@ export const PkkExecutiveBriefing: React.FC = () => {
 
       {/* Printable Management Dossier */}
       <div ref={dossierRef} className="space-y-6">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-5">
-            <div className="text-xs text-neutral-500 flex items-center justify-between">
-              <span>{tr('Ketersediaan Obat PKK', 'PKK Stock Health')}</span>
-              <Pill className="w-4 h-4 text-emerald-600" />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-3.5 sm:p-5">
+            <div className="text-[11px] sm:text-xs text-neutral-500 flex items-center justify-between gap-1">
+              <span className="truncate">{tr('Ketersediaan Obat PKK', 'PKK Stock Health')}</span>
+              <Pill className="w-4 h-4 text-emerald-600 shrink-0" />
             </div>
-            <div className="mt-2 text-2xl font-extrabold font-mono-num">{stats.healthyStockPct}%</div>
-            <div className="text-xs text-neutral-500 mt-1">
+            <div className="mt-1.5 sm:mt-2 text-xl sm:text-2xl font-extrabold font-mono-num tabular-nums">{stats.healthyStockPct}%</div>
+            <div className="text-[11px] sm:text-xs text-neutral-500 mt-1">
               {stats.totalMedicines} {tr('item', 'items')} · {stats.totalUnits} {tr('unit', 'units')}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-5">
-            <div className="text-xs text-neutral-500 flex items-center justify-between">
-              <span>{tr('Risiko Expiry (< 6 Bln)', 'Expiry Risk (< 6 Mo)')}</span>
-              <ShieldAlert className="w-4 h-4 text-rose-600" />
+          <div className="rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-3.5 sm:p-5">
+            <div className="text-[11px] sm:text-xs text-neutral-500 flex items-center justify-between gap-1">
+              <span className="truncate">{tr('Risiko Expiry (< 6 Bln)', 'Expiry Risk (< 6 Mo)')}</span>
+              <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0" />
             </div>
-            <div className="mt-2 text-2xl font-extrabold font-mono-num text-rose-600">
+            <div className="mt-1.5 sm:mt-2 text-xl sm:text-2xl font-extrabold font-mono-num tabular-nums text-rose-600">
               {stats.expiredCount + stats.critical3mCount + stats.warning6mCount}
             </div>
-            <div className="text-xs text-neutral-500 mt-1">
+            <div className="text-[11px] sm:text-xs text-neutral-500 mt-1">
               {stats.expiredCount} EXPIRED · {stats.critical3mCount} &lt; 3 {tr('bln', 'mo')}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-5">
-            <div className="text-xs text-neutral-500 flex items-center justify-between">
-              <span>{tr('Pemakaian Periode', 'Period Consumption')}</span>
-              <TrendingUp className="w-4 h-4 text-sky-600" />
+          <div className="rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-3.5 sm:p-5">
+            <div className="text-[11px] sm:text-xs text-neutral-500 flex items-center justify-between gap-1">
+              <span className="truncate">{tr('Pemakaian Periode', 'Period Consumption')}</span>
+              <TrendingUp className="w-4 h-4 text-sky-600 shrink-0" />
             </div>
-            <div className="mt-2 text-2xl font-extrabold font-mono-num">{stats.totalPakai}</div>
-            <div className="text-xs text-neutral-500 mt-1">
+            <div className="mt-1.5 sm:mt-2 text-xl sm:text-2xl font-extrabold font-mono-num tabular-nums">{stats.totalPakai}</div>
+            <div className="text-[11px] sm:text-xs text-neutral-500 mt-1 truncate">
               PKK {stats.pakaiPkk} · Dept {stats.pakaiDept} · P3K {stats.pakaiP3k}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-5">
-            <div className="text-xs text-neutral-500 flex items-center justify-between">
-              <span>{tr('Kepatuhan Pengesahan', 'Governance Sign-Off')}</span>
-              <ClipboardCheck className="w-4 h-4 text-teal-600" />
+          <div className="rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-3.5 sm:p-5">
+            <div className="text-[11px] sm:text-xs text-neutral-500 flex items-center justify-between gap-1">
+              <span className="truncate">{tr('Kepatuhan Pengesahan', 'Governance Sign-Off')}</span>
+              <ClipboardCheck className="w-4 h-4 text-teal-600 shrink-0" />
             </div>
-            <div className="mt-2 text-2xl font-extrabold font-mono-num">
+            <div className="mt-1.5 sm:mt-2 text-xl sm:text-2xl font-extrabold font-mono-num tabular-nums">
               {stats.pkkReportsFinal}/{stats.pkkReportsTotal}
             </div>
-            <div className="text-xs text-neutral-500 mt-1">
+            <div className="text-[11px] sm:text-xs text-neutral-500 mt-1 truncate">
               Request PKK: {stats.ordersSignedFull}/{stats.ordersTotal} (3/3 TTD)
             </div>
           </div>

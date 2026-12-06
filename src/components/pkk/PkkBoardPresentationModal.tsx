@@ -147,22 +147,22 @@ export const PkkBoardPresentationModal: React.FC<PkkBoardPresentationModalProps>
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-neutral-950/95 text-white backdrop-blur-md">
       {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-6 py-3.5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-600 text-white">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 border-b border-white/10 px-4 sm:px-6 py-3 sm:py-3.5">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-emerald-600 text-white shrink-0">
             <Pill className="h-4 w-4" />
           </div>
-          <div>
-            <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+          <div className="min-w-0">
+            <div className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-emerald-400 truncate">
               {tr('Presentasi Manajemen Klinik PKK', 'PKK Clinic Management Presentation')}
             </div>
-            <div className="text-sm font-bold">
+            <div className="text-xs sm:text-sm font-bold truncate">
               {formatPeriodLong(period, language)} · PT Ajinomoto Indonesia
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => setAutoPlay((p) => !p)}
@@ -206,45 +206,45 @@ export const PkkBoardPresentationModal: React.FC<PkkBoardPresentationModalProps>
       </div>
 
       {/* Main Slide Canvas */}
-      <div className="flex-1 overflow-y-auto p-6 sm:p-10">
-        <div className="mx-auto max-w-6xl space-y-6">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-10">
+        <div className="mx-auto max-w-6xl space-y-5 sm:space-y-6">
           <div className="text-xs font-bold uppercase tracking-widest text-emerald-400">
             SLIDE {slideIndex + 1} / 5 · {slides[slideIndex]}
           </div>
 
           {slideIndex === 0 && (
-            <div className="space-y-6">
-              <h2 className="text-2xl sm:text-3xl font-extrabold">
+            <div className="space-y-5 sm:space-y-6">
+              <h2 className="text-xl sm:text-3xl font-extrabold">
                 {tr(
                   'Ketersediaan Obat & Kesiapan Operasional Klinik PKK',
                   'PKK Clinic Medicine Availability & Operational Readiness'
                 )}
               </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 sm:p-5">
                   <div className="text-xs text-neutral-400">{tr('Item Obat Aktif', 'Active Medicines')}</div>
-                  <div className="mt-2 text-3xl font-extrabold">{stats.totalMedicines}</div>
-                  <div className="mt-1 text-xs text-emerald-400">
+                  <div className="mt-1.5 sm:mt-2 text-2xl sm:text-3xl font-extrabold tabular-nums">{stats.totalMedicines}</div>
+                  <div className="mt-1 text-xs text-emerald-400 tabular-nums">
                     {stats.totalUnits.toLocaleString('id-ID')} {tr('unit fisik', 'physical units')}
                   </div>
                 </div>
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
+                <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 sm:p-5">
                   <div className="text-xs text-neutral-400">{tr('Kesehatan Stok', 'Stock Health')}</div>
-                  <div className="mt-2 text-3xl font-extrabold text-emerald-400">{stats.healthyStockPct}%</div>
+                  <div className="mt-1.5 sm:mt-2 text-2xl sm:text-3xl font-extrabold text-emerald-400 tabular-nums">{stats.healthyStockPct}%</div>
                   <div className="mt-1 text-xs text-neutral-300">
                     {stats.lowStockCount} {tr('item ≤ min', 'items ≤ min')} · {stats.outOfStockCount} {tr('habis', 'empty')}
                   </div>
                 </div>
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
+                <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 sm:p-5">
                   <div className="text-xs text-neutral-400">{tr('Keamanan Expiry Date', 'Expiry Compliance')}</div>
-                  <div className="mt-2 text-3xl font-extrabold text-amber-400">{stats.expirySafePct}%</div>
+                  <div className="mt-1.5 sm:mt-2 text-2xl sm:text-3xl font-extrabold text-amber-400 tabular-nums">{stats.expirySafePct}%</div>
                   <div className="mt-1 text-xs text-neutral-300">
                     {stats.expiredCount} {tr('expired', 'expired')} · {stats.critical3mCount} &lt; 3 {tr('bln', 'mo')}
                   </div>
                 </div>
-                <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
+                <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 sm:p-5">
                   <div className="text-xs text-neutral-400">{tr('Request Pengadaan', 'Purchase Orders')}</div>
-                  <div className="mt-2 text-3xl font-extrabold text-teal-400">
+                  <div className="mt-1.5 sm:mt-2 text-2xl sm:text-3xl font-extrabold text-teal-400 tabular-nums">
                     {stats.ordersSignedFull}/{stats.ordersTotal}
                   </div>
                   <div className="mt-1 text-xs text-neutral-300">
@@ -308,18 +308,18 @@ export const PkkBoardPresentationModal: React.FC<PkkBoardPresentationModalProps>
                   </BarChart>
                 </ResponsiveContainer>
               </div>
-              <div className="grid grid-cols-3 gap-4 text-xs">
-                <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 text-xs">
+                <div className="rounded-xl border border-white/10 bg-white/5 p-3.5 sm:p-4">
                   <div className="text-neutral-400">{tr('Klinik PKK', 'PKK Clinic')}</div>
-                  <div className="text-xl font-bold mt-1">{stats.pakaiPkk} {tr('unit', 'units')}</div>
+                  <div className="text-lg sm:text-xl font-bold mt-1 tabular-nums">{stats.pakaiPkk} {tr('unit', 'units')}</div>
                 </div>
-                <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+                <div className="rounded-xl border border-white/10 bg-white/5 p-3.5 sm:p-4">
                   <div className="text-neutral-400">{tr('Permintaan Departemen', 'Dept Distribution')}</div>
-                  <div className="text-xl font-bold mt-1">{stats.pakaiDept} {tr('unit', 'units')}</div>
+                  <div className="text-lg sm:text-xl font-bold mt-1 tabular-nums">{stats.pakaiDept} {tr('unit', 'units')}</div>
                 </div>
-                <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+                <div className="rounded-xl border border-white/10 bg-white/5 p-3.5 sm:p-4">
                   <div className="text-neutral-400">{tr('Pengisian Kotak P3K', 'First-Aid Refill')}</div>
-                  <div className="text-xl font-bold mt-1">{stats.pakaiP3k} {tr('unit', 'units')}</div>
+                  <div className="text-lg sm:text-xl font-bold mt-1 tabular-nums">{stats.pakaiP3k} {tr('unit', 'units')}</div>
                 </div>
               </div>
             </div>
@@ -392,19 +392,19 @@ export const PkkBoardPresentationModal: React.FC<PkkBoardPresentationModalProps>
                     <div
                       key={dec.id}
                       onClick={() => onToggleRatify(dec.id)}
-                      className={`cursor-pointer rounded-2xl border p-4 flex items-center justify-between gap-4 transition ${
+                      className={`cursor-pointer rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 transition ${
                         ratified ? 'border-emerald-500 bg-emerald-950/40' : 'border-white/10 bg-white/5 hover:bg-white/10'
                       }`}
                     >
                       <div>
                         <div className="font-bold text-sm flex items-center gap-2">
-                          <AlertTriangle className="w-4 h-4 text-amber-400" />
+                          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
                           {dec.title}
                         </div>
                         <p className="text-xs text-neutral-300 mt-1">{dec.desc}</p>
                       </div>
                       <span
-                        className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold shrink-0 ${
+                        className={`inline-flex items-center self-start sm:self-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold shrink-0 ${
                           ratified ? 'bg-emerald-600 text-white' : 'bg-white/10 text-neutral-200'
                         }`}
                       >
@@ -421,24 +421,24 @@ export const PkkBoardPresentationModal: React.FC<PkkBoardPresentationModalProps>
       </div>
 
       {/* Bottom Slide Navigation */}
-      <div className="flex items-center justify-between border-t border-white/10 px-6 py-3.5 text-xs">
+      <div className="flex items-center justify-between gap-2 border-t border-white/10 px-4 sm:px-6 py-3 sm:py-3.5 text-xs">
         <button
           type="button"
           disabled={slideIndex <= 0}
           onClick={() => setSlideIndex((s) => Math.max(0, s - 1))}
-          className="inline-flex items-center gap-1 rounded-xl border border-white/15 px-3.5 py-2 font-semibold disabled:opacity-30 hover:bg-white/10"
+          className="inline-flex items-center gap-1 rounded-xl border border-white/15 px-3 sm:px-3.5 py-2 font-semibold disabled:opacity-30 hover:bg-white/10"
         >
           <ChevronLeft className="w-4 h-4" />
-          {tr('Sebelumnya', 'Previous')}
+          <span className="hidden xs:inline sm:inline">{tr('Sebelumnya', 'Previous')}</span>
         </button>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {slides.map((lbl, idx) => (
             <button
               key={lbl}
               type="button"
               onClick={() => setSlideIndex(idx)}
               className={`h-2.5 rounded-full transition-all ${
-                idx === slideIndex ? 'w-8 bg-emerald-400' : 'w-2.5 bg-white/25 hover:bg-white/40'
+                idx === slideIndex ? 'w-7 sm:w-8 bg-emerald-400' : 'w-2.5 bg-white/25 hover:bg-white/40'
               }`}
               title={lbl}
             />
@@ -448,9 +448,9 @@ export const PkkBoardPresentationModal: React.FC<PkkBoardPresentationModalProps>
           type="button"
           disabled={slideIndex >= 4}
           onClick={() => setSlideIndex((s) => Math.min(4, s + 1))}
-          className="inline-flex items-center gap-1 rounded-xl border border-white/15 px-3.5 py-2 font-semibold disabled:opacity-30 hover:bg-white/10"
+          className="inline-flex items-center gap-1 rounded-xl border border-white/15 px-3 sm:px-3.5 py-2 font-semibold disabled:opacity-30 hover:bg-white/10"
         >
-          {tr('Berikutnya', 'Next')}
+          <span className="hidden xs:inline sm:inline">{tr('Berikutnya', 'Next')}</span>
           <ChevronRight className="w-4 h-4" />
         </button>
       </div>
