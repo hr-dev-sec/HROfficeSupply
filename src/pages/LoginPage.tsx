@@ -18,6 +18,7 @@ import {
 import { AppearanceControls } from '../components/common/AppearanceControls';
 import { AjiuLogoBadge, HseLogoBadge } from '../components/common/BrandEmblems';
 import { ShareAccessModal } from '../components/common/ShareAccessModal';
+import { InteractiveIsoBackground } from '../components/landing/InteractiveIsoBackground';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
@@ -35,11 +36,13 @@ export const LoginPage: React.FC = () => {
     clearSessionExpiredReason,
   } = useAuth();
   const { store } = useSupplyHub();
-  const { activePreset } = useTheme();
+  const { theme, activePreset } = useTheme();
   const { tr } = useLanguage();
   const { toast } = useToast();
   const navigate = useNavigate();
 
+  const [leftMouse, setLeftMouse] = useState({ x: 0.45, y: 0.35 });
+  const [rightMouse, setRightMouse] = useState({ x: 0.6, y: 0.35 });
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
@@ -86,11 +89,26 @@ export const LoginPage: React.FC = () => {
     <div className="min-h-screen grid lg:grid-cols-12 bg-theme-canvas transition-colors duration-300">
       {/* Left Brand Panel */}
       <div
+        onMouseMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          setLeftMouse({
+            x: (e.clientX - rect.left) / Math.max(rect.width, 1),
+            y: (e.clientY - rect.top) / Math.max(rect.height, 1),
+          });
+        }}
         className="lg:col-span-5 relative overflow-hidden text-white p-6 sm:p-10 xl:p-14 flex flex-col justify-between transition-all duration-300"
         style={{
           background: `linear-gradient(135deg, ${activePreset.loginFrom}, ${activePreset.loginVia}, ${activePreset.loginTo})`,
         }}
       >
+        <InteractiveIsoBackground
+          contained
+          primaryColor={activePreset.primary}
+          accentColor={activePreset.accent}
+          darkBackdrop
+          mouseNormX={leftMouse.x}
+          mouseNormY={leftMouse.y}
+        />
         <div className="space-y-6 sm:space-y-8 relative z-10">
           <div className="flex items-center justify-between gap-3">
             <Link
@@ -209,8 +227,26 @@ export const LoginPage: React.FC = () => {
       </div>
 
       {/* Right Login Form & One-Click Demo Accounts */}
-      <div className="lg:col-span-7 flex flex-col justify-between p-5 sm:p-8 lg:p-10 xl:p-14">
-        <div className="hidden lg:flex items-center justify-end gap-2.5">
+      <div
+        onMouseMove={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          setRightMouse({
+            x: (e.clientX - rect.left) / Math.max(rect.width, 1),
+            y: (e.clientY - rect.top) / Math.max(rect.height, 1),
+          });
+        }}
+        className="lg:col-span-7 relative overflow-hidden flex flex-col justify-between p-5 sm:p-8 lg:p-10 xl:p-14"
+      >
+        <InteractiveIsoBackground
+          contained
+          subtle
+          primaryColor={activePreset.primary}
+          accentColor={activePreset.accent}
+          darkBackdrop={theme === 'dark'}
+          mouseNormX={rightMouse.x}
+          mouseNormY={rightMouse.y}
+        />
+        <div className="relative z-20 hidden lg:flex items-center justify-end gap-2.5">
           <button
             type="button"
             onClick={() => setShareOpen(true)}
@@ -222,7 +258,7 @@ export const LoginPage: React.FC = () => {
           <AppearanceControls />
         </div>
 
-        <div className="w-full max-w-xl mx-auto my-auto py-4 space-y-6 sm:space-y-7">
+        <div className="relative z-10 w-full max-w-xl mx-auto my-auto py-4 space-y-6 sm:space-y-7">
           <div>
             <h2 className="text-2xl font-extrabold font-display text-[#1F2328] dark:text-white">
               {tr('Masuk ke Ruang Kerja', 'Sign In to Workspace')}

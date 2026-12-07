@@ -7,6 +7,8 @@ interface InteractiveIsoBackgroundProps {
   darkBackdrop: boolean;
   mouseNormX: number;
   mouseNormY: number;
+  contained?: boolean;
+  subtle?: boolean;
 }
 
 interface FloatingParticle {
@@ -27,7 +29,10 @@ export const InteractiveIsoBackground: React.FC<InteractiveIsoBackgroundProps> =
   darkBackdrop,
   mouseNormX,
   mouseNormY,
+  contained = false,
+  subtle = false,
 }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const pointerRef = useRef({ x: -9999, y: -9999, active: false });
 
@@ -41,15 +46,20 @@ export const InteractiveIsoBackground: React.FC<InteractiveIsoBackgroundProps> =
     my.set(mouseNormY);
   }, [mouseNormX, mouseNormY, mx, my]);
 
-  const spotlightBg = useMotionTemplate`radial-gradient(680px circle at calc(${smoothX} * 100%) calc(${smoothY} * 100%), ${
+  const spotlightBg = useMotionTemplate`radial-gradient(640px circle at calc(${smoothX} * 100%) calc(${smoothY} * 100%), ${
     darkBackdrop
-      ? 'rgba(255, 255, 255, 0.08), rgba(var(--brand-primary-rgb), 0.14) 36%, transparent 72%'
+      ? subtle
+        ? 'rgba(255, 255, 255, 0.05), rgba(var(--brand-primary-rgb), 0.09) 36%, transparent 72%'
+        : 'rgba(255, 255, 255, 0.08), rgba(var(--brand-primary-rgb), 0.14) 36%, transparent 72%'
+      : subtle
+      ? 'rgba(var(--brand-accent-rgb), 0.09), rgba(var(--brand-primary-rgb), 0.04) 38%, transparent 72%'
       : 'rgba(var(--brand-accent-rgb), 0.14), rgba(var(--brand-primary-rgb), 0.06) 38%, transparent 72%'
   })`;
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -63,7 +73,7 @@ export const InteractiveIsoBackground: React.FC<InteractiveIsoBackgroundProps> =
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     const particles: FloatingParticle[] = [];
-    const PARTICLE_COUNT = 38;
+    const PARTICLE_COUNT = subtle ? 22 : contained ? 28 : 38;
 
     const initParticles = (w: number, h: number) => {
       particles.length = 0;
@@ -71,10 +81,10 @@ export const InteractiveIsoBackground: React.FC<InteractiveIsoBackgroundProps> =
         particles.push({
           x: Math.random() * w,
           y: Math.random() * h,
-          vx: (Math.random() - 0.5) * 0.38,
-          vy: -0.15 - Math.random() * 0.25,
-          size: 2.2 + Math.random() * 3.4,
-          alpha: 0.22 + Math.random() * 0.45,
+          vx: (Math.random() - 0.5) * 0.36,
+          vy: -0.14 - Math.random() * 0.24,
+          size: (subtle ? 1.8 : 2.2) + Math.random() * (subtle ? 2.4 : 3.4),
+          alpha: (subtle ? 0.14 : 0.22) + Math.random() * (subtle ? 0.28 : 0.45),
           phase: Math.random() * Math.PI * 2,
           colorIndex: (i % 3) as 0 | 1 | 2,
           shape: i % 3 === 0 ? 'diamond' : 'dot',
@@ -83,8 +93,14 @@ export const InteractiveIsoBackground: React.FC<InteractiveIsoBackgroundProps> =
     };
 
     const resize = () => {
-      width = window.innerWidth;
-      height = window.innerHeight;
+      if (contained) {
+        const rect = container.getBoundingClientRect();
+        width = Math.max(rect.width, 1);
+        height = Math.max(rect.height, 1);
+      } else {
+        width = window.innerWidth;
+        height = window.innerHeight;
+      }
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -95,9 +111,25 @@ export const InteractiveIsoBackground: React.FC<InteractiveIsoBackgroundProps> =
 
     resize();
     window.addEventListener('resize', resize);
+    const resizeObserver =
+      contained && typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => resize())
+        : null;
+    if (resizeObserver) resizeObserver.observe(container);
 
     const handleMove = (e: PointerEvent) => {
-      pointerRef.current = { x: e.clientX, y: e.clientY, active: true };
+      if (contained) {
+        const rect = container.getBoundingClientRect();
+        const lx = e.clientX - rect.left;
+        const ly = e.clientY - rect.top;
+        if (lx >= -60 && lx <= rect.width + 60 && ly >= -60 && ly <= rect.height + 60) {
+          pointerRef.current = { x: lx, y: ly, active: true };
+        } else {
+          pointerRef.current.active = false;
+        }
+      } else {
+        pointerRef.current = { x: e.clientX, y: e.clientY, active: true };
+      }
     };
     const handleLeave = () => {
       pointerRef.current.active = false;
@@ -116,7 +148,6 @@ export const InteractiveIsoBackground: React.FC<InteractiveIsoBackgroundProps> =
 
       const ptr = pointerRef.current;
 
-      // Subtle isometric lattice shimmer near pointer
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
         if (!prefersReducedMotion) {
@@ -140,14 +171,15 @@ export const InteractiveIsoBackground: React.FC<InteractiveIsoBackgroundProps> =
           if (p.x > width + 24) p.x = -24;
         }
 
-        // Draw subtle constellation links to nearby nodes
         for (let j = i + 1; j < particles.length; j++) {
           const q = particles[j];
           const lx = p.x - q.x;
           const ly = p.y - q.y;
           const lDistSq = lx * lx + ly * ly;
           if (lDistSq < 19600) {
-            const strength = (1 - Math.sqrt(lDistSq) / 140) * (darkBackdrop ? 0.14 : 0.09);
+            const strength =
+              (1 - Math.sqrt(lDistSq) / 140) *
+              (subtle ? (darkBackdrop ? 0.09 : 0.055) : darkBackdrop ? 0.14 : 0.09);
             ctx.strokeStyle = darkBackdrop
               ? `rgba(255, 255, 255, ${strength.toFixed(3)})`
               : `rgba(17, 19, 23, ${strength.toFixed(3)})`;
@@ -159,13 +191,12 @@ export const InteractiveIsoBackground: React.FC<InteractiveIsoBackgroundProps> =
           }
         }
 
-        // Draw pointer tether if close
         if (ptr.active) {
           const pdx = p.x - ptr.x;
           const pdy = p.y - ptr.y;
           const pDist = Math.sqrt(pdx * pdx + pdy * pdy);
           if (pDist < 175) {
-            const lineAlpha = (1 - pDist / 175) * (darkBackdrop ? 0.28 : 0.16);
+            const lineAlpha = (1 - pDist / 175) * (subtle ? 0.14 : darkBackdrop ? 0.28 : 0.16);
             ctx.strokeStyle = darkBackdrop
               ? `rgba(247, 201, 72, ${lineAlpha.toFixed(3)})`
               : `rgba(var(--brand-primary-rgb), ${lineAlpha.toFixed(3)})`;
@@ -203,19 +234,32 @@ export const InteractiveIsoBackground: React.FC<InteractiveIsoBackgroundProps> =
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
+      if (resizeObserver) resizeObserver.disconnect();
       window.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerleave', handleLeave);
     };
-  }, [accentColor, darkBackdrop, primaryColor]);
+  }, [accentColor, contained, darkBackdrop, primaryColor, subtle]);
 
   return (
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+    <div
+      ref={containerRef}
+      aria-hidden="true"
+      className={`pointer-events-none ${contained ? 'absolute' : 'fixed'} inset-0 z-0 overflow-hidden`}
+    >
       {/* Subtle Isometric Architectural Grid Layer */}
       <motion.div
         animate={{ backgroundPosition: ['0px 0px', '64px 32px'] }}
         transition={{ duration: 28, repeat: Infinity, ease: 'linear' }}
-        className={`absolute inset-0 ${darkBackdrop ? 'opacity-[0.16]' : 'opacity-[0.35]'}`}
+        className={`absolute inset-0 ${
+          subtle
+            ? darkBackdrop
+              ? 'opacity-[0.1]'
+              : 'opacity-[0.22]'
+            : darkBackdrop
+            ? 'opacity-[0.16]'
+            : 'opacity-[0.35]'
+        }`}
         style={{
           backgroundImage: darkBackdrop
             ? 'linear-gradient(to right, rgba(255, 255, 255, 0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(255, 255, 255, 0.08) 1px, transparent 1px)'
@@ -232,7 +276,7 @@ export const InteractiveIsoBackground: React.FC<InteractiveIsoBackgroundProps> =
         animate={{ x: [0, 38, -16, 0], y: [0, -26, 18, 0], scale: [1, 1.08, 0.96, 1] }}
         transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
         className={`absolute -top-36 right-[4%] w-[520px] h-[520px] rounded-full blur-[130px] ${
-          darkBackdrop ? 'opacity-[0.22]' : 'opacity-[0.14]'
+          subtle ? 'opacity-[0.08]' : darkBackdrop ? 'opacity-[0.22]' : 'opacity-[0.14]'
         }`}
         style={{ backgroundColor: primaryColor }}
       />
@@ -240,18 +284,20 @@ export const InteractiveIsoBackground: React.FC<InteractiveIsoBackgroundProps> =
         animate={{ x: [0, -32, 22, 0], y: [0, 28, -18, 0], scale: [1, 0.94, 1.07, 1] }}
         transition={{ duration: 22, repeat: Infinity, ease: 'easeInOut' }}
         className={`absolute -bottom-44 -left-20 w-[560px] h-[560px] rounded-full blur-[140px] ${
-          darkBackdrop ? 'opacity-[0.18]' : 'opacity-[0.14]'
+          subtle ? 'opacity-[0.08]' : darkBackdrop ? 'opacity-[0.18]' : 'opacity-[0.14]'
         }`}
         style={{ backgroundColor: accentColor }}
       />
-      <motion.div
-        animate={{ x: [0, 24, -24, 0], y: [0, 16, -22, 0] }}
-        transition={{ duration: 24, repeat: Infinity, ease: 'easeInOut' }}
-        className={`hidden md:block absolute top-[28%] left-[38%] w-[360px] h-[360px] rounded-full blur-[130px] ${
-          darkBackdrop ? 'opacity-[0.13]' : 'opacity-[0.08]'
-        }`}
-        style={{ backgroundColor: '#2AD8A6' }}
-      />
+      {!subtle && (
+        <motion.div
+          animate={{ x: [0, 24, -24, 0], y: [0, 16, -22, 0] }}
+          transition={{ duration: 24, repeat: Infinity, ease: 'easeInOut' }}
+          className={`hidden md:block absolute top-[28%] left-[38%] w-[360px] h-[360px] rounded-full blur-[130px] ${
+            darkBackdrop ? 'opacity-[0.13]' : 'opacity-[0.08]'
+          }`}
+          style={{ backgroundColor: '#2AD8A6' }}
+        />
+      )}
 
       {/* Interactive Pointer Spotlight */}
       <motion.div className="absolute inset-0" style={{ background: spotlightBg }} />
