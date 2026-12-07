@@ -29,7 +29,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
         <button
           type="button"
           onClick={onAction}
-          className="mt-5 px-4 py-2 rounded-xl bg-[#E60012] hover:bg-[#C4000F] text-white text-sm font-medium transition-colors whitespace-nowrap"
+          className="mt-5 px-4 py-2 rounded-xl bg-theme-primary text-white text-sm font-medium transition-colors whitespace-nowrap cursor-pointer"
         >
           {actionLabel}
         </button>

@@ -47,7 +47,7 @@ interface CartLine {
 export const PublicRequestPage: React.FC = () => {
   const { user } = useAuth();
   const { store, createItemRequest } = useSupplyHub();
-  const { activePreset } = useTheme();
+  const { activePreset, isDuoMode } = useTheme();
   const { tr, language } = useLanguage();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -405,8 +405,16 @@ export const PublicRequestPage: React.FC = () => {
       {/* Top Bar */}
       <header className="sticky top-0 z-40 px-3 sm:px-6 lg:px-10 pt-3">
         <div
-          className="w-full max-w-[1440px] mx-auto rounded-2xl border bg-white/88 dark:bg-[#12151B]/90 backdrop-blur-2xl shadow-[0_10px_32px_-14px_rgba(24,26,32,0.14)]"
-          style={{ borderColor: `rgba(var(--brand-accent-rgb), 0.28)` }}
+          className={`w-full max-w-[1440px] mx-auto rounded-2xl border backdrop-blur-2xl transition-colors duration-300 ${
+            isDuoMode
+              ? 'bg-[#111318]/95 text-neutral-100 shadow-[0_14px_36px_-14px_rgba(0,0,0,0.45)]'
+              : 'bg-white/88 dark:bg-[#12151B]/90 shadow-[0_10px_32px_-14px_rgba(24,26,32,0.14)]'
+          }`}
+          style={{
+            borderColor: isDuoMode
+              ? 'rgba(255, 255, 255, 0.14)'
+              : `rgba(var(--brand-accent-rgb), 0.28)`,
+          }}
         >
           <div
             className="h-[2px] w-full rounded-t-2xl opacity-85"
@@ -422,7 +430,11 @@ export const PublicRequestPage: React.FC = () => {
               </span>
             </Link>
 
-            <nav className="hidden lg:flex items-center gap-6 text-xs font-semibold text-neutral-600 dark:text-neutral-300">
+            <nav
+              className={`hidden lg:flex items-center gap-6 text-xs font-semibold ${
+                isDuoMode ? 'text-neutral-300' : 'text-neutral-600 dark:text-neutral-300'
+              }`}
+            >
               <Link to="/" className="hover:text-theme-primary transition-colors whitespace-nowrap shrink-0">
                 {tr('Beranda', 'Home')}
               </Link>
@@ -443,7 +455,7 @@ export const PublicRequestPage: React.FC = () => {
                 <AjiuLogoBadge size="sm" />
                 <HseLogoBadge size="sm" />
               </div>
-              <AppearanceControls compact />
+              <AppearanceControls compact onDarkSurface={isDuoMode} />
               <button
                 type="button"
                 onClick={() => navigate(user ? '/app/requests' : '/login')}

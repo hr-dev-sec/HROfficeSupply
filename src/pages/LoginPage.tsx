@@ -214,7 +214,7 @@ export const LoginPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setShareOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] hover:bg-neutral-50 dark:hover:bg-neutral-800 text-xs font-semibold text-neutral-700 dark:text-neutral-200 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] hover:border-theme-primary hover:bg-neutral-50 dark:hover:bg-neutral-800 text-xs font-semibold text-neutral-700 dark:text-neutral-200 transition-colors cursor-pointer"
           >
             <Share2 className="w-3.5 h-3.5 text-theme-primary" />
             <span>{tr('Berbagi', 'Share')}</span>
@@ -305,7 +305,7 @@ export const LoginPage: React.FC = () => {
                     'Contoh: mahmud atau mahmud.nurdiansyah@ajinomoto.co.id',
                     'e.g., mahmud or mahmud.nurdiansyah@ajinomoto.co.id'
                   )}
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-sm focus:outline-none"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-sm focus:outline-none focus:border-theme-primary transition-colors"
                 />
               </div>
             </div>
@@ -325,13 +325,13 @@ export const LoginPage: React.FC = () => {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={tr('Masukkan kata sandi (demo123)', 'Enter password (demo123)')}
-                  className="w-full pl-10 pr-11 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-sm focus:outline-none"
+                  className="w-full pl-10 pr-11 py-2.5 rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-sm focus:outline-none focus:border-theme-primary transition-colors"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPwd((v) => !v)}
                   aria-label={showPwd ? tr('Sembunyikan kata sandi', 'Hide password') : tr('Tampilkan kata sandi', 'Show password')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
                 >
                   {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>

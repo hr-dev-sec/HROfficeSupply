@@ -111,7 +111,15 @@ export const SettingsPage: React.FC = () => {
     importBackupJson,
     resetDemoData,
   } = useSupplyHub();
-  const { theme, setTheme, colorTheme, setColorTheme, activePreset } = useTheme();
+  const {
+    displayMode,
+    setDisplayMode,
+    darkTone,
+    setDarkTone,
+    colorTheme,
+    setColorTheme,
+    activePreset,
+  } = useTheme();
   const { language, setLanguage, tr } = useLanguage();
   const { toast } = useToast();
   const location = useLocation();
@@ -629,67 +637,128 @@ export const SettingsPage: React.FC = () => {
             })}
           </div>
 
-          {/* Mode + Language Row */}
-          <div className="grid sm:grid-cols-2 gap-3 pt-2 border-t border-neutral-100 dark:border-neutral-800 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-neutral-600 dark:text-neutral-300">
-                {tr('Mode Tampilan', 'Display Mode')}
-              </span>
-              <div className="flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800">
-                <button
-                  type="button"
-                  onClick={() => setTheme('light')}
-                  className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                    theme === 'light' ? 'bg-white text-black shadow-sm' : 'text-neutral-500'
-                  }`}
-                >
-                  {tr('Terang', 'Light')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTheme('dark')}
-                  className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                    theme === 'dark' ? 'bg-[#171A1F] text-white shadow-sm' : 'text-neutral-500'
-                  }`}
-                >
-                  {tr('Gelap', 'Dark')}
-                </button>
+          {/* Mode + Dark Blend + Language Row */}
+          <div className="space-y-3 pt-2 border-t border-neutral-100 dark:border-neutral-800 text-xs">
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-neutral-600 dark:text-neutral-300">
+                  {tr('Mode Tampilan', 'Display Mode')}
+                </span>
+                <div className="flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800">
+                  <button
+                    type="button"
+                    onClick={() => setDisplayMode('light')}
+                    className={`px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer whitespace-nowrap ${
+                      displayMode === 'light'
+                        ? 'bg-white text-black shadow-sm'
+                        : 'text-neutral-500 hover:text-neutral-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {tr('Terang', 'Light')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDisplayMode('duo')}
+                    className={`px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer whitespace-nowrap ${
+                      displayMode === 'duo'
+                        ? 'bg-[#111318] text-white shadow-sm'
+                        : 'text-neutral-500 hover:text-neutral-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {tr('Perpaduan', 'Duo')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDisplayMode('dark')}
+                    className={`px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer whitespace-nowrap ${
+                      displayMode === 'dark'
+                        ? 'bg-[#171A1F] text-white shadow-sm'
+                        : 'text-neutral-500 hover:text-neutral-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {tr('Gelap', 'Dark')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-neutral-600 dark:text-neutral-300 inline-flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-neutral-400" />
+                  {tr('Bahasa', 'Language')}
+                </span>
+                <div className="flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLanguage('id');
+                      setSettingsForm((prev) => ({ ...prev, language: 'id' }));
+                    }}
+                    className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                      language === 'id'
+                        ? 'bg-white dark:bg-[#171A1F] text-neutral-900 dark:text-white shadow-sm'
+                        : 'text-neutral-500'
+                    }`}
+                  >
+                    Indonesia
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLanguage('en');
+                      setSettingsForm((prev) => ({ ...prev, language: 'en' }));
+                    }}
+                    className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                      language === 'en'
+                        ? 'bg-white dark:bg-[#171A1F] text-neutral-900 dark:text-white shadow-sm'
+                        : 'text-neutral-500'
+                    }`}
+                  >
+                    English
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-neutral-600 dark:text-neutral-300 inline-flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5 text-neutral-400" />
-                {tr('Bahasa', 'Language')}
-              </span>
-              <div className="flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-neutral-100/80 dark:border-neutral-800/80">
+              <div>
+                <div className="font-semibold text-neutral-600 dark:text-neutral-300">
+                  {tr('Perpaduan Dark Theme', 'Dark Theme Blend')}
+                </div>
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                  {tr(
+                    'Pilih gelap berpadu warna tema aktif atau obsidian netral.',
+                    'Choose dark surfaces tinted with active theme hue or neutral obsidian.'
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
-                    setLanguage('id');
-                    setSettingsForm((prev) => ({ ...prev, language: 'id' }));
+                    setDarkTone('tinted');
+                    if (displayMode === 'light') setDisplayMode('dark');
                   }}
-                  className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                    language === 'id'
+                  className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer whitespace-nowrap ${
+                    darkTone === 'tinted'
                       ? 'bg-white dark:bg-[#171A1F] text-neutral-900 dark:text-white shadow-sm'
                       : 'text-neutral-500'
                   }`}
                 >
-                  Indonesia
+                  {tr('Nuansa Warna Tema', 'Theme Blend')}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setLanguage('en');
-                    setSettingsForm((prev) => ({ ...prev, language: 'en' }));
+                    setDarkTone('obsidian');
+                    if (displayMode === 'light') setDisplayMode('dark');
                   }}
-                  className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                    language === 'en'
+                  className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer whitespace-nowrap ${
+                    darkTone === 'obsidian'
                       ? 'bg-white dark:bg-[#171A1F] text-neutral-900 dark:text-white shadow-sm'
                       : 'text-neutral-500'
                   }`}
                 >
-                  English
+                  {tr('Obsidian Netral', 'Neutral Obsidian')}
                 </button>
               </div>
             </div>

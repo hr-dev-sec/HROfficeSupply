@@ -272,7 +272,7 @@ export const AppShell: React.FC = () => {
     markAllNotificationsRead,
     resetDemoData,
   } = useSupplyHub();
-  const { activePreset } = useTheme();
+  const { activePreset, isDuoMode } = useTheme();
   const { tr, language } = useLanguage();
   const { toast } = useToast();
   const navigate = useNavigate();
@@ -708,6 +708,10 @@ export const AppShell: React.FC = () => {
     ? tr('Sync...', 'Syncing...')
     : tr('DB Aktif', 'DB Live');
 
+  const hdrBtnClass = isDuoMode
+    ? 'border-white/15 bg-white/10 text-neutral-200 hover:bg-white/15 hover:border-white/25 hover:text-white'
+    : 'border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] text-neutral-700 dark:text-neutral-200 hover:border-neutral-300 dark:hover:border-neutral-600';
+
   return (
     <div className="min-h-screen flex bg-theme-canvas text-[#1F2328] dark:text-[#F1F3F5] transition-colors duration-300">
       {/* Mobile / Fullscreen Drawer Backdrop */}
@@ -722,7 +726,11 @@ export const AppShell: React.FC = () => {
 
       {/* Sidebar */}
       <aside
-        className={`no-print fixed top-0 left-0 z-50 h-[100dvh] flex flex-col border-r border-neutral-200/85 dark:border-neutral-800/90 bg-white/95 dark:bg-[#14171D]/95 backdrop-blur-md transition-all duration-200 shrink-0 overflow-hidden ${
+        className={`no-print fixed top-0 left-0 z-50 h-[100dvh] flex flex-col border-r backdrop-blur-md transition-all duration-200 shrink-0 overflow-hidden ${
+          isDuoMode
+            ? 'border-white/10 bg-[#111318] text-neutral-100'
+            : 'border-neutral-200/85 dark:border-neutral-800/90 bg-white/95 dark:bg-[#14171D]/95'
+        } ${
           collapsed && !isFullscreenMode ? 'w-[78px]' : 'w-[min(85vw,272px)] sm:w-[272px]'
         } ${
           isFullscreenMode
@@ -751,7 +759,11 @@ export const AppShell: React.FC = () => {
         />
 
         {/* Sidebar Brand Header */}
-        <div className="relative h-16 px-3.5 flex items-center justify-between border-b border-neutral-200/75 dark:border-neutral-800/80 shrink-0">
+        <div
+          className={`relative h-16 px-3.5 flex items-center justify-between border-b shrink-0 ${
+            isDuoMode ? 'border-white/10' : 'border-neutral-200/75 dark:border-neutral-800/80'
+          }`}
+        >
           <button
             type="button"
             onClick={() => navigate('/app/dashboard')}
@@ -771,7 +783,11 @@ export const AppShell: React.FC = () => {
                 <div className="font-display font-bold text-[15px] tracking-tight truncate leading-tight">
                   HR SupplyHub
                 </div>
-                <div className="text-[10.5px] text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+                <div
+                  className={`text-[10.5px] truncate mt-0.5 ${
+                    isDuoMode ? 'text-neutral-400' : 'text-neutral-500 dark:text-neutral-400'
+                  }`}
+                >
                   {isPkkOnly ? 'Klinik PKK · HR Dept' : 'HR Dept · Mojokerto Factory'}
                 </div>
               </div>
@@ -781,7 +797,11 @@ export const AppShell: React.FC = () => {
             <button
               type="button"
               onClick={() => setCollapsed((c) => !c)}
-              className="hidden xl:inline-flex items-center justify-center w-7 h-7 rounded-lg border border-neutral-200/80 dark:border-neutral-700/80 bg-white/80 dark:bg-neutral-800/70 text-neutral-500 hover:text-theme-primary hover:border-theme-primary/50 transition-colors cursor-pointer shrink-0"
+              className={`hidden xl:inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                isDuoMode
+                  ? 'border-white/15 bg-white/10 text-neutral-300 hover:text-white hover:border-theme-primary/70'
+                  : 'border-neutral-200/80 dark:border-neutral-700/80 bg-white/80 dark:bg-neutral-800/70 text-neutral-500 hover:text-theme-primary hover:border-theme-primary/50'
+              }`}
               aria-label={collapsed ? tr('Perluas sidebar', 'Expand sidebar') : tr('Ciutkan sidebar', 'Collapse sidebar')}
               title={collapsed ? tr('Perluas sidebar', 'Expand sidebar') : tr('Ciutkan sidebar', 'Collapse sidebar')}
             >
@@ -791,7 +811,11 @@ export const AppShell: React.FC = () => {
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
-            className={`${isFullscreenMode ? 'inline-flex' : 'xl:hidden'} p-1.5 rounded-lg text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 cursor-pointer`}
+            className={`${isFullscreenMode ? 'inline-flex' : 'xl:hidden'} p-1.5 rounded-lg cursor-pointer ${
+              isDuoMode
+                ? 'text-neutral-300 hover:bg-white/10'
+                : 'text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+            }`}
             aria-label={tr('Tutup menu', 'Close menu')}
           >
             <X className="w-4 h-4" />
@@ -802,10 +826,14 @@ export const AppShell: React.FC = () => {
         {(!collapsed || isFullscreenMode) && isPkkOnly && (
           <div className="relative px-3 pt-3 pb-1 shrink-0">
             <div
-              className="grid grid-cols-3 divide-x divide-neutral-200/75 dark:divide-neutral-800/80 rounded-xl border border-neutral-200/80 dark:border-neutral-800/90 overflow-hidden"
+              className={`grid grid-cols-3 divide-x rounded-xl border overflow-hidden ${
+                isDuoMode
+                  ? 'divide-white/10 border-white/12'
+                  : 'divide-neutral-200/75 dark:divide-neutral-800/80 border-neutral-200/80 dark:border-neutral-800/90'
+              }`}
               style={{
                 background:
-                  'linear-gradient(180deg, rgba(var(--brand-primary-rgb), 0.045) 0%, rgba(var(--brand-primary-rgb), 0.015) 100%)',
+                  'linear-gradient(180deg, rgba(var(--brand-primary-rgb), 0.06) 0%, rgba(var(--brand-primary-rgb), 0.02) 100%)',
               }}
             >
               <button
@@ -814,13 +842,23 @@ export const AppShell: React.FC = () => {
                   navigate('/app/pkk-medicines');
                   setMobileOpen(false);
                 }}
-                className="px-2 py-2 text-center hover:bg-white/70 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                className={`px-2 py-2 text-center transition-colors cursor-pointer ${
+                  isDuoMode ? 'hover:bg-white/10' : 'hover:bg-white/70 dark:hover:bg-neutral-800/50'
+                }`}
                 title={tr('Buka Monitoring Obat PKK', 'Open PKK Medicine Monitoring')}
               >
-                <div className="font-mono-num text-[13px] font-bold text-[#1F2328] dark:text-neutral-100 leading-none">
+                <div
+                  className={`font-mono-num text-[13px] font-bold leading-none ${
+                    isDuoMode ? 'text-white' : 'text-[#1F2328] dark:text-neutral-100'
+                  }`}
+                >
                   {sidebarSummary.activePkk}
                 </div>
-                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1 truncate">
+                <div
+                  className={`text-[10px] mt-1 truncate ${
+                    isDuoMode ? 'text-neutral-400' : 'text-neutral-500 dark:text-neutral-400'
+                  }`}
+                >
                   {tr('Obat PKK', 'PKK Meds')}
                 </div>
               </button>
@@ -830,13 +868,23 @@ export const AppShell: React.FC = () => {
                   navigate('/app/pkk-orders');
                   setMobileOpen(false);
                 }}
-                className="px-2 py-2 text-center hover:bg-white/70 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                className={`px-2 py-2 text-center transition-colors cursor-pointer ${
+                  isDuoMode ? 'hover:bg-white/10' : 'hover:bg-white/70 dark:hover:bg-neutral-800/50'
+                }`}
                 title={tr('Buka Request Obat PKK', 'Open PKK Purchase Orders')}
               >
-                <div className="font-mono-num text-[13px] font-bold text-[#1F2328] dark:text-neutral-100 leading-none">
+                <div
+                  className={`font-mono-num text-[13px] font-bold leading-none ${
+                    isDuoMode ? 'text-white' : 'text-[#1F2328] dark:text-neutral-100'
+                  }`}
+                >
                   {sidebarSummary.pkkOrders}
                 </div>
-                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1 truncate">
+                <div
+                  className={`text-[10px] mt-1 truncate ${
+                    isDuoMode ? 'text-neutral-400' : 'text-neutral-500 dark:text-neutral-400'
+                  }`}
+                >
                   {tr('Order PKK', 'Orders')}
                 </div>
               </button>
@@ -846,13 +894,23 @@ export const AppShell: React.FC = () => {
                   navigate('/app/reports');
                   setMobileOpen(false);
                 }}
-                className="px-2 py-2 text-center hover:bg-white/70 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                className={`px-2 py-2 text-center transition-colors cursor-pointer ${
+                  isDuoMode ? 'hover:bg-white/10' : 'hover:bg-white/70 dark:hover:bg-neutral-800/50'
+                }`}
                 title={tr('Buka Laporan Obat PKK', 'Open PKK Reports')}
               >
-                <div className="font-mono-num text-[13px] font-bold text-[#1F2328] dark:text-neutral-100 leading-none">
+                <div
+                  className={`font-mono-num text-[13px] font-bold leading-none ${
+                    isDuoMode ? 'text-white' : 'text-[#1F2328] dark:text-neutral-100'
+                  }`}
+                >
                   {sidebarSummary.pkkReports}
                 </div>
-                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1 truncate">
+                <div
+                  className={`text-[10px] mt-1 truncate ${
+                    isDuoMode ? 'text-neutral-400' : 'text-neutral-500 dark:text-neutral-400'
+                  }`}
+                >
                   {tr('Laporan', 'Reports')}
                 </div>
               </button>
@@ -862,10 +920,14 @@ export const AppShell: React.FC = () => {
         {(!collapsed || isFullscreenMode) && !isPkkOnly && visibleNav.some((n) => n.to === '/app/items') && (
           <div className="relative px-3 pt-3 pb-1 shrink-0">
             <div
-              className="grid grid-cols-3 divide-x divide-neutral-200/75 dark:divide-neutral-800/80 rounded-xl border border-neutral-200/80 dark:border-neutral-800/90 overflow-hidden"
+              className={`grid grid-cols-3 divide-x rounded-xl border overflow-hidden ${
+                isDuoMode
+                  ? 'divide-white/10 border-white/12'
+                  : 'divide-neutral-200/75 dark:divide-neutral-800/80 border-neutral-200/80 dark:border-neutral-800/90'
+              }`}
               style={{
                 background:
-                  'linear-gradient(180deg, rgba(var(--brand-primary-rgb), 0.045) 0%, rgba(var(--brand-primary-rgb), 0.015) 100%)',
+                  'linear-gradient(180deg, rgba(var(--brand-primary-rgb), 0.06) 0%, rgba(var(--brand-primary-rgb), 0.02) 100%)',
               }}
             >
               <button
@@ -874,13 +936,23 @@ export const AppShell: React.FC = () => {
                   navigate('/app/items');
                   setMobileOpen(false);
                 }}
-                className="px-2 py-2 text-center hover:bg-white/70 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                className={`px-2 py-2 text-center transition-colors cursor-pointer ${
+                  isDuoMode ? 'hover:bg-white/10' : 'hover:bg-white/70 dark:hover:bg-neutral-800/50'
+                }`}
                 title={tr('Buka Master Item Stok', 'Open Stock Master Items')}
               >
-                <div className="font-mono-num text-[13px] font-bold text-[#1F2328] dark:text-neutral-100 leading-none">
+                <div
+                  className={`font-mono-num text-[13px] font-bold leading-none ${
+                    isDuoMode ? 'text-white' : 'text-[#1F2328] dark:text-neutral-100'
+                  }`}
+                >
                   {sidebarSummary.activeItems}
                 </div>
-                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1 truncate">
+                <div
+                  className={`text-[10px] mt-1 truncate ${
+                    isDuoMode ? 'text-neutral-400' : 'text-neutral-500 dark:text-neutral-400'
+                  }`}
+                >
                   {tr('Item', 'Items')}
                 </div>
               </button>
@@ -890,13 +962,23 @@ export const AppShell: React.FC = () => {
                   navigate('/app/pkk-medicines');
                   setMobileOpen(false);
                 }}
-                className="px-2 py-2 text-center hover:bg-white/70 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                className={`px-2 py-2 text-center transition-colors cursor-pointer ${
+                  isDuoMode ? 'hover:bg-white/10' : 'hover:bg-white/70 dark:hover:bg-neutral-800/50'
+                }`}
                 title={tr('Buka Monitoring Obat PKK', 'Open PKK Medicine Monitoring')}
               >
-                <div className="font-mono-num text-[13px] font-bold text-[#1F2328] dark:text-neutral-100 leading-none">
+                <div
+                  className={`font-mono-num text-[13px] font-bold leading-none ${
+                    isDuoMode ? 'text-white' : 'text-[#1F2328] dark:text-neutral-100'
+                  }`}
+                >
                   {sidebarSummary.activePkk}
                 </div>
-                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1 truncate">
+                <div
+                  className={`text-[10px] mt-1 truncate ${
+                    isDuoMode ? 'text-neutral-400' : 'text-neutral-500 dark:text-neutral-400'
+                  }`}
+                >
                   {tr('Obat PKK', 'PKK Meds')}
                 </div>
               </button>
@@ -906,13 +988,23 @@ export const AppShell: React.FC = () => {
                   navigate('/app/inventory');
                   setMobileOpen(false);
                 }}
-                className="px-2 py-2 text-center hover:bg-white/70 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer"
+                className={`px-2 py-2 text-center transition-colors cursor-pointer ${
+                  isDuoMode ? 'hover:bg-white/10' : 'hover:bg-white/70 dark:hover:bg-neutral-800/50'
+                }`}
                 title={tr('Buka Inventaris Overhead', 'Open Overhead Assets')}
               >
-                <div className="font-mono-num text-[13px] font-bold text-[#1F2328] dark:text-neutral-100 leading-none">
+                <div
+                  className={`font-mono-num text-[13px] font-bold leading-none ${
+                    isDuoMode ? 'text-white' : 'text-[#1F2328] dark:text-neutral-100'
+                  }`}
+                >
                   {sidebarSummary.assets}
                 </div>
-                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1 truncate">
+                <div
+                  className={`text-[10px] mt-1 truncate ${
+                    isDuoMode ? 'text-neutral-400' : 'text-neutral-500 dark:text-neutral-400'
+                  }`}
+                >
                   {tr('Aset', 'Assets')}
                 </div>
               </button>
@@ -928,14 +1020,28 @@ export const AppShell: React.FC = () => {
               <div key={group.key} className="space-y-1">
                 {!showCollapsed ? (
                   <div className="flex items-center gap-2 px-2 pb-1">
-                    <span className="text-[10.5px] font-semibold text-neutral-400 dark:text-neutral-500 tracking-wide whitespace-nowrap">
+                    <span
+                      className={`text-[10.5px] font-semibold tracking-wide whitespace-nowrap ${
+                        isDuoMode ? 'text-neutral-400' : 'text-neutral-400 dark:text-neutral-500'
+                      }`}
+                    >
                       {tr(group.label, group.labelEn)}
                     </span>
-                    <span className="h-px flex-1 bg-gradient-to-r from-neutral-200/90 via-neutral-200/40 to-transparent dark:from-neutral-800 dark:via-neutral-800/40" />
+                    <span
+                      className={`h-px flex-1 bg-gradient-to-r ${
+                        isDuoMode
+                          ? 'from-white/15 via-white/5 to-transparent'
+                          : 'from-neutral-200/90 via-neutral-200/40 to-transparent dark:from-neutral-800 dark:via-neutral-800/40'
+                      }`}
+                    />
                   </div>
                 ) : (
                   groupIdx > 0 && (
-                    <div className="mx-2 my-1.5 h-px bg-neutral-200/80 dark:bg-neutral-800" />
+                    <div
+                      className={`mx-2 my-1.5 h-px ${
+                        isDuoMode ? 'bg-white/10' : 'bg-neutral-200/80 dark:bg-neutral-800'
+                      }`}
+                    />
                   )
                 )}
 
@@ -965,6 +1071,8 @@ export const AppShell: React.FC = () => {
                         className={`group relative flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm transition-all duration-150 overflow-hidden ${
                           active
                             ? 'text-white'
+                            : isDuoMode
+                            ? 'text-neutral-200 hover:bg-white/10 border border-transparent hover:border-white/10'
                             : 'text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100/90 dark:hover:bg-neutral-800/75 border border-transparent hover:border-neutral-200/70 dark:hover:border-neutral-700/60'
                         } ${showCollapsed ? 'justify-center px-1.5 py-2' : ''}`}
                       >
@@ -981,6 +1089,8 @@ export const AppShell: React.FC = () => {
                           className={`relative w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-all duration-150 ${
                             active
                               ? 'bg-white/18 text-white border border-white/20 shadow-xs'
+                              : isDuoMode
+                              ? 'bg-white/10 text-neutral-200 border border-white/12 group-hover:bg-white/18 group-hover:text-white group-hover:border-white/25'
                               : 'bg-neutral-100/90 dark:bg-neutral-800/80 text-neutral-600 dark:text-neutral-300 border border-neutral-200/70 dark:border-neutral-700/60 group-hover:bg-white dark:group-hover:bg-neutral-800 group-hover:text-theme-primary group-hover:border-neutral-300/80 dark:group-hover:border-neutral-600'
                           }`}
                         >
@@ -996,6 +1106,8 @@ export const AppShell: React.FC = () => {
                               className={`text-[10.5px] truncate mt-0.5 leading-tight ${
                                 active
                                   ? 'text-white/80'
+                                  : isDuoMode
+                                  ? 'text-neutral-400 group-hover:text-neutral-300'
                                   : 'text-neutral-400 dark:text-neutral-500 group-hover:text-neutral-500 dark:group-hover:text-neutral-400'
                               }`}
                             >
@@ -1007,7 +1119,9 @@ export const AppShell: React.FC = () => {
                         {badgeCount > 0 ? (
                           showCollapsed ? (
                             <span
-                              className={`absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold font-mono-num flex items-center justify-center text-white ring-2 ring-white dark:ring-[#14171D] ${
+                              className={`absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold font-mono-num flex items-center justify-center text-white ring-2 ${
+                                isDuoMode ? 'ring-[#111318]' : 'ring-white dark:ring-[#14171D]'
+                              } ${
                                 item.badgeKey === 'pkk' || item.badgeKey === 'pkkOrders'
                                   ? 'bg-red-600'
                                   : 'bg-amber-600'
@@ -1020,6 +1134,10 @@ export const AppShell: React.FC = () => {
                               className={`relative inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-md text-[10.5px] font-bold font-mono-num shrink-0 ${
                                 active
                                   ? 'bg-white/22 text-white border border-white/20'
+                                  : isDuoMode
+                                  ? item.badgeKey === 'pkk' || item.badgeKey === 'pkkOrders'
+                                    ? 'bg-red-950/70 text-red-200 border border-red-800/70'
+                                    : 'bg-amber-950/70 text-amber-200 border border-amber-800/70'
                                   : item.badgeKey === 'pkk' || item.badgeKey === 'pkkOrders'
                                   ? 'bg-red-50 text-red-700 border border-red-200/80 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900/60'
                                   : 'bg-amber-50 text-amber-800 border border-amber-200/80 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900/60'
@@ -1050,8 +1168,14 @@ export const AppShell: React.FC = () => {
 
         {/* Mobile-only Quick Preferences (Language, Theme Palette, Dark Mode, Fullscreen) inside Drawer */}
         {(!collapsed || isFullscreenMode) && (
-          <div className="sm:hidden relative px-3 py-2 border-t border-neutral-200/75 dark:border-neutral-800/80 flex items-center justify-between gap-2 bg-neutral-50/70 dark:bg-[#0F1217]/60 shrink-0">
-            <AppearanceControls compact />
+          <div
+            className={`sm:hidden relative px-3 py-2 border-t flex items-center justify-between gap-2 shrink-0 ${
+              isDuoMode
+                ? 'border-white/10 bg-white/[0.04]'
+                : 'border-neutral-200/75 dark:border-neutral-800/80 bg-neutral-50/70 dark:bg-[#0F1217]/60'
+            }`}
+          >
+            <AppearanceControls compact onDarkSurface={isDuoMode} />
             <button
               type="button"
               onClick={() => {
@@ -1063,6 +1187,8 @@ export const AppShell: React.FC = () => {
               className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                 isFullscreenMode
                   ? 'bg-theme-primary text-white border-transparent'
+                  : isDuoMode
+                  ? 'border-white/15 bg-white/10 text-neutral-200'
                   : 'border-neutral-200/90 dark:border-neutral-700 bg-white dark:bg-[#171A1F] text-neutral-600 dark:text-neutral-300'
               }`}
             >
@@ -1072,14 +1198,18 @@ export const AppShell: React.FC = () => {
         )}
 
         {/* Refined User Profile Footer Card */}
-        <div className="relative p-3 border-t border-neutral-200/75 dark:border-neutral-800/85 shrink-0">
+        <div
+          className={`relative p-3 border-t shrink-0 ${
+            isDuoMode ? 'border-white/10' : 'border-neutral-200/75 dark:border-neutral-800/85'
+          }`}
+        >
           <div
-            className={`flex items-center gap-2.5 p-2 rounded-xl border border-neutral-200/80 dark:border-neutral-800/90 transition-colors ${
-              collapsed && !isFullscreenMode ? 'justify-center' : ''
-            }`}
+            className={`flex items-center gap-2.5 p-2 rounded-xl border transition-colors ${
+              isDuoMode ? 'border-white/12' : 'border-neutral-200/80 dark:border-neutral-800/90'
+            } ${collapsed && !isFullscreenMode ? 'justify-center' : ''}`}
             style={{
               background:
-                'linear-gradient(135deg, rgba(var(--brand-primary-rgb), 0.055) 0%, rgba(var(--brand-accent-rgb), 0.03) 100%)',
+                'linear-gradient(135deg, rgba(var(--brand-primary-rgb), 0.08) 0%, rgba(var(--brand-accent-rgb), 0.04) 100%)',
             }}
           >
             <button
@@ -1104,7 +1234,11 @@ export const AppShell: React.FC = () => {
                   <p className="text-xs font-semibold truncate leading-tight group-hover:text-theme-primary transition-colors">
                     {user.name}
                   </p>
-                  <p className="text-[10.5px] text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+                  <p
+                    className={`text-[10.5px] truncate mt-0.5 ${
+                      isDuoMode ? 'text-neutral-400' : 'text-neutral-500 dark:text-neutral-400'
+                    }`}
+                  >
                     {user.jabatan} · {getRoleLabel(user.role)}
                   </p>
                 </div>
@@ -1119,7 +1253,11 @@ export const AppShell: React.FC = () => {
                 }}
                 title={tr('Keluar dari Sistem', 'Sign Out')}
                 aria-label={tr('Keluar dari Sistem', 'Sign Out')}
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-neutral-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer shrink-0"
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                  isDuoMode
+                    ? 'text-neutral-400 hover:text-red-400 hover:bg-red-950/50'
+                    : 'text-neutral-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40'
+                }`}
               >
                 <LogOut className="w-3.5 h-3.5" />
               </button>
@@ -1143,21 +1281,31 @@ export const AppShell: React.FC = () => {
         )}
 
         {/* Topbar */}
-        <header className="no-print sticky top-0 z-30 h-14 sm:h-16 px-3 sm:px-6 border-b border-neutral-200/80 dark:border-neutral-800 glass-surface flex items-center justify-between gap-2 sm:gap-3">
+        <header
+          className={`no-print sticky top-0 z-30 h-14 sm:h-16 px-3 sm:px-6 border-b flex items-center justify-between gap-2 sm:gap-3 transition-colors duration-200 ${
+            isDuoMode
+              ? 'bg-[#111318]/95 text-neutral-100 border-white/10 backdrop-blur-md'
+              : 'border-neutral-200/80 dark:border-neutral-800 glass-surface'
+          }`}
+        >
           <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               className={`${
                 isFullscreenMode ? 'inline-flex' : 'xl:hidden inline-flex'
-              } items-center justify-center w-9 h-9 rounded-xl border border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] hover:border-theme-primary hover:text-theme-primary transition-colors cursor-pointer shrink-0`}
+              } items-center justify-center w-9 h-9 rounded-xl border transition-colors cursor-pointer shrink-0 ${hdrBtnClass}`}
               aria-label={tr('Buka navigasi', 'Open navigation')}
               title={tr('Buka menu navigasi tab', 'Open tab navigation menu')}
             >
               <Menu className="w-4 h-4" />
             </button>
             <div className="min-w-0 flex-1">
-              <div className="text-[11px] text-neutral-500 dark:text-neutral-400 hidden sm:block truncate">
+              <div
+                className={`text-[11px] hidden sm:block truncate ${
+                  isDuoMode ? 'text-neutral-400' : 'text-neutral-500 dark:text-neutral-400'
+                }`}
+              >
                 HR Dept. · PT Ajinomoto Indonesia - PT Ajinex International, Mojokerto Factory
               </div>
               <h1 className="text-[13px] sm:text-base font-bold truncate font-display leading-tight">
@@ -1177,24 +1325,32 @@ export const AppShell: React.FC = () => {
               type="button"
               onClick={() => setSearchOpen(true)}
               aria-label={tr('Pencarian Cepat', 'Quick Search')}
-              className="flex items-center justify-center sm:justify-start gap-2 w-9 sm:w-auto h-9 sm:px-3 rounded-xl border border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] text-xs text-neutral-500 hover:border-neutral-300 dark:hover:border-neutral-600 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className={`flex items-center justify-center sm:justify-start gap-2 w-9 sm:w-auto h-9 sm:px-3 rounded-xl border text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${hdrBtnClass}`}
             >
-              <Search className="w-4 h-4 text-neutral-400 shrink-0" />
+              <Search className="w-4 h-4 opacity-75 shrink-0" />
               <span className="hidden lg:inline">
                 {isPkkOnly
                   ? tr('Cari obat PKK, order, laporan...', 'Search PKK meds, orders, reports...')
                   : tr('Cari item, kode, laporan...', 'Search items, codes, reports...')}
               </span>
-              <kbd className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-[10px] font-mono-num">
+              <kbd
+                className={`hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] font-mono-num ${
+                  isDuoMode ? 'bg-white/15 text-neutral-200' : 'bg-neutral-100 dark:bg-neutral-800'
+                }`}
+              >
                 Ctrl+K
               </kbd>
             </button>
 
-            <span className="hidden md:block h-5 w-px bg-neutral-200/90 dark:bg-neutral-800 mx-0.5" />
+            <span
+              className={`hidden md:block h-5 w-px mx-0.5 ${
+                isDuoMode ? 'bg-white/15' : 'bg-neutral-200/90 dark:bg-neutral-800'
+              }`}
+            />
 
             {/* Theme Palette, Language & Dark Mode Controls (Desktop/Tablet header; mobile lives cleanly inside drawer) */}
             <div className="hidden sm:inline-flex items-center gap-1.5 sm:gap-2">
-              <AppearanceControls compact />
+              <AppearanceControls compact onDarkSurface={isDuoMode} />
 
               {/* Universal Dashboard Full Screen Toggle */}
               <button
@@ -1213,7 +1369,7 @@ export const AppShell: React.FC = () => {
                 className={`inline-flex items-center justify-center gap-1.5 h-9 rounded-xl border text-[11px] font-semibold transition-all duration-200 cursor-pointer shrink-0 whitespace-nowrap ${
                   isFullscreenMode
                     ? 'px-3 bg-theme-primary bg-theme-primary-hover text-white border-transparent shadow-sm'
-                    : 'w-9 2xl:w-auto 2xl:px-3 border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] text-neutral-700 dark:text-neutral-200 hover:border-theme-primary hover:text-theme-primary hover:bg-neutral-50 dark:hover:bg-neutral-800'
+                    : `w-9 2xl:w-auto 2xl:px-3 ${hdrBtnClass}`
                 }`}
               >
                 {isFullscreenMode ? (
@@ -1234,7 +1390,11 @@ export const AppShell: React.FC = () => {
               </button>
             </div>
 
-            <span className="hidden sm:block h-5 w-px bg-neutral-200/90 dark:bg-neutral-800 mx-0.5" />
+            <span
+              className={`hidden sm:block h-5 w-px mx-0.5 ${
+                isDuoMode ? 'bg-white/15' : 'bg-neutral-200/90 dark:bg-neutral-800'
+              }`}
+            />
 
             {/* Database Connection Icon & Quick Control Popover (Hidden for PKK-only accounts) */}
             {!isPkkOnly && (
@@ -1255,20 +1415,22 @@ export const AppShell: React.FC = () => {
                       )
                     : tr('Mode Penyimpanan Lokal — klik untuk detail', 'Local Storage Mode — click for details')
                 }
-                className="relative flex items-center justify-center gap-1.5 w-9 md:w-auto h-9 md:px-2.5 rounded-xl border border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] text-neutral-700 dark:text-neutral-200 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer shrink-0"
+                className={`relative flex items-center justify-center gap-1.5 w-9 md:w-auto h-9 md:px-2.5 rounded-xl border transition-colors cursor-pointer shrink-0 ${hdrBtnClass}`}
               >
                 <span className="relative inline-flex">
                   <Database
                     className={`w-4 h-4 ${
                       !isSupabaseConnected
-                        ? 'text-amber-600 dark:text-amber-400'
+                        ? 'text-amber-500'
                         : syncStatus.state === 'error'
-                        ? 'text-red-600 dark:text-red-400'
-                        : 'text-emerald-600 dark:text-emerald-400'
+                        ? 'text-red-500'
+                        : 'text-emerald-500'
                     }`}
                   />
                   <span
-                    className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ring-white dark:ring-[#171A1F] ${dbDotClass}`}
+                    className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full ring-2 ${
+                      isDuoMode ? 'ring-[#111318]' : 'ring-white dark:ring-[#171A1F]'
+                    } ${dbDotClass}`}
                   />
                 </span>
                 <span className="hidden md:inline text-[11px] font-semibold whitespace-nowrap">
@@ -1277,7 +1439,7 @@ export const AppShell: React.FC = () => {
               </button>
 
               {dbMenuOpen && (
-                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[60px] sm:top-auto sm:mt-2 w-auto sm:w-80 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-xl overflow-hidden z-50">
+                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[60px] sm:top-auto sm:mt-2 w-auto sm:w-80 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] text-[#1F2328] dark:text-[#F1F3F5] shadow-xl overflow-hidden z-50">
                   <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 text-xs font-bold">
@@ -1417,7 +1579,7 @@ export const AppShell: React.FC = () => {
                   setDbMenuOpen(false);
                 }}
                 aria-label={tr('Notifikasi', 'Notifications')}
-                className="relative w-9 h-9 flex items-center justify-center rounded-xl border border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] text-neutral-600 dark:text-neutral-300 hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+                className={`relative w-9 h-9 flex items-center justify-center rounded-xl border transition-colors cursor-pointer ${hdrBtnClass}`}
               >
                 <Bell className="w-4 h-4" />
                 {unreadCount > 0 && (
@@ -1431,7 +1593,7 @@ export const AppShell: React.FC = () => {
               </button>
 
               {notifOpen && (
-                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[60px] sm:top-auto sm:mt-2 w-auto sm:w-96 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-xl overflow-hidden z-50">
+                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[60px] sm:top-auto sm:mt-2 w-auto sm:w-96 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] text-[#1F2328] dark:text-[#F1F3F5] shadow-xl overflow-hidden z-50">
                   <div className="flex items-center justify-between px-4 py-3 border-b border-neutral-200 dark:border-neutral-800">
                     <span className="text-sm font-bold">
                       {tr(`Notifikasi (${unreadCount} baru)`, `Notifications (${unreadCount} new)`)}
@@ -1495,7 +1657,7 @@ export const AppShell: React.FC = () => {
                   setNotifOpen(false);
                   setDbMenuOpen(false);
                 }}
-                className="flex items-center gap-2 h-9 px-1.5 sm:pr-2.5 rounded-xl border border-neutral-200/90 dark:border-neutral-700 bg-white/85 dark:bg-[#171A1F] hover:bg-neutral-50 dark:hover:bg-neutral-800 transition-colors cursor-pointer shrink-0"
+                className={`flex items-center gap-2 h-9 px-1.5 sm:pr-2.5 rounded-xl border transition-colors cursor-pointer shrink-0 ${hdrBtnClass}`}
               >
                 <div
                   className="w-6 h-6 rounded-lg text-white text-[11px] font-bold flex items-center justify-center shrink-0"
@@ -1507,14 +1669,18 @@ export const AppShell: React.FC = () => {
                   <div className="text-xs font-semibold leading-tight max-w-[120px] truncate">
                     {user.name}
                   </div>
-                  <div className="text-[10px] text-neutral-500 dark:text-neutral-400 leading-tight">
+                  <div
+                    className={`text-[10px] leading-tight ${
+                      isDuoMode ? 'text-neutral-400' : 'text-neutral-500 dark:text-neutral-400'
+                    }`}
+                  >
                     {getRoleLabel(user.role)}
                   </div>
                 </div>
               </button>
 
               {profileOpen && (
-                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[60px] sm:top-auto sm:mt-2 w-auto sm:w-64 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] shadow-xl p-2 z-50">
+                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[60px] sm:top-auto sm:mt-2 w-auto sm:w-64 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#171A1F] text-[#1F2328] dark:text-[#F1F3F5] shadow-xl p-2 z-50">
                   <div className="px-3 py-2 border-b border-neutral-100 dark:border-neutral-800 mb-1">
                     <div className="text-xs font-bold">{user.name}</div>
                     <div className="text-[11px] text-neutral-500 dark:text-neutral-400">

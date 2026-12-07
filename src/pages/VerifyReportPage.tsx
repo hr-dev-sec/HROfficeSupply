@@ -5,11 +5,13 @@ import { AppearanceControls } from '../components/common/AppearanceControls';
 import { AjiuLogoBadge, HseLogoBadge } from '../components/common/BrandEmblems';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
+import { useTheme } from '../context/ThemeContext';
 import { formatDateTimeIndo, getStageLabel } from '../utils/format';
 
 export const VerifyReportPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { store } = useSupplyHub();
+  const { isDuoMode } = useTheme();
   const { language, tr } = useLanguage();
 
   const report = store.reports.find((r) => r.documentId === id || r.id === id);
@@ -17,7 +19,13 @@ export const VerifyReportPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-theme-canvas text-[#1F2328] dark:text-[#F1F3F5] py-8 sm:py-10 px-4 sm:px-6 lg:px-10 transition-colors duration-300">
       <div className="max-w-5xl mx-auto space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 transition-colors duration-300 ${
+            isDuoMode
+              ? 'rounded-2xl border border-white/15 bg-[#111318]/95 text-neutral-100 px-4 py-3 shadow-lg'
+              : ''
+          }`}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex items-center gap-1.5 shrink-0">
               <img
@@ -29,7 +37,11 @@ export const VerifyReportPage: React.FC = () => {
               <HseLogoBadge size="sm" />
             </div>
             <div className="min-w-0">
-              <div className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+              <div
+                className={`text-[11px] font-medium ${
+                  isDuoMode ? 'text-neutral-400' : 'text-neutral-500 dark:text-neutral-400'
+                }`}
+              >
                 {tr(
                   'Portal Verifikasi Keaslian Dokumen · HR SupplyHub',
                   'Document Authenticity Verification Portal · HR SupplyHub'
@@ -41,10 +53,14 @@ export const VerifyReportPage: React.FC = () => {
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <AppearanceControls compact />
+            <AppearanceControls compact onDarkSurface={isDuoMode} />
             <Link
               to="/"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold hover:bg-white dark:hover:bg-neutral-800 whitespace-nowrap"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap transition-colors ${
+                isDuoMode
+                  ? 'border-white/20 bg-white/10 text-white hover:bg-white/20'
+                  : 'border-neutral-300 dark:border-neutral-700 hover:bg-white dark:hover:bg-neutral-800'
+              }`}
             >
               <ArrowLeft className="w-4 h-4" />
               {tr('Beranda', 'Home')}

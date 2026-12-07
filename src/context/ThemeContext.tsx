@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
 export type ThemeMode = 'light' | 'dark';
+export type DisplayMode = 'light' | 'duo' | 'dark';
+export type DarkTone = 'tinted' | 'obsidian';
 export type ColorThemeId = 'crimson' | 'ocean' | 'emerald' | 'amber' | 'slate';
 
 export interface ColorThemePreset {
@@ -27,15 +29,15 @@ export const COLOR_THEMES: ColorThemePreset[] = [
     nameEn: 'Ajinomoto Crimson',
     descId: 'Merah korporat & emas klasik',
     descEn: 'Corporate crimson & champagne gold',
-    primary: '#E60012',
-    primaryHover: '#C4000F',
+    primary: '#D71920',
+    primaryHover: '#B51219',
     accent: '#C9A24B',
-    canvasLight: '#F9F6F0',
-    canvasDark: '#0B0D11',
+    canvasLight: '#F6F5F2',
+    canvasDark: '#0D090B',
     loginFrom: '#B8000E',
     loginVia: '#7A0712',
-    loginTo: '#1A1D22',
-    chartPalette: ['#E60012', '#C9A24B', '#1F2328', '#0284C7', '#16A34A', '#64748B'],
+    loginTo: '#161316',
+    chartPalette: ['#D71920', '#C9A24B', '#1F2328', '#0284C7', '#16A34A', '#64748B'],
   },
   {
     id: 'ocean',
@@ -47,7 +49,7 @@ export const COLOR_THEMES: ColorThemePreset[] = [
     primaryHover: '#0B3A63',
     accent: '#0EA5E9',
     canvasLight: '#F3F7FC',
-    canvasDark: '#080E17',
+    canvasDark: '#070E18',
     loginFrom: '#0F4C81',
     loginVia: '#0A2E52',
     loginTo: '#0B1524',
@@ -63,7 +65,7 @@ export const COLOR_THEMES: ColorThemePreset[] = [
     primaryHover: '#046144',
     accent: '#C9A24B',
     canvasLight: '#F3F8F5',
-    canvasDark: '#07110D',
+    canvasDark: '#06100C',
     loginFrom: '#057A55',
     loginVia: '#044E37',
     loginTo: '#0D1C17',
@@ -79,7 +81,7 @@ export const COLOR_THEMES: ColorThemePreset[] = [
     primaryHover: '#92400E',
     accent: '#D97706',
     canvasLight: '#FAF6F0',
-    canvasDark: '#110E0B',
+    canvasDark: '#100C08',
     loginFrom: '#9A3412',
     loginVia: '#5C220B',
     loginTo: '#1C1613',
@@ -95,7 +97,7 @@ export const COLOR_THEMES: ColorThemePreset[] = [
     primaryHover: '#3730A3',
     accent: '#6366F1',
     canvasLight: '#F5F6FA',
-    canvasDark: '#0A0D14',
+    canvasDark: '#090C15',
     loginFrom: '#312E81',
     loginVia: '#1E1B4B',
     loginTo: '#0B0F1A',
@@ -107,6 +109,12 @@ interface ThemeContextValue {
   theme: ThemeMode;
   toggleTheme: () => void;
   setTheme: (mode: ThemeMode) => void;
+  displayMode: DisplayMode;
+  setDisplayMode: (mode: DisplayMode) => void;
+  darkTone: DarkTone;
+  setDarkTone: (tone: DarkTone) => void;
+  isDuoMode: boolean;
+  isDarkShell: boolean;
   colorTheme: ColorThemeId;
   setColorTheme: (id: ColorThemeId) => void;
   activePreset: ColorThemePreset;
@@ -114,15 +122,27 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 const THEME_KEY = 'hr_supplyhub_theme';
+const DISPLAY_MODE_KEY = 'hr_supplyhub_display_mode';
+const DARK_TONE_KEY = 'hr_supplyhub_dark_tone';
 const COLOR_THEME_KEY = 'hr_supplyhub_color_theme';
 
 const VALID_IDS = new Set<ColorThemeId>(['crimson', 'ocean', 'emerald', 'amber', 'slate']);
+const VALID_DISPLAY_MODES = new Set<DisplayMode>(['light', 'duo', 'dark']);
+const VALID_DARK_TONES = new Set<DarkTone>(['tinted', 'obsidian']);
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [theme, setThemeState] = useState<ThemeMode>(() => {
-    const saved = localStorage.getItem(THEME_KEY);
-    if (saved === 'dark' || saved === 'light') return saved;
+  const [displayMode, setDisplayModeState] = useState<DisplayMode>(() => {
+    const savedDisplay = localStorage.getItem(DISPLAY_MODE_KEY) as DisplayMode | null;
+    if (savedDisplay && VALID_DISPLAY_MODES.has(savedDisplay)) return savedDisplay;
+    const legacy = localStorage.getItem(THEME_KEY);
+    if (legacy === 'dark') return 'dark';
     return 'light';
+  });
+
+  const [darkTone, setDarkToneState] = useState<DarkTone>(() => {
+    const saved = localStorage.getItem(DARK_TONE_KEY) as DarkTone | null;
+    if (saved && VALID_DARK_TONES.has(saved)) return saved;
+    return 'tinted';
   });
 
   const [colorTheme, setColorThemeState] = useState<ColorThemeId>(() => {
@@ -131,15 +151,30 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return 'crimson';
   });
 
+  const theme: ThemeMode = displayMode === 'dark' ? 'dark' : 'light';
+  const isDuoMode = displayMode === 'duo';
+  const isDarkShell = displayMode === 'dark' || displayMode === 'duo';
+
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
+    if (displayMode === 'dark') {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
+    const surfaceMode =
+      displayMode === 'dark'
+        ? darkTone === 'tinted'
+          ? 'dark-tinted'
+          : 'dark-obsidian'
+        : displayMode === 'duo'
+        ? 'duo'
+        : 'light';
+    root.setAttribute('data-surface-mode', surfaceMode);
+    localStorage.setItem(DISPLAY_MODE_KEY, displayMode);
     localStorage.setItem(THEME_KEY, theme);
-  }, [theme]);
+    localStorage.setItem(DARK_TONE_KEY, darkTone);
+  }, [displayMode, darkTone, theme]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -147,8 +182,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     localStorage.setItem(COLOR_THEME_KEY, colorTheme);
   }, [colorTheme]);
 
-  const toggleTheme = () => setThemeState((prev) => (prev === 'light' ? 'dark' : 'light'));
-  const setTheme = (mode: ThemeMode) => setThemeState(mode);
+  const toggleTheme = () =>
+    setDisplayModeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
+
+  const setTheme = (mode: ThemeMode) =>
+    setDisplayModeState(mode === 'dark' ? 'dark' : 'light');
+
+  const setDisplayMode = (mode: DisplayMode) => setDisplayModeState(mode);
+  const setDarkTone = (tone: DarkTone) => setDarkToneState(tone);
   const setColorTheme = (id: ColorThemeId) => setColorThemeState(id);
 
   const activePreset = useMemo(
@@ -158,7 +199,20 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   return (
     <ThemeContext.Provider
-      value={{ theme, toggleTheme, setTheme, colorTheme, setColorTheme, activePreset }}
+      value={{
+        theme,
+        toggleTheme,
+        setTheme,
+        displayMode,
+        setDisplayMode,
+        darkTone,
+        setDarkTone,
+        isDuoMode,
+        isDarkShell,
+        colorTheme,
+        setColorTheme,
+        activePreset,
+      }}
     >
       {children}
     </ThemeContext.Provider>
