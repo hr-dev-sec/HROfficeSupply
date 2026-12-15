@@ -18,7 +18,6 @@ import { useSupplyHub } from '../context/SupplyHubContext';
 import { evaluatePkkExpiry } from '../utils/pkkExpiry';
 import {
   ensurePkkPurchaseSignatureGroups,
-  hasPkkItemsInRequest,
   isPkkOrderSlotReadyToSign,
 } from '../utils/pkkAccess';
 import { buildPkkOrderRecommendations } from '../utils/pkkOrderRecommendation';
@@ -127,18 +126,9 @@ export const DemandHubPage: React.FC<{ active: 'requests' | 'forecast' | 'pkk-or
   const { isPkkOnly } = useAuth();
   const { store } = useSupplyHub();
 
-  const pkkMedIds = useMemo(
-    () => new Set((store.pkkMedicines || []).map((m) => m.id)),
-    [store.pkkMedicines]
-  );
-
   const pendingReqCount = useMemo(
-    () =>
-      (store.itemRequests || []).filter((r) => {
-        if (r.status !== 'MENUNGGU') return false;
-        return isPkkOnly ? hasPkkItemsInRequest(r, pkkMedIds) : true;
-      }).length,
-    [isPkkOnly, pkkMedIds, store.itemRequests]
+    () => (store.itemRequests || []).filter((r) => r.status === 'MENUNGGU').length,
+    [store.itemRequests]
   );
 
   const urgentPkkOrderBadge = useMemo(() => {
@@ -159,16 +149,16 @@ export const DemandHubPage: React.FC<{ active: 'requests' | 'forecast' | 'pkk-or
   }, [store.pkkMedicines, store.pkkPurchaseRequests, store.pkkTransactions]);
 
   const tabs: HubTabItem[] = [
-    {
-      to: '/app/requests',
-      label: isPkkOnly ? 'Approval Obat PKK' : 'Pengambilan & Approval',
-      labelEn: isPkkOnly ? 'PKK Pickup Approval' : 'Requests & Approval',
-      icon: ClipboardList,
-      badge: pendingReqCount,
-      badgeTone: 'amber' as const,
-    },
     ...(!isPkkOnly
       ? [
+          {
+            to: '/app/requests',
+            label: 'Pengambilan & Approval',
+            labelEn: 'Requests & Approval',
+            icon: ClipboardList,
+            badge: pendingReqCount,
+            badgeTone: 'amber' as const,
+          },
           {
             to: '/app/forecast',
             label: 'Rolling Forecast GA',
@@ -189,9 +179,9 @@ export const DemandHubPage: React.FC<{ active: 'requests' | 'forecast' | 'pkk-or
 
   return (
     <ModuleHubTabs tabs={tabs}>
-      {active === 'pkk-orders' ? (
+      {isPkkOnly || active === 'pkk-orders' ? (
         <PkkPurchasePage />
-      ) : active === 'forecast' && !isPkkOnly ? (
+      ) : active === 'forecast' ? (
         <ForecastPage />
       ) : (
         <RequestsPage />

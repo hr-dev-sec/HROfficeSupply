@@ -21,9 +21,11 @@ import {
   CalendarRange,
   Clock,
   FileCheck2,
+  Minus,
   Package,
   PenTool,
   Pill,
+  Plus,
   Send,
   Share2,
   TrendingDown,
@@ -32,12 +34,16 @@ import { CountUp } from '../components/common/CountUp';
 import { ReportStepper } from '../components/common/ReportStepper';
 import { ShareAccessModal } from '../components/common/ShareAccessModal';
 import { PkkDedicatedDashboard } from '../components/pkk/PkkDedicatedDashboard';
+import {
+  PkkQuickOperationsModal,
+  type PkkQuickModalTab,
+} from '../components/pkk/PkkQuickOperationsModal';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { useSupplyHub } from '../context/SupplyHubContext';
 import { useTheme } from '../context/ThemeContext';
 import { useToast } from '../context/ToastContext';
-import type { ReportType } from '../types';
+import type { PkkTransactionType, ReportType } from '../types';
 import {
   formatDateTimeIndo,
   formatPeriodShort,
@@ -100,7 +106,7 @@ export const DashboardPage: React.FC = () => {
 };
 
 const StandardDashboardPage: React.FC = () => {
-  const { user, canEditOperational } = useAuth();
+  const { user, canEditOperational, canOperatePkk } = useAuth();
   const { store, updateForecastRow } = useSupplyHub();
   const { activePreset } = useTheme();
   const { tr, language } = useLanguage();
@@ -120,6 +126,12 @@ const StandardDashboardPage: React.FC = () => {
   const [selectedReportType, setSelectedReportType] = useState<ReportType>('OFFICE_SUPPLIES');
   const [heatmapMode, setHeatmapMode] = useState<'COUNT' | 'CRITICAL'>('COUNT');
   const [shareOpen, setShareOpen] = useState(false);
+  const [pkkQuickModal, setPkkQuickModal] = useState<{
+    open: boolean;
+    tab: PkkQuickModalTab;
+    medicineId?: string;
+    txType?: PkkTransactionType;
+  }>({ open: false, tab: 'AMBIL' });
 
   useEffect(() => {
     if (userChangedPeriodRef.current) return;
@@ -651,7 +663,27 @@ const StandardDashboardPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {canOperatePkk && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPkkQuickModal({ open: true, tab: 'TAMBAH_STOK' })}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {tr('Tambah Obat', 'Add Stock')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPkkQuickModal({ open: true, tab: 'AMBIL' })}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition cursor-pointer"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                  {tr('Ambil Obat', 'Take Meds')}
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => navigate('/app/pkk-medicines')}
@@ -720,6 +752,9 @@ const StandardDashboardPage: React.FC = () => {
                   <th className="py-2 px-2 sm:px-3 font-semibold">{tr('Expired', 'Expiry')}</th>
                   <th className="py-2 px-2 sm:px-3 font-semibold">{tr('Status', 'Status')}</th>
                   <th className="py-2 px-3 font-semibold text-right">{tr('Stok', 'Stock')}</th>
+                  {canOperatePkk && (
+                    <th className="py-2 px-3 font-semibold text-right">{tr('Aksi', 'Action')}</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
@@ -745,6 +780,42 @@ const StandardDashboardPage: React.FC = () => {
                     <td className="py-2 px-3 text-right font-mono-num font-bold whitespace-nowrap">
                       {med.currentStock} {med.uom}
                     </td>
+                    {canOperatePkk && (
+                      <td className="py-2 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPkkQuickModal({ open: true, tab: 'TAMBAH_STOK', medicineId: med.id })
+                            }
+                            title={tr('Tambah Stok', 'Add Stock')}
+                            className="px-2 py-1 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold cursor-pointer"
+                          >
+                            +
+                          </button>
+                          <button
+                            type="button"
+                            disabled={med.currentStock <= 0}
+                            onClick={() =>
+                              setPkkQuickModal({
+                                open: true,
+                                tab: 'AMBIL',
+                                medicineId: med.id,
+                                txType: med.level === 'EXPIRED' ? 'EXPIRED_DISPOSAL' : 'PAKAI_PKK',
+                              })
+                            }
+                            title={
+                              med.level === 'EXPIRED'
+                                ? tr('Disposal Obat Expired', 'Dispose Expired')
+                                : tr('Ambil Obat', 'Take Medicine')
+                            }
+                            className="px-2 py-1 rounded-lg border border-neutral-300 dark:border-neutral-700 hover:border-rose-400 text-[10px] font-bold disabled:opacity-35 cursor-pointer"
+                          >
+                            -
+                          </button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -1127,6 +1198,15 @@ const StandardDashboardPage: React.FC = () => {
         onClose={() => setShareOpen(false)}
         defaultTarget="PORTAL"
         activePeriod={selectedPeriod}
+      />
+
+      {/* Quick Tambah & Ambil Obat PKK Modal */}
+      <PkkQuickOperationsModal
+        open={pkkQuickModal.open}
+        onClose={() => setPkkQuickModal((prev) => ({ ...prev, open: false }))}
+        initialTab={pkkQuickModal.tab}
+        initialMedicineId={pkkQuickModal.medicineId}
+        initialTxType={pkkQuickModal.txType}
       />
     </div>
   );

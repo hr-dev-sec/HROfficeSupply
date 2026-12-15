@@ -1,7 +1,5 @@
 import type {
-  ItemRequest,
   PkkPurchaseRequest,
-  RequestItemType,
   SignatureGroup,
   SignatureSlot,
   User,
@@ -21,41 +19,12 @@ export const PKK_ALLOWED_PATHS = [
   '/app/dashboard',
   '/app/executive-briefing',
   '/app/pkk-medicines',
-  '/app/requests',
   '/app/pkk-orders',
   '/app/reports',
   '/app/signatures',
   '/app/assistant',
   '/app/settings',
 ];
-
-export function isPkkRequestItem(
-  item: { itemId: string; jenis?: RequestItemType },
-  pkkMedicineIds?: Set<string>
-): boolean {
-  return item.jenis === 'OBAT_PKK' || Boolean(pkkMedicineIds?.has(item.itemId));
-}
-
-export function hasPkkItemsInRequest(
-  req: Pick<ItemRequest, 'items'>,
-  pkkMedicineIds?: Set<string>
-): boolean {
-  return req.items.some((it) => isPkkRequestItem(it, pkkMedicineIds));
-}
-
-export function isPurePkkItemRequest(
-  req: Pick<ItemRequest, 'items'>,
-  pkkMedicineIds?: Set<string>
-): boolean {
-  return req.items.length > 0 && req.items.every((it) => isPkkRequestItem(it, pkkMedicineIds));
-}
-
-export function getPkkOnlyRequestLines(
-  req: Pick<ItemRequest, 'items'>,
-  pkkMedicineIds?: Set<string>
-): ItemRequest['items'] {
-  return req.items.filter((it) => isPkkRequestItem(it, pkkMedicineIds));
-}
 
 export function isPkkOnlyUser(user: User | null | undefined): boolean {
   if (!user) return false;

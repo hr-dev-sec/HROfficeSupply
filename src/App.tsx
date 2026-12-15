@@ -115,9 +115,7 @@ export default function App() {
                   <Route
                     path="requests"
                     element={
-                      <RoleGuard
-                        roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER', 'PKK_STAFF']}
-                      >
+                      <RoleGuard roles={['SUPER_ADMIN', 'STAFF', 'SECTION_MANAGER', 'DEPT_MANAGER']}>
                         <DemandHubPage active="requests" />
                       </RoleGuard>
                     }

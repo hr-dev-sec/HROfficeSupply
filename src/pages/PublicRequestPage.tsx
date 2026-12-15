@@ -8,7 +8,6 @@ import {
   Clock,
   Minus,
   Package,
-  Pill,
   Plus,
   Search,
   ShieldCheck,
@@ -29,11 +28,10 @@ import {
   getHrSections,
   type HrEmployee,
   type HrSection,
-  type ItemRequest,
   type RequestItemType,
+  type SupplyType,
 } from '../types';
 import { formatDateIndo } from '../utils/format';
-import { evaluatePkkExpiry, formatPkkExpiredLabel } from '../utils/pkkExpiry';
 
 interface CartLine {
   itemId: string;
@@ -58,8 +56,8 @@ export const PublicRequestPage: React.FC = () => {
   const [selectedEmpId, setSelectedEmpId] = useState('');
   const [nikInput, setNikInput] = useState('');
 
-  // Step 2: Katalog Barang (Office Supplies, Overhead Goods & Obat PKK)
-  const [supplyFilter, setSupplyFilter] = useState<'ALL' | RequestItemType>('ALL');
+  // Step 2: Katalog Barang (Office Supplies & Overhead Goods)
+  const [supplyFilter, setSupplyFilter] = useState<'ALL' | SupplyType>('ALL');
   const [itemSearch, setItemSearch] = useState('');
   const [cart, setCart] = useState<CartLine[]>([]);
   const [note, setNote] = useState('');
@@ -71,8 +69,6 @@ export const PublicRequestPage: React.FC = () => {
     requesterSection: string;
     itemTypes: number;
     totalUnits: number;
-    hasSupply: boolean;
-    hasPkk: boolean;
   } | null>(null);
 
   // Status tracker popup & filter
@@ -132,48 +128,8 @@ export const PublicRequestPage: React.FC = () => {
 
   const catalogItems = useMemo(() => {
     const q = itemSearch.trim().toLowerCase();
-    const supplyEntries = store.items
+    return store.items
       .filter((it) => !it.archived)
-      .map((it) => ({
-        id: it.id,
-        itemName: it.itemName,
-        jenis: it.jenis as RequestItemType,
-        kategori: it.kategori,
-        codeItem: it.codeItem,
-        uom: it.uom,
-        currentStock: it.currentStock,
-        minStock: it.minStock,
-        photoUrl: it.photoUrl,
-        isPkk: false,
-        isExpired: false,
-        expiryBadge: '',
-        expiryLevel: 'NO_EXPIRY' as const,
-      }));
-
-    const pkkEntries = (store.pkkMedicines || [])
-      .filter((med) => !med.archived)
-      .map((med) => {
-        const ev = evaluatePkkExpiry(med.expiredDate);
-        return {
-          id: med.id,
-          itemName: med.namaObat,
-          jenis: 'OBAT_PKK' as RequestItemType,
-          kategori: med.location || 'Klinik PKK',
-          codeItem: med.codeObat,
-          uom: med.uom,
-          currentStock: med.currentStock,
-          minStock: med.minStock,
-          photoUrl: undefined as string | undefined,
-          isPkk: true,
-          isExpired: ev.level === 'EXPIRED',
-          expiryBadge: med.expiredDate
-            ? `ED: ${med.expiredLabel || formatPkkExpiredLabel(med.expiredDate, language)}`
-            : '',
-          expiryLevel: ev.level,
-        };
-      });
-
-    return [...supplyEntries, ...pkkEntries]
       .filter((it) => (supplyFilter === 'ALL' ? true : it.jenis === supplyFilter))
       .filter((it) => {
         if (!q) return true;
@@ -184,13 +140,13 @@ export const PublicRequestPage: React.FC = () => {
         );
       })
       .sort((a, b) => {
-        const aAvail = a.currentStock > 0 && !a.isExpired;
-        const bAvail = b.currentStock > 0 && !b.isExpired;
+        const aAvail = a.currentStock > 0;
+        const bAvail = b.currentStock > 0;
         if (aAvail && !bAvail) return -1;
         if (!aAvail && bAvail) return 1;
         return a.itemName.localeCompare(b.itemName, 'id');
       });
-  }, [itemSearch, language, store.items, store.pkkMedicines, supplyFilter]);
+  }, [itemSearch, store.items, supplyFilter]);
 
   const cartQtyMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -202,59 +158,24 @@ export const PublicRequestPage: React.FC = () => {
 
   const addToCart = (itemId: string) => {
     const supplyItem = store.items.find((i) => i.id === itemId);
-    if (supplyItem) {
-      if (supplyItem.currentStock <= 0) return;
-      setCart((prev) => {
-        const existing = prev.find((c) => c.itemId === itemId);
-        if (existing) {
-          const nextQty = Math.min(supplyItem.currentStock, existing.qty + 1);
-          return prev.map((c) =>
-            c.itemId === itemId ? { ...c, qty: nextQty, maxStock: supplyItem.currentStock } : c
-          );
-        }
-        return [
-          ...prev,
-          {
-            itemId: supplyItem.id,
-            itemName: supplyItem.itemName,
-            jenis: supplyItem.jenis,
-            uom: supplyItem.uom,
-            qty: 1,
-            maxStock: supplyItem.currentStock,
-          },
-        ];
-      });
-      return;
-    }
-
-    const med = (store.pkkMedicines || []).find((m) => m.id === itemId);
-    if (!med || med.currentStock <= 0) return;
-    if (evaluatePkkExpiry(med.expiredDate).level === 'EXPIRED') {
-      toast(
-        tr('Obat sudah kedaluwarsa (Expired)', 'Medicine is already expired'),
-        'error',
-        tr('Obat yang sudah melewati tanggal Expired tidak dapat diajukan.', 'Expired medicines cannot be requested.')
-      );
-      return;
-    }
-
+    if (!supplyItem || supplyItem.currentStock <= 0) return;
     setCart((prev) => {
       const existing = prev.find((c) => c.itemId === itemId);
       if (existing) {
-        const nextQty = Math.min(med.currentStock, existing.qty + 1);
+        const nextQty = Math.min(supplyItem.currentStock, existing.qty + 1);
         return prev.map((c) =>
-          c.itemId === itemId ? { ...c, qty: nextQty, maxStock: med.currentStock } : c
+          c.itemId === itemId ? { ...c, qty: nextQty, maxStock: supplyItem.currentStock } : c
         );
       }
       return [
         ...prev,
         {
-          itemId: med.id,
-          itemName: med.namaObat,
-          jenis: 'OBAT_PKK',
-          uom: med.uom,
+          itemId: supplyItem.id,
+          itemName: supplyItem.itemName,
+          jenis: supplyItem.jenis,
+          uom: supplyItem.uom,
           qty: 1,
-          maxStock: med.currentStock,
+          maxStock: supplyItem.currentStock,
         },
       ];
     });
@@ -302,57 +223,26 @@ export const PublicRequestPage: React.FC = () => {
     }
 
     const liveItemsById = new Map(store.items.map((it) => [it.id, it]));
-    const livePkkById = new Map((store.pkkMedicines || []).map((m) => [m.id, m]));
     const stockConflict = cart.find((c) => {
-      if (c.jenis === 'OBAT_PKK') {
-        const med = livePkkById.get(c.itemId);
-        return (
-          !med ||
-          med.archived ||
-          med.currentStock < c.qty ||
-          evaluatePkkExpiry(med.expiredDate).level === 'EXPIRED'
-        );
-      }
       const live = liveItemsById.get(c.itemId);
       return !live || live.archived || live.currentStock < c.qty;
     });
     if (stockConflict) {
-      const availQty =
-        stockConflict.jenis === 'OBAT_PKK'
-          ? (() => {
-              const m = livePkkById.get(stockConflict.itemId);
-              return m && !m.archived && evaluatePkkExpiry(m.expiredDate).level !== 'EXPIRED'
-                ? m.currentStock
-                : 0;
-            })()
-          : (() => {
-              const live = liveItemsById.get(stockConflict.itemId);
-              return live && !live.archived ? live.currentStock : 0;
-            })();
-      if (stockConflict.jenis === 'OBAT_PKK') {
-        toast(
-          tr('Ketersediaan Obat PKK berubah', 'PKK medicine availability changed'),
-          'warning',
-          availQty <= 0
-            ? tr(
-                `"${stockConflict.itemName}" saat ini kosong atau sudah kedaluwarsa (Expired). Hapus dari keranjang terlebih dahulu.`,
-                `"${stockConflict.itemName}" is currently out of stock or expired. Please remove it from your cart first.`
-              )
-            : tr(
-                `Jumlah permintaan "${stockConflict.itemName}" melebihi ketersediaan di Klinik PKK. Kurangi jumlah terlebih dahulu.`,
-                `Requested quantity for "${stockConflict.itemName}" exceeds Clinic PKK availability. Please reduce the quantity first.`
-              )
-        );
-      } else {
-        toast(
-          tr('Stok barang berubah', 'Item stock changed'),
-          'warning',
-          tr(
-            `Stok "${stockConflict.itemName}" saat ini tersedia ${availQty} ${stockConflict.uom}. Sesuaikan jumlah terlebih dahulu.`,
-            `Current stock for "${stockConflict.itemName}" is ${availQty} ${stockConflict.uom}. Please adjust quantity first.`
-          )
-        );
-      }
+      const live = liveItemsById.get(stockConflict.itemId);
+      const availQty = live && !live.archived ? live.currentStock : 0;
+      toast(
+        tr('Ketersediaan barang berubah', 'Item availability changed'),
+        'warning',
+        availQty <= 0
+          ? tr(
+              `"${stockConflict.itemName}" saat ini stok habis. Hapus dari keranjang terlebih dahulu.`,
+              `"${stockConflict.itemName}" is currently out of stock. Please remove it from your cart first.`
+            )
+          : tr(
+              `Jumlah permintaan "${stockConflict.itemName}" melebihi ketersediaan stok. Kurangi jumlah terlebih dahulu.`,
+              `Requested quantity for "${stockConflict.itemName}" exceeds stock availability. Please reduce the quantity first.`
+            )
+      );
       return;
     }
 
@@ -363,46 +253,23 @@ export const PublicRequestPage: React.FC = () => {
         `Pengambilan kebutuhan ${selectedEmployee.section}`,
         `Supply request for ${selectedEmployee.section}`
       );
-    const supplyCart = cart.filter((c) => c.jenis !== 'OBAT_PKK');
-    const pkkCart = cart.filter((c) => c.jenis === 'OBAT_PKK');
 
-    if (supplyCart.length > 0) {
-      createItemRequest({
-        employeeId: selectedEmployee.id,
-        requesterNik: selectedEmployee.nik || undefined,
-        requesterName: selectedEmployee.name,
-        requesterSection: selectedEmployee.section,
-        requestDate,
-        source: 'PORTAL_DEPAN',
-        items: supplyCart.map((c) => ({
-          itemId: c.itemId,
-          itemName: c.itemName,
-          jenis: c.jenis,
-          uom: c.uom,
-          qty: c.qty,
-        })),
-        note: cleanNote,
-      });
-    }
-
-    if (pkkCart.length > 0) {
-      createItemRequest({
-        employeeId: selectedEmployee.id,
-        requesterNik: selectedEmployee.nik || undefined,
-        requesterName: selectedEmployee.name,
-        requesterSection: selectedEmployee.section,
-        requestDate,
-        source: 'PORTAL_DEPAN',
-        items: pkkCart.map((c) => ({
-          itemId: c.itemId,
-          itemName: c.itemName,
-          jenis: c.jenis,
-          uom: c.uom,
-          qty: c.qty,
-        })),
-        note: cleanNote,
-      });
-    }
+    createItemRequest({
+      employeeId: selectedEmployee.id,
+      requesterNik: selectedEmployee.nik || undefined,
+      requesterName: selectedEmployee.name,
+      requesterSection: selectedEmployee.section,
+      requestDate,
+      source: 'PORTAL_DEPAN',
+      items: cart.map((c) => ({
+        itemId: c.itemId,
+        itemName: c.itemName,
+        jenis: c.jenis,
+        uom: c.uom,
+        qty: c.qty,
+      })),
+      note: cleanNote,
+    });
 
     setSubmittedRequest({
       requesterName: selectedEmployee.name,
@@ -410,8 +277,6 @@ export const PublicRequestPage: React.FC = () => {
       requesterSection: selectedEmployee.section,
       itemTypes: cart.length,
       totalUnits: cart.reduce((s, it) => s + it.qty, 0),
-      hasSupply: supplyCart.length > 0,
-      hasPkk: pkkCart.length > 0,
     });
     setCart([]);
     setNote('');
@@ -419,14 +284,7 @@ export const PublicRequestPage: React.FC = () => {
     toast(
       tr('Permintaan pengambilan berhasil dikirim', 'Supply request submitted'),
       'success',
-      pkkCart.length > 0 && supplyCart.length === 0
-        ? tr('Menunggu persetujuan Tim Klinik PKK.', 'Awaiting PKK Clinic Team approval.')
-        : pkkCart.length > 0 && supplyCart.length > 0
-        ? tr(
-            'Permintaan perlengkapan & obat PKK diteruskan ke PIC terkait.',
-            'Supply and PKK medicine requests routed to respective PICs.'
-          )
-        : tr('Menunggu persetujuan PIC / Admin HR.', 'Awaiting HR PIC / Admin approval.')
+      tr('Menunggu persetujuan PIC / Admin HR.', 'Awaiting HR PIC / Admin approval.')
     );
   };
 
@@ -547,8 +405,8 @@ export const PublicRequestPage: React.FC = () => {
             </Link>
             <h1 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight">
               {tr(
-                'Form Pengambilan Office Supplies, Overhead Goods & Obat PKK',
-                'Office Supplies, Overhead Goods & PKK Medicines Request Form'
+                'Form Pengambilan Office Supplies & Overhead Goods',
+                'Office Supplies & Overhead Goods Request Form'
               )}
             </h1>
             <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-400">
@@ -606,14 +464,7 @@ export const PublicRequestPage: React.FC = () => {
               <p className="text-[11px] text-neutral-600 dark:text-neutral-400">
                 {tr('Status saat ini:', 'Current status:')}{' '}
                 <strong>
-                  {submittedRequest.hasPkk && !submittedRequest.hasSupply
-                    ? tr('Menunggu Approval Tim Klinik PKK', 'Awaiting PKK Clinic Team Approval')
-                    : submittedRequest.hasPkk && submittedRequest.hasSupply
-                    ? tr(
-                        'Menunggu Approval PIC HR & Tim Klinik PKK (otomatis dipisah per kategori)',
-                        'Awaiting HR PIC & PKK Clinic Approval (split by category)'
-                      )
-                    : tr('Menunggu Approval PIC / Admin HR', 'Awaiting HR PIC / Admin Approval')}
+                  {tr('Menunggu Approval PIC / Admin HR', 'Awaiting HR PIC / Admin Approval')}
                 </strong>
                 .{' '}
                 {tr(
@@ -812,8 +663,8 @@ export const PublicRequestPage: React.FC = () => {
                   </h2>
                   <p className="text-xs text-neutral-500 mt-0.5">
                     {tr(
-                      'Tersedia Office Supplies, Overhead Goods & Obat PKK. Anda dapat menambahkan lebih dari satu item.',
-                      'Includes Office Supplies, Overhead Goods & PKK Medicines. You can add multiple items.'
+                      'Tersedia Office Supplies & Overhead Goods. Anda dapat menambahkan lebih dari satu item.',
+                      'Includes Office Supplies & Overhead Goods. You can add multiple items.'
                     )}
                   </p>
                 </div>
@@ -823,7 +674,6 @@ export const PublicRequestPage: React.FC = () => {
                       { id: 'ALL', label: tr('Semua', 'All') },
                       { id: 'OFFICE_SUPPLIES', label: 'Office Supplies' },
                       { id: 'OVERHEAD_GOODS', label: 'Overhead Goods' },
-                      { id: 'OBAT_PKK', label: tr('Obat PKK', 'PKK Medicines') },
                     ] as const
                   ).map((opt) => (
                     <button
@@ -868,12 +718,11 @@ export const PublicRequestPage: React.FC = () => {
                   catalogItems.map((it) => {
                     const inCartQty = cartQtyMap.get(it.id) || 0;
                     const outOfStock = it.currentStock <= 0;
-                    const unavailable = outOfStock || it.isExpired;
                     return (
                       <div
                         key={it.id}
                         className={`px-4 py-3 flex items-center justify-between gap-3 text-xs ${
-                          unavailable ? 'opacity-60 bg-neutral-50/60 dark:bg-neutral-900/40' : ''
+                          outOfStock ? 'opacity-60 bg-neutral-50/60 dark:bg-neutral-900/40' : ''
                         }`}
                       >
                         <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -884,10 +733,6 @@ export const PublicRequestPage: React.FC = () => {
                               referrerPolicy="no-referrer"
                               className="w-10 h-10 rounded-lg object-cover border border-neutral-200 dark:border-neutral-700 shrink-0"
                             />
-                          ) : it.isPkk ? (
-                            <div className="w-10 h-10 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 flex items-center justify-center text-emerald-700 dark:text-emerald-400 shrink-0">
-                              <Pill className="w-4 h-4" />
-                            </div>
                           ) : (
                             <div className="w-10 h-10 rounded-lg bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center text-neutral-400 shrink-0">
                               <Package className="w-4 h-4" />
@@ -899,11 +744,7 @@ export const PublicRequestPage: React.FC = () => {
                             </div>
                             <div className="text-[11px] text-neutral-500 flex flex-wrap items-center gap-x-1.5">
                               <span>
-                                {it.jenis === 'OFFICE_SUPPLIES'
-                                  ? 'Office Supplies'
-                                  : it.jenis === 'OVERHEAD_GOODS'
-                                  ? 'Overhead Goods'
-                                  : tr('Obat PKK', 'PKK Medicines')}
+                                {it.jenis === 'OFFICE_SUPPLIES' ? 'Office Supplies' : 'Overhead Goods'}
                               </span>
                               <span>·</span>
                               <span>{it.kategori}</span>
@@ -913,67 +754,24 @@ export const PublicRequestPage: React.FC = () => {
                                   <span className="font-mono-num">{it.codeItem}</span>
                                 </>
                               )}
-                              {it.expiryBadge && (
-                                <>
-                                  <span>·</span>
-                                  <span
-                                    className={`font-semibold ${
-                                      it.expiryLevel === 'EXPIRED'
-                                        ? 'text-red-600'
-                                        : it.expiryLevel === 'CRITICAL_3M' || it.expiryLevel === 'WARNING_6M'
-                                        ? 'text-amber-600'
-                                        : 'text-neutral-500'
-                                    }`}
-                                  >
-                                    {it.expiryBadge}
-                                  </span>
-                                </>
-                              )}
                             </div>
                           </div>
                         </div>
 
                         <div className="flex items-center gap-3 shrink-0">
-                          {it.isPkk ? (
-                            <div className="text-right">
-                              <div
-                                className={`font-bold ${
-                                  it.isExpired || outOfStock
-                                    ? 'text-red-600'
-                                    : 'text-emerald-700 dark:text-emerald-400'
-                                }`}
-                              >
-                                {it.isExpired
-                                  ? tr('Expired', 'Expired')
-                                  : outOfStock
-                                  ? tr('Stok Habis', 'Out of Stock')
-                                  : tr('Tersedia', 'Available')}
-                              </div>
+                          <div className="text-right">
+                            <div
+                              className={`font-bold ${
+                                outOfStock
+                                  ? 'text-red-600'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                              }`}
+                            >
+                              {outOfStock
+                                ? tr('Stok Habis', 'Out of Stock')
+                                : tr('Tersedia', 'Available')}
                             </div>
-                          ) : (
-                            <div className="text-right">
-                              <div
-                                className={`font-mono-num font-bold ${
-                                  it.isExpired || outOfStock
-                                    ? 'text-red-600'
-                                    : it.currentStock <= it.minStock
-                                    ? 'text-amber-600'
-                                    : 'text-emerald-700 dark:text-emerald-400'
-                                }`}
-                              >
-                                {it.isExpired
-                                  ? tr('Expired', 'Expired')
-                                  : outOfStock
-                                  ? tr('Stok Habis', 'Out of Stock')
-                                  : `${it.currentStock} ${it.uom}`}
-                              </div>
-                              {!unavailable && (
-                                <div className="text-[10px] text-neutral-400">
-                                  {tr('Tersedia', 'Available')}
-                                </div>
-                              )}
-                            </div>
-                          )}
+                          </div>
 
                           {inCartQty > 0 ? (
                             <div
@@ -1007,7 +805,7 @@ export const PublicRequestPage: React.FC = () => {
                           ) : (
                             <button
                               type="button"
-                              disabled={unavailable}
+                              disabled={outOfStock}
                               onClick={() => addToCart(it.id)}
                               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-neutral-300 dark:border-neutral-700 hover:border-theme-primary hover:text-theme-primary disabled:opacity-40 disabled:cursor-not-allowed font-semibold transition cursor-pointer whitespace-nowrap"
                             >
@@ -1095,14 +893,8 @@ export const PublicRequestPage: React.FC = () => {
                     <div className="min-w-0 flex-1">
                       <div className="font-semibold truncate">{line.itemName}</div>
                       <div className="text-[11px] text-neutral-500 font-mono-num">
-                        {line.jenis === 'OFFICE_SUPPLIES'
-                          ? 'Office Supplies'
-                          : line.jenis === 'OVERHEAD_GOODS'
-                          ? 'Overhead Goods'
-                          : tr('Obat PKK', 'PKK Medicines')}
-                        {line.jenis === 'OBAT_PKK'
-                          ? ` · ${line.uom}`
-                          : ` · ${tr('Maks', 'Max')} ${line.maxStock} ${line.uom}`}
+                        {line.jenis === 'OVERHEAD_GOODS' ? 'Overhead Goods' : 'Office Supplies'} ·{' '}
+                        {line.uom}
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
