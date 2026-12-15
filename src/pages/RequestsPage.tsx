@@ -46,6 +46,7 @@ import {
   type RequestItemType,
 } from '../types';
 import { formatDateIndo, formatDateTimeIndo } from '../utils/format';
+import { getPkkOnlyRequestLines, hasPkkItemsInRequest } from '../utils/pkkAccess';
 import { evaluatePkkExpiry } from '../utils/pkkExpiry';
 
 type ActiveTab = 'APPROVAL' | 'EMPLOYEES';
@@ -75,7 +76,7 @@ interface WalkinLine {
 }
 
 export const RequestsPage: React.FC = () => {
-  const { user, canEditOperational, canApproveSM } = useAuth();
+  const { user, canEditOperational, canApproveSM, isPkkOnly } = useAuth();
   const { language, tr } = useLanguage();
   const {
     store,
@@ -92,6 +93,7 @@ export const RequestsPage: React.FC = () => {
   const navigate = useNavigate();
 
   const canManage = canEditOperational || canApproveSM;
+  const canApproveRequests = canManage || isPkkOnly;
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('APPROVAL');
 
@@ -179,10 +181,23 @@ export const RequestsPage: React.FC = () => {
     [employees]
   );
 
+  const pkkMedIds = useMemo(
+    () => new Set((store.pkkMedicines || []).map((m) => m.id)),
+    [store.pkkMedicines]
+  );
+
   const itemMap = useMemo(() => {
     const map = new Map<
       string,
-      { id: string; itemName: string; jenis: RequestItemType; uom: string; currentStock: number; archived: boolean }
+      {
+        id: string;
+        itemName: string;
+        jenis: RequestItemType;
+        uom: string;
+        currentStock: number;
+        archived: boolean;
+        isExpired?: boolean;
+      }
     >();
     for (const it of store.items) {
       map.set(it.id, {
@@ -202,15 +217,24 @@ export const RequestsPage: React.FC = () => {
         uom: med.uom,
         currentStock: med.currentStock,
         archived: med.archived,
+        isExpired: evaluatePkkExpiry(med.expiredDate).level === 'EXPIRED',
       });
     }
     return map;
   }, [store.items, store.pkkMedicines]);
 
+  const scopedRequests = useMemo(
+    () =>
+      isPkkOnly
+        ? store.itemRequests.filter((r) => hasPkkItemsInRequest(r, pkkMedIds))
+        : store.itemRequests,
+    [isPkkOnly, pkkMedIds, store.itemRequests]
+  );
+
   const stats = useMemo(() => {
-    const menunggu = store.itemRequests.filter((r) => r.status === 'MENUNGGU').length;
-    const disetujui = store.itemRequests.filter((r) => r.status === 'DISETUJUI').length;
-    const ditolak = store.itemRequests.filter((r) => r.status === 'DITOLAK').length;
+    const menunggu = scopedRequests.filter((r) => r.status === 'MENUNGGU').length;
+    const disetujui = scopedRequests.filter((r) => r.status === 'DISETUJUI').length;
+    const ditolak = scopedRequests.filter((r) => r.status === 'DITOLAK').length;
     const sectionCounts = hrSections.map((sec) => ({
       section: sec,
       shortLabel:
@@ -226,23 +250,24 @@ export const RequestsPage: React.FC = () => {
       count: activeEmployees.filter((e) => e.section === sec).length,
     }));
     return { menunggu, disetujui, ditolak, sectionCounts };
-  }, [activeEmployees, hrSections, store.itemRequests]);
+  }, [activeEmployees, hrSections, scopedRequests]);
 
   const filteredRequests = useMemo(() => {
     const q = reqSearch.trim().toLowerCase();
-    return store.itemRequests.filter((r) => {
+    return scopedRequests.filter((r) => {
       if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
       if (sectionFilter !== 'ALL' && r.requesterSection !== sectionFilter) return false;
       if (!q) return true;
+      const visibleItems = isPkkOnly ? getPkkOnlyRequestLines(r, pkkMedIds) : r.items;
       return (
         r.requesterName.toLowerCase().includes(q) ||
         (r.requesterNik || '').toLowerCase().includes(q) ||
         r.requesterSection.toLowerCase().includes(q) ||
         r.note.toLowerCase().includes(q) ||
-        r.items.some((it) => it.itemName.toLowerCase().includes(q))
+        visibleItems.some((it) => it.itemName.toLowerCase().includes(q))
       );
     });
-  }, [reqSearch, sectionFilter, statusFilter, store.itemRequests]);
+  }, [isPkkOnly, pkkMedIds, reqSearch, scopedRequests, sectionFilter, statusFilter]);
 
   const filteredEmployees = useMemo(() => {
     const q = empSearch.trim().toLowerCase();
@@ -856,13 +881,20 @@ export const RequestsPage: React.FC = () => {
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-extrabold font-display">
-            {tr('Pengambilan Barang & Approval Karyawan HR', 'HR Employee Supply Pickup & Approvals')}
+            {isPkkOnly
+              ? tr('Approval Pengambilan Obat PKK', 'PKK Medicine Pickup Approvals')
+              : tr('Pengambilan Barang & Approval Karyawan HR', 'HR Employee Supply Pickup & Approvals')}
           </h2>
           <p className="text-xs text-neutral-500 mt-0.5">
-            {tr(
-              `Kelola persetujuan pengambilan Office Supplies, Overhead Goods & Obat PKK untuk Seksi ${hrSections.join(', ')}. Stok otomatis terpotong setelah disetujui.`,
-              `Manage Office Supplies, Overhead Goods & PKK Medicine pickup approvals for ${hrSections.join(', ')} sections. Stock is deducted automatically upon approval.`
-            )}
+            {isPkkOnly
+              ? tr(
+                  `Kelola persetujuan permintaan Obat Klinik PKK dari karyawan Departemen HR (${hrSections.join(', ')}). Stok obat otomatis terpotong setelah disetujui.`,
+                  `Manage HR Department (${hrSections.join(', ')}) employee pickup approvals for PKK Clinic Medicines only. Medicine stock is deducted automatically upon approval.`
+                )
+              : tr(
+                  `Kelola persetujuan pengambilan Office Supplies, Overhead Goods & Obat PKK untuk Seksi ${hrSections.join(', ')}. Stok otomatis terpotong setelah disetujui.`,
+                  `Manage Office Supplies, Overhead Goods & PKK Medicine pickup approvals for ${hrSections.join(', ')} sections. Stock is deducted automatically upon approval.`
+                )}
           </p>
         </div>
 
@@ -883,28 +915,34 @@ export const RequestsPage: React.FC = () => {
             <ExternalLink className="w-3.5 h-3.5" />
             {tr('Buka Form Karyawan', 'Open Employee Form')}
           </button>
-          <button
-            type="button"
-            onClick={() => navigate('/app/forecast')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#C9A24B]/50 bg-[#C9A24B]/10 hover:bg-[#C9A24B]/20 text-xs font-semibold transition whitespace-nowrap cursor-pointer"
-          >
-            <CalendarRange className="w-3.5 h-3.5 text-[#C9A24B]" />
-            {tr('Rolling Forecast GA', 'GA Rolling Forecast')}
-          </button>
+          {!isPkkOnly && (
+            <button
+              type="button"
+              onClick={() => navigate('/app/forecast')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#C9A24B]/50 bg-[#C9A24B]/10 hover:bg-[#C9A24B]/20 text-xs font-semibold transition whitespace-nowrap cursor-pointer"
+            >
+              <CalendarRange className="w-3.5 h-3.5 text-[#C9A24B]" />
+              {tr('Rolling Forecast GA', 'GA Rolling Forecast')}
+            </button>
+          )}
         </div>
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className={`grid gap-3.5 ${isPkkOnly ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 lg:grid-cols-4'}`}>
         <div className="p-4 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F]">
           <div className="text-[11px] font-semibold text-neutral-500">
-            {tr('Menunggu Approval', 'Pending Approval')}
+            {isPkkOnly
+              ? tr('Menunggu Approval Obat PKK', 'Pending PKK Medicine Approval')
+              : tr('Menunggu Approval', 'Pending Approval')}
           </div>
           <div className="text-2xl font-extrabold font-mono-num mt-1 text-amber-600">
             {stats.menunggu}
           </div>
           <div className="text-[11px] text-neutral-500 mt-0.5">
-            {tr('Perlu persetujuan PIC / Admin', 'Needs PIC / Admin approval')}
+            {isPkkOnly
+              ? tr('Perlu persetujuan Tim Klinik PKK', 'Needs PKK Clinic Team approval')
+              : tr('Perlu persetujuan PIC / Admin', 'Needs PIC / Admin approval')}
           </div>
         </div>
         <div className="p-4 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F]">
@@ -915,7 +953,9 @@ export const RequestsPage: React.FC = () => {
             {stats.disetujui}
           </div>
           <div className="text-[11px] text-neutral-500 mt-0.5">
-            {tr('Otomatis masuk transaksi Pakai', 'Auto-posted to Usage ledger')}
+            {isPkkOnly
+              ? tr('Otomatis masuk logbook Obat PKK', 'Auto-posted to PKK Medicine logbook')
+              : tr('Otomatis masuk transaksi Pakai', 'Auto-posted to Usage ledger')}
           </div>
         </div>
         <div className="p-4 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F]">
@@ -927,58 +967,61 @@ export const RequestsPage: React.FC = () => {
             {tr('Stok tidak berkurang', 'Stock remains unchanged')}
           </div>
         </div>
-        <div className="p-4 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F]">
-          <div className="text-[11px] font-semibold text-neutral-500">
-            {tr('Karyawan HR Terdaftar', 'Registered HR Employees')}
+        {!isPkkOnly && (
+          <div className="p-4 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F]">
+            <div className="text-[11px] font-semibold text-neutral-500">
+              {tr('Karyawan HR Terdaftar', 'Registered HR Employees')}
+            </div>
+            <div className="text-2xl font-extrabold font-mono-num mt-1">
+              {activeEmployees.length}
+            </div>
+            <div className="text-[11px] text-neutral-500 mt-0.5 font-mono-num truncate">
+              {stats.sectionCounts.map((sc) => `${sc.shortLabel}: ${sc.count}`).join(' · ')}
+            </div>
           </div>
-          <div className="text-2xl font-extrabold font-mono-num mt-1">
-            {activeEmployees.length}
-          </div>
-          <div className="text-[11px] text-neutral-500 mt-0.5 font-mono-num truncate">
-            {stats.sectionCounts.map((sc) => `${sc.shortLabel}: ${sc.count}`).join(' · ')}
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Main Segmented Tab Control + Primary CTA */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="inline-flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/90 text-xs w-fit">
-          <button
-            type="button"
-            onClick={() => setActiveTab('APPROVAL')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold transition cursor-pointer whitespace-nowrap ${
-              activeTab === 'APPROVAL'
-                ? 'bg-white dark:bg-[#171A1F] text-neutral-900 dark:text-white shadow-sm'
-                : 'text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200'
-            }`}
-          >
-            <ClipboardCheck className="w-3.5 h-3.5" />
-            {tr('Antrean Approval', 'Approval Queue')} ({stats.menunggu})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('EMPLOYEES')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold transition cursor-pointer whitespace-nowrap ${
-              activeTab === 'EMPLOYEES'
-                ? 'bg-white dark:bg-[#171A1F] text-neutral-900 dark:text-white shadow-sm'
-                : 'text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5" />
-            {tr('Database Karyawan HR', 'HR Employee Database')} ({employees.length})
-          </button>
-        </div>
+      {!isPkkOnly && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="inline-flex items-center p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800/90 text-xs w-fit">
+            <button
+              type="button"
+              onClick={() => setActiveTab('APPROVAL')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold transition cursor-pointer whitespace-nowrap ${
+                activeTab === 'APPROVAL'
+                  ? 'bg-white dark:bg-[#171A1F] text-neutral-900 dark:text-white shadow-sm'
+                  : 'text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200'
+              }`}
+            >
+              <ClipboardCheck className="w-3.5 h-3.5" />
+              {tr('Antrean Approval', 'Approval Queue')} ({stats.menunggu})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('EMPLOYEES')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg font-semibold transition cursor-pointer whitespace-nowrap ${
+                activeTab === 'EMPLOYEES'
+                  ? 'bg-white dark:bg-[#171A1F] text-neutral-900 dark:text-white shadow-sm'
+                  : 'text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              {tr('Database Karyawan HR', 'HR Employee Database')} ({employees.length})
+            </button>
+          </div>
 
-        {activeTab === 'APPROVAL' && canManage && (
-          <button
-            type="button"
-            onClick={openWalkinModal}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold transition whitespace-nowrap cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            {tr('Catat Pengambilan Langsung', 'Record Direct Pickup')}
-          </button>
-        )}
+          {activeTab === 'APPROVAL' && canManage && (
+            <button
+              type="button"
+              onClick={openWalkinModal}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-theme-primary bg-theme-primary-hover text-white text-xs font-semibold transition whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              {tr('Catat Pengambilan Langsung', 'Record Direct Pickup')}
+            </button>
+          )}
 
         {activeTab === 'EMPLOYEES' && canManage && (
           <div className="flex flex-wrap items-center gap-2">
@@ -1032,9 +1075,10 @@ export const RequestsPage: React.FC = () => {
           </div>
         )}
       </div>
+      )}
 
       {/* TAB 1: ANTREAN APPROVAL & PENGAMBILAN */}
-      {activeTab === 'APPROVAL' && (
+      {(isPkkOnly || activeTab === 'APPROVAL') && (
         <div className="space-y-4">
           {/* Filters */}
           <div className="p-4 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] flex flex-wrap items-center gap-3 text-xs">
@@ -1101,9 +1145,12 @@ export const RequestsPage: React.FC = () => {
           ) : (
             <div className="space-y-3">
               {filteredRequests.map((req) => {
+                const visibleItems = isPkkOnly
+                  ? getPkkOnlyRequestLines(req, pkkMedIds)
+                  : req.items;
                 const stockIssues =
                   req.status === 'MENUNGGU'
-                    ? req.items.filter((it) => {
+                    ? visibleItems.filter((it) => {
                         const live = itemMap.get(it.itemId);
                         return !live || live.currentStock < it.qty;
                       })
@@ -1132,7 +1179,7 @@ export const RequestsPage: React.FC = () => {
                       </div>
 
                       <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80 border border-neutral-200/70 dark:border-neutral-800 rounded-xl overflow-hidden">
-                        {req.items.map((it, idx) => {
+                        {visibleItems.map((it, idx) => {
                           const live = itemMap.get(it.itemId);
                           const insufficient =
                             req.status === 'MENUNGGU' && (!live || live.currentStock < it.qty);
@@ -1150,6 +1197,11 @@ export const RequestsPage: React.FC = () => {
                                     ? 'Overhead Goods'
                                     : 'Office Supplies'})
                                 </span>
+                                {live?.isExpired && (
+                                  <span className="ml-1.5 text-[10px] font-bold text-red-600">
+                                    · {tr('Expired', 'Expired')}
+                                  </span>
+                                )}
                               </div>
                               <div className="flex items-center gap-3 font-mono-num">
                                 <span className="font-bold text-neutral-900 dark:text-white">
@@ -1206,7 +1258,7 @@ export const RequestsPage: React.FC = () => {
 
                     <div className="flex flex-wrap lg:flex-col items-center lg:items-end gap-2 shrink-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        {req.status === 'MENUNGGU' && canManage && user ? (
+                        {req.status === 'MENUNGGU' && canApproveRequests && user ? (
                           <>
                             <button
                               type="button"
@@ -1283,7 +1335,7 @@ export const RequestsPage: React.FC = () => {
       )}
 
       {/* TAB 2: DATABASE KARYAWAN DEPT. HR */}
-      {activeTab === 'EMPLOYEES' && (
+      {!isPkkOnly && activeTab === 'EMPLOYEES' && (
         <div className="p-5 sm:p-6 rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>

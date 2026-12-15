@@ -51,6 +51,7 @@ import {
   computePkkPurchaseHash,
   computePkkPurchaseSignatureStage,
   ensurePkkPurchaseSignatureGroups,
+  isPkkOnlyUser,
   isPkkOrderSlotReadyToSign,
   normalizePkkPurchaseOrder,
 } from '../utils/pkkAccess';
@@ -5562,30 +5563,52 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const createItemRequest = useCallback(
     (req: Omit<ItemRequest, 'id' | 'status'>, actor?: User): ItemRequest => {
+      const uidSuffix = Math.random().toString(36).slice(2, 6);
       const created: ItemRequest = {
         ...req,
-        id: `req-${Date.now()}`,
+        id: `req-${Date.now()}-${uidSuffix}`,
         status: 'MENUNGGU',
         source: req.source || (actor ? 'ADMIN' : 'PORTAL_DEPAN'),
       };
       const now = new Date().toISOString();
       const totalUnits = created.items.reduce((s, it) => s + it.qty, 0);
+      const pkkMedIds = new Set((storeRef.current.pkkMedicines || []).map((m) => m.id));
+      const hasPkkItems = created.items.some(
+        (it) => it.jenis === 'OBAT_PKK' || pkkMedIds.has(it.itemId)
+      );
+      const onlyPkkItems =
+        created.items.length > 0 &&
+        created.items.every((it) => it.jenis === 'OBAT_PKK' || pkkMedIds.has(it.itemId));
+      const targetRoles: UserRole[] = hasPkkItems
+        ? ['STAFF', 'SECTION_MANAGER', 'SUPER_ADMIN', 'PKK_STAFF']
+        : ['STAFF', 'SECTION_MANAGER', 'SUPER_ADMIN'];
+
       commit((prev) => ({
         ...prev,
         itemRequests: [created, ...prev.itemRequests],
         notifications: [
           {
-            id: `notif-req-${Date.now()}`,
-            title: trRef.current(
-              'Pengambilan Barang Menunggu Approval',
-              'Supply Request Awaiting Approval'
-            ),
-            message: trRef.current(
-              `${created.requesterName} (${created.requesterSection}) mengajukan ${created.items.length} jenis barang (${totalUnits} unit).`,
-              `${created.requesterName} (${created.requesterSection}) requested ${created.items.length} item type(s) (${totalUnits} units).`
-            ),
+            id: `notif-req-${Date.now()}-${uidSuffix}`,
+            title: onlyPkkItems
+              ? trRef.current(
+                  'Pengambilan Obat PKK Menunggu Approval',
+                  'PKK Medicine Request Awaiting Approval'
+                )
+              : trRef.current(
+                  'Pengambilan Barang Menunggu Approval',
+                  'Supply Request Awaiting Approval'
+                ),
+            message: onlyPkkItems
+              ? trRef.current(
+                  `${created.requesterName} (${created.requesterSection}) mengajukan ${created.items.length} jenis obat PKK (${totalUnits} unit).`,
+                  `${created.requesterName} (${created.requesterSection}) requested ${created.items.length} PKK medicine type(s) (${totalUnits} units).`
+                )
+              : trRef.current(
+                  `${created.requesterName} (${created.requesterSection}) mengajukan ${created.items.length} jenis barang (${totalUnits} unit).`,
+                  `${created.requesterName} (${created.requesterSection}) requested ${created.items.length} item type(s) (${totalUnits} units).`
+                ),
             type: 'LAPORAN',
-            targetRoles: ['STAFF', 'SECTION_MANAGER', 'SUPER_ADMIN'],
+            targetRoles,
             linkTo: '/app/requests',
             read: false,
             createdAt: now,
@@ -5599,7 +5622,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
                 userName: actor.name,
                 userRole: actor.role,
                 action: 'CREATE',
-                objectType: 'Pengambilan Barang',
+                objectType: onlyPkkItems ? 'Pengambilan Obat PKK' : 'Pengambilan Barang',
                 objectLabel: `${created.requesterName} (${created.requesterSection}) · ${created.items.length} item`,
               }),
               ...prev.auditLogs,
@@ -5629,15 +5652,106 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         };
       }
 
-      if (approve) {
-        const pkkMedIds = new Set((store.pkkMedicines || []).map((m) => m.id));
-        const supplyLines = req.items.filter(
-          (it) => it.jenis !== 'OBAT_PKK' && !pkkMedIds.has(it.itemId)
-        );
-        const pkkLines = req.items.filter(
-          (it) => it.jenis === 'OBAT_PKK' || pkkMedIds.has(it.itemId)
-        );
+      const pkkMedIds = new Set((store.pkkMedicines || []).map((m) => m.id));
+      const supplyLines = req.items.filter(
+        (it) => it.jenis !== 'OBAT_PKK' && !pkkMedIds.has(it.itemId)
+      );
+      const pkkLines = req.items.filter(
+        (it) => it.jenis === 'OBAT_PKK' || pkkMedIds.has(it.itemId)
+      );
+      const actorIsPkkOnly = isPkkOnlyUser(actor);
 
+      if (actorIsPkkOnly && pkkLines.length === 0) {
+        return {
+          ok: false,
+          error: trRef.current(
+            'Akun Klinik PKK hanya berwenang memproses permintaan Obat PKK.',
+            'PKK Clinic accounts are only authorized to process PKK medicine requests.'
+          ),
+        };
+      }
+
+      // If a PKK-only user processes a legacy mixed request, only process the OBAT_PKK lines and keep supply items pending
+      if (actorIsPkkOnly && supplyLines.length > 0) {
+        if (approve) {
+          const checkPkkMap = new Map((store.pkkMedicines || []).map((m) => [m.id, m.currentStock]));
+          for (const it of pkkLines) {
+            const med = (store.pkkMedicines || []).find((m) => m.id === it.itemId);
+            if (!med) {
+              return {
+                ok: false,
+                error: trRef.current(
+                  `Obat PKK "${it.itemName}" tidak ditemukan di Master Obat PKK.`,
+                  `PKK medicine "${it.itemName}" not found in PKK Medicine Master.`
+                ),
+              };
+            }
+            const avail = checkPkkMap.get(it.itemId) ?? 0;
+            if (avail < it.qty) {
+              return {
+                ok: false,
+                error: trRef.current(
+                  `Stok obat "${med.namaObat}" tidak mencukupi (tersedia ${avail} ${med.uom}, diminta ${it.qty} ${med.uom}).`,
+                  `Insufficient stock for medicine "${med.namaObat}" (available ${avail} ${med.uom}, requested ${it.qty} ${med.uom}).`
+                ),
+              };
+            }
+            checkPkkMap.set(it.itemId, avail - it.qty);
+          }
+
+          const txDate = new Date().toISOString().slice(0, 10);
+          const noteText = `Pengambilan Karyawan ${req.requesterName}${req.requesterNik ? ` (${req.requesterNik})` : ''} · ${req.requesterSection}${req.note ? ` — ${req.note}` : ''}`;
+          const pkkRes = recordPkkTransactions(
+            pkkLines.map((it) => ({
+              medicineId: it.itemId,
+              type: 'PAKAI_DEPT',
+              qty: it.qty,
+              date: txDate,
+              note: noteText,
+            })),
+            actor
+          );
+          if (!pkkRes.ok) return pkkRes;
+        }
+
+        const now = new Date().toISOString();
+        const cleanRejectNote = !approve && rejectionNote?.trim() ? rejectionNote.trim() : undefined;
+        const processedPkkRequest: ItemRequest = {
+          ...req,
+          id: `req-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          items: pkkLines,
+          status: approve ? 'DISETUJUI' : 'DITOLAK',
+          rejectionNote: cleanRejectNote,
+          processedByName: actor.name,
+          processedAt: now,
+        };
+
+        commit((prev) => ({
+          ...prev,
+          itemRequests: [
+            processedPkkRequest,
+            ...prev.itemRequests.map((r) =>
+              r.id === reqId ? { ...r, items: supplyLines } : r
+            ),
+          ],
+          auditLogs: [
+            makeAudit({
+              userId: actor.id,
+              userName: actor.name,
+              userRole: actor.role,
+              action: approve ? 'APPROVE' : 'REJECT',
+              objectType: 'Pengambilan Obat PKK',
+              objectLabel: `${req.requesterName} (${req.requesterSection})`,
+              newValue: cleanRejectNote || (approve ? 'Disetujui & dicatat Pakai (PKK)' : 'Ditolak (PKK)'),
+            }),
+            ...prev.auditLogs,
+          ],
+        }));
+
+        return { ok: true };
+      }
+
+      if (approve) {
         // Pre-validate both stocks before committing either so no partial stock deduction occurs
         if (supplyLines.length > 0) {
           const checkMap = new Map(store.items.map((i) => [i.id, i.currentStock]));
@@ -5746,7 +5860,7 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
             userName: actor.name,
             userRole: actor.role,
             action: approve ? 'APPROVE' : 'REJECT',
-            objectType: 'Pengambilan Barang',
+            objectType: pkkLines.length > 0 && supplyLines.length === 0 ? 'Pengambilan Obat PKK' : 'Pengambilan Barang',
             objectLabel: `${req.requesterName} (${req.requesterSection})`,
             newValue: cleanRejectNote || (approve ? 'Disetujui & dicatat Pakai' : 'Ditolak'),
           }),
@@ -5775,6 +5889,15 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       },
       actor: User
     ): { ok: boolean; error?: string } => {
+      if (isPkkOnlyUser(actor)) {
+        return {
+          ok: false,
+          error: trRef.current(
+            'Akun Klinik PKK hanya berwenang melakukan persetujuan (Approve / Reject) permintaan Obat PKK.',
+            'PKK Clinic accounts are only authorized to approve or reject PKK medicine requests.'
+          ),
+        };
+      }
       const target = storeRef.current.itemRequests.find((r) => r.id === reqId);
       if (!target) {
         return { ok: false, error: trRef.current('Data permintaan tidak ditemukan.', 'Request record not found.') };
@@ -5853,6 +5976,15 @@ export const SupplyHubProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const deleteItemRequest = useCallback(
     (reqId: string, actor: User): { ok: boolean; error?: string } => {
+      if (isPkkOnlyUser(actor)) {
+        return {
+          ok: false,
+          error: trRef.current(
+            'Akun Klinik PKK tidak memiliki kewenangan menghapus antrean permintaan.',
+            'PKK Clinic accounts do not have permission to delete requests from the queue.'
+          ),
+        };
+      }
       const target = storeRef.current.itemRequests.find((r) => r.id === reqId);
       if (!target) {
         return { ok: false, error: trRef.current('Data permintaan tidak ditemukan.', 'Request record not found.') };

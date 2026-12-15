@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   ClipboardList,
   Clock,
   CloudDownload,
@@ -41,6 +42,7 @@ import { formatDateTimeIndo, getRoleLabel, getStageLabel } from '../../utils/for
 import {
   canAccessPathForUser,
   ensurePkkPurchaseSignatureGroups,
+  hasPkkItemsInRequest,
   isPkkOrderSlotReadyToSign,
 } from '../../utils/pkkAccess';
 import { evaluatePkkExpiry } from '../../utils/pkkExpiry';
@@ -100,6 +102,17 @@ const PKK_NAV_ITEMS: NavEntry[] = [
     subtitleEn: 'Stock · Expiry · Clinic Usage',
     icon: Pill,
     badgeKey: 'pkk',
+  },
+  {
+    to: '/app/requests',
+    matchPaths: ['/app/requests'],
+    group: 'operations',
+    label: 'Approval Obat PKK',
+    labelEn: 'PKK Pickup Approval',
+    subtitle: 'Ambil Obat · Khusus Klinik PKK',
+    subtitleEn: 'Employee Pickup · PKK Meds Only',
+    icon: ClipboardCheck,
+    badgeKey: 'requests',
   },
   {
     to: '/app/pkk-orders',
@@ -428,6 +441,10 @@ export const AppShell: React.FC = () => {
         const matchesPkkId = Array.from(pkkReportIds).some((rid) => n.linkTo.includes(rid));
         return matchesPkkId || text.includes('pkk');
       }
+      if (baseLink.startsWith('/app/requests')) {
+        const text = `${n.title} ${n.message}`.toLowerCase();
+        return text.includes('pkk') || text.includes('obat');
+      }
       return true;
     });
   }, [isPkkOnly, store.notifications, store.reports, user]);
@@ -510,8 +527,11 @@ export const AppShell: React.FC = () => {
   ]);
 
   const navBadges = useMemo(() => {
+    const pkkMedIds = new Set((store.pkkMedicines || []).map((m) => m.id));
     const requests = isPkkOnly
-      ? 0
+      ? (store.itemRequests || []).filter(
+          (r) => r.status === 'MENUNGGU' && hasPkkItemsInRequest(r, pkkMedIds)
+        ).length
       : (store.itemRequests || []).filter((r) => r.status === 'MENUNGGU').length;
     const pkk = (store.pkkMedicines || []).filter((m) => {
       if (m.archived || !m.expiredDate) return false;

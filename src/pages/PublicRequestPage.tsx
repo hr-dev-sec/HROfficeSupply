@@ -65,7 +65,15 @@ export const PublicRequestPage: React.FC = () => {
   const [note, setNote] = useState('');
 
   // Receipt after submit
-  const [submittedRequest, setSubmittedRequest] = useState<ItemRequest | null>(null);
+  const [submittedRequest, setSubmittedRequest] = useState<{
+    requesterName: string;
+    requesterNik?: string;
+    requesterSection: string;
+    itemTypes: number;
+    totalUnits: number;
+    hasSupply: boolean;
+    hasPkk: boolean;
+  } | null>(null);
 
   // Status tracker popup & filter
   const [statusModalOpen, setStatusModalOpen] = useState(false);
@@ -321,47 +329,104 @@ export const PublicRequestPage: React.FC = () => {
               const live = liveItemsById.get(stockConflict.itemId);
               return live && !live.archived ? live.currentStock : 0;
             })();
-      toast(
-        tr('Stok barang berubah', 'Item stock changed'),
-        'warning',
-        tr(
-          `Stok "${stockConflict.itemName}" saat ini tersedia ${availQty} ${stockConflict.uom}. Sesuaikan jumlah terlebih dahulu.`,
-          `Current stock for "${stockConflict.itemName}" is ${availQty} ${stockConflict.uom}. Please adjust quantity first.`
-        )
-      );
+      if (stockConflict.jenis === 'OBAT_PKK') {
+        toast(
+          tr('Ketersediaan Obat PKK berubah', 'PKK medicine availability changed'),
+          'warning',
+          availQty <= 0
+            ? tr(
+                `"${stockConflict.itemName}" saat ini kosong atau sudah kedaluwarsa (Expired). Hapus dari keranjang terlebih dahulu.`,
+                `"${stockConflict.itemName}" is currently out of stock or expired. Please remove it from your cart first.`
+              )
+            : tr(
+                `Jumlah permintaan "${stockConflict.itemName}" melebihi ketersediaan di Klinik PKK. Kurangi jumlah terlebih dahulu.`,
+                `Requested quantity for "${stockConflict.itemName}" exceeds Clinic PKK availability. Please reduce the quantity first.`
+              )
+        );
+      } else {
+        toast(
+          tr('Stok barang berubah', 'Item stock changed'),
+          'warning',
+          tr(
+            `Stok "${stockConflict.itemName}" saat ini tersedia ${availQty} ${stockConflict.uom}. Sesuaikan jumlah terlebih dahulu.`,
+            `Current stock for "${stockConflict.itemName}" is ${availQty} ${stockConflict.uom}. Please adjust quantity first.`
+          )
+        );
+      }
       return;
     }
 
-    const created = createItemRequest({
-      employeeId: selectedEmployee.id,
-      requesterNik: selectedEmployee.nik || undefined,
-      requesterName: selectedEmployee.name,
-      requesterSection: selectedEmployee.section,
-      requestDate: new Date().toISOString().slice(0, 10),
-      source: 'PORTAL_DEPAN',
-      items: cart.map((c) => ({
-        itemId: c.itemId,
-        itemName: c.itemName,
-        jenis: c.jenis,
-        uom: c.uom,
-        qty: c.qty,
-      })),
-      note:
-        note.trim() ||
-        tr(
-          `Pengambilan kebutuhan ${selectedEmployee.section}`,
-          `Supply request for ${selectedEmployee.section}`
-        ),
-    });
+    const requestDate = new Date().toISOString().slice(0, 10);
+    const cleanNote =
+      note.trim() ||
+      tr(
+        `Pengambilan kebutuhan ${selectedEmployee.section}`,
+        `Supply request for ${selectedEmployee.section}`
+      );
+    const supplyCart = cart.filter((c) => c.jenis !== 'OBAT_PKK');
+    const pkkCart = cart.filter((c) => c.jenis === 'OBAT_PKK');
 
-    setSubmittedRequest(created);
+    if (supplyCart.length > 0) {
+      createItemRequest({
+        employeeId: selectedEmployee.id,
+        requesterNik: selectedEmployee.nik || undefined,
+        requesterName: selectedEmployee.name,
+        requesterSection: selectedEmployee.section,
+        requestDate,
+        source: 'PORTAL_DEPAN',
+        items: supplyCart.map((c) => ({
+          itemId: c.itemId,
+          itemName: c.itemName,
+          jenis: c.jenis,
+          uom: c.uom,
+          qty: c.qty,
+        })),
+        note: cleanNote,
+      });
+    }
+
+    if (pkkCart.length > 0) {
+      createItemRequest({
+        employeeId: selectedEmployee.id,
+        requesterNik: selectedEmployee.nik || undefined,
+        requesterName: selectedEmployee.name,
+        requesterSection: selectedEmployee.section,
+        requestDate,
+        source: 'PORTAL_DEPAN',
+        items: pkkCart.map((c) => ({
+          itemId: c.itemId,
+          itemName: c.itemName,
+          jenis: c.jenis,
+          uom: c.uom,
+          qty: c.qty,
+        })),
+        note: cleanNote,
+      });
+    }
+
+    setSubmittedRequest({
+      requesterName: selectedEmployee.name,
+      requesterNik: selectedEmployee.nik || undefined,
+      requesterSection: selectedEmployee.section,
+      itemTypes: cart.length,
+      totalUnits: cart.reduce((s, it) => s + it.qty, 0),
+      hasSupply: supplyCart.length > 0,
+      hasPkk: pkkCart.length > 0,
+    });
     setCart([]);
     setNote('');
     setNikInput('');
     toast(
       tr('Permintaan pengambilan berhasil dikirim', 'Supply request submitted'),
       'success',
-      tr('Menunggu persetujuan PIC / Admin HR.', 'Awaiting HR PIC / Admin approval.')
+      pkkCart.length > 0 && supplyCart.length === 0
+        ? tr('Menunggu persetujuan Tim Klinik PKK.', 'Awaiting PKK Clinic Team approval.')
+        : pkkCart.length > 0 && supplyCart.length > 0
+        ? tr(
+            'Permintaan perlengkapan & obat PKK diteruskan ke PIC terkait.',
+            'Supply and PKK medicine requests routed to respective PICs.'
+          )
+        : tr('Menunggu persetujuan PIC / Admin HR.', 'Awaiting HR PIC / Admin approval.')
     );
   };
 
@@ -534,13 +599,23 @@ export const PublicRequestPage: React.FC = () => {
                 {submittedRequest.requesterNik ? ` (${submittedRequest.requesterNik})` : ''} ·{' '}
                 {submittedRequest.requesterSection} ·{' '}
                 <span className="font-mono-num">
-                  {submittedRequest.items.length} {tr('jenis barang', 'item types')} (
-                  {submittedRequest.items.reduce((s, it) => s + it.qty, 0)} {tr('unit', 'units')})
+                  {submittedRequest.itemTypes} {tr('jenis barang', 'item types')} (
+                  {submittedRequest.totalUnits} {tr('unit', 'units')})
                 </span>
               </p>
               <p className="text-[11px] text-neutral-600 dark:text-neutral-400">
                 {tr('Status saat ini:', 'Current status:')}{' '}
-                <strong>{tr('Menunggu Approval PIC / Admin HR', 'Awaiting HR PIC / Admin Approval')}</strong>.{' '}
+                <strong>
+                  {submittedRequest.hasPkk && !submittedRequest.hasSupply
+                    ? tr('Menunggu Approval Tim Klinik PKK', 'Awaiting PKK Clinic Team Approval')
+                    : submittedRequest.hasPkk && submittedRequest.hasSupply
+                    ? tr(
+                        'Menunggu Approval PIC HR & Tim Klinik PKK (otomatis dipisah per kategori)',
+                        'Awaiting HR PIC & PKK Clinic Approval (split by category)'
+                      )
+                    : tr('Menunggu Approval PIC / Admin HR', 'Awaiting HR PIC / Admin Approval')}
+                </strong>
+                .{' '}
                 {tr(
                   'Stok akan otomatis tercatat setelah disetujui oleh PIC.',
                   'Stock will be deducted automatically once approved by the PIC.'
@@ -859,28 +934,46 @@ export const PublicRequestPage: React.FC = () => {
                         </div>
 
                         <div className="flex items-center gap-3 shrink-0">
-                          <div className="text-right">
-                            <div
-                              className={`font-mono-num font-bold ${
-                                it.isExpired || outOfStock
-                                  ? 'text-red-600'
-                                  : it.currentStock <= it.minStock
-                                  ? 'text-amber-600'
-                                  : 'text-emerald-700 dark:text-emerald-400'
-                              }`}
-                            >
-                              {it.isExpired
-                                ? tr('Expired', 'Expired')
-                                : outOfStock
-                                ? tr('Stok Habis', 'Out of Stock')
-                                : `${it.currentStock} ${it.uom}`}
-                            </div>
-                            {!unavailable && (
-                              <div className="text-[10px] text-neutral-400">
-                                {tr('Tersedia', 'Available')}
+                          {it.isPkk ? (
+                            <div className="text-right">
+                              <div
+                                className={`font-bold ${
+                                  it.isExpired || outOfStock
+                                    ? 'text-red-600'
+                                    : 'text-emerald-700 dark:text-emerald-400'
+                                }`}
+                              >
+                                {it.isExpired
+                                  ? tr('Expired', 'Expired')
+                                  : outOfStock
+                                  ? tr('Stok Habis', 'Out of Stock')
+                                  : tr('Tersedia', 'Available')}
                               </div>
-                            )}
-                          </div>
+                            </div>
+                          ) : (
+                            <div className="text-right">
+                              <div
+                                className={`font-mono-num font-bold ${
+                                  it.isExpired || outOfStock
+                                    ? 'text-red-600'
+                                    : it.currentStock <= it.minStock
+                                    ? 'text-amber-600'
+                                    : 'text-emerald-700 dark:text-emerald-400'
+                                }`}
+                              >
+                                {it.isExpired
+                                  ? tr('Expired', 'Expired')
+                                  : outOfStock
+                                  ? tr('Stok Habis', 'Out of Stock')
+                                  : `${it.currentStock} ${it.uom}`}
+                              </div>
+                              {!unavailable && (
+                                <div className="text-[10px] text-neutral-400">
+                                  {tr('Tersedia', 'Available')}
+                                </div>
+                              )}
+                            </div>
+                          )}
 
                           {inCartQty > 0 ? (
                             <div
@@ -1006,8 +1099,10 @@ export const PublicRequestPage: React.FC = () => {
                           ? 'Office Supplies'
                           : line.jenis === 'OVERHEAD_GOODS'
                           ? 'Overhead Goods'
-                          : tr('Obat PKK', 'PKK Medicines')}{' '}
-                        · {tr('Maks', 'Max')} {line.maxStock} {line.uom}
+                          : tr('Obat PKK', 'PKK Medicines')}
+                        {line.jenis === 'OBAT_PKK'
+                          ? ` · ${line.uom}`
+                          : ` · ${tr('Maks', 'Max')} ${line.maxStock} ${line.uom}`}
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">

@@ -17,6 +17,7 @@ import {
   ArrowRight,
   CalendarRange,
   CheckCircle2,
+  ClipboardCheck,
   ClipboardList,
   Clock,
   FileCheck2,
@@ -33,6 +34,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { formatDateTimeIndo, formatPeriodLong, formatPeriodShort } from '../../utils/format';
 import {
   ensurePkkPurchaseSignatureGroups,
+  hasPkkItemsInRequest,
   isPkkOrderSlotReadyToSign,
   normalizePkkPurchaseOrder,
 } from '../../utils/pkkAccess';
@@ -100,6 +102,19 @@ export const PkkDedicatedDashboard: React.FC = () => {
   const activeMeds = useMemo(
     () => (store.pkkMedicines || []).filter((m) => !m.archived),
     [store.pkkMedicines]
+  );
+
+  const pkkMedIds = useMemo(
+    () => new Set((store.pkkMedicines || []).map((m) => m.id)),
+    [store.pkkMedicines]
+  );
+
+  const pendingPkkRequests = useMemo(
+    () =>
+      (store.itemRequests || []).filter(
+        (r) => r.status === 'MENUNGGU' && hasPkkItemsInRequest(r, pkkMedIds)
+      ),
+    [pkkMedIds, store.itemRequests]
   );
 
   const pkkMetrics = useMemo(() => {
@@ -363,7 +378,19 @@ export const PkkDedicatedDashboard: React.FC = () => {
             </select>
           </div>
 
-          <div className="grid grid-cols-2 sm:flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('/app/requests')}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300/80 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-100/70 dark:hover:bg-amber-950/50 px-3.5 min-h-[38px] py-2 text-xs font-semibold text-amber-800 dark:text-amber-300 transition cursor-pointer"
+            >
+              <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {tr('Approval Obat PKK', 'PKK Approvals')}
+                {pendingPkkRequests.length > 0 ? ` (${pendingPkkRequests.length})` : ''}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => navigate('/app/pkk-orders')}
@@ -705,8 +732,51 @@ export const PkkDedicatedDashboard: React.FC = () => {
           )}
         </div>
 
-        {/* Right Column: Actionable Sign Queue + Latest PKK Request & Report Status */}
+        {/* Right Column: Pending PKK Employee Pickup Approvals + Sign Queue + Latest PKK Request & Report Status */}
         <div className="xl:col-span-5 space-y-5">
+          {pendingPkkRequests.length > 0 && (
+            <div className="rounded-2xl border border-amber-200/90 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                  <ClipboardCheck className="w-4 h-4 text-amber-600" />
+                  {tr('Permintaan Obat PKK Karyawan', 'Employee PKK Medicine Requests')} ({pendingPkkRequests.length})
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => navigate('/app/requests')}
+                  className="text-xs font-semibold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer shrink-0"
+                >
+                  {tr('Proses Approval', 'Process Approvals')} →
+                </button>
+              </div>
+              <div className="space-y-2">
+                {pendingPkkRequests.slice(0, 3).map((req) => (
+                  <button
+                    key={req.id}
+                    type="button"
+                    onClick={() => navigate('/app/requests')}
+                    className="w-full text-left p-3 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-white dark:bg-[#171A1F] hover:border-amber-400 flex items-center justify-between gap-2 transition cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold truncate text-neutral-900 dark:text-white">
+                        {req.requesterName} · {req.requesterSection}
+                      </div>
+                      <div className="text-[11px] text-neutral-500 truncate">
+                        {req.items
+                          .filter((it) => it.jenis === 'OBAT_PKK' || pkkMedIds.has(it.itemId))
+                          .map((it) => `${it.itemName} (${it.qty} ${it.uom})`)
+                          .join(', ')}
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-amber-600 text-white px-2.5 py-1 text-[11px] font-semibold shrink-0">
+                      {tr('Tinjau', 'Review')}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="rounded-2xl border border-neutral-200/80 dark:border-neutral-800 bg-white dark:bg-[#171A1F] p-5 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold flex items-center gap-2">
